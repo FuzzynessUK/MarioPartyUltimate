@@ -52,6 +52,7 @@ namespace online {
     Label *home_line = nullptr, *room_code = nullptr, *room_line = nullptr, *room_sum = nullptr;
     Button *copy_button = nullptr, *show_button = nullptr;
     struct Card {
+        Element* card = nullptr;
         Label *head = nullptr, *who = nullptr, *state = nullptr;
         Button *chr = nullptr, *costume = nullptr, *seat = nullptr, *level = nullptr, *left = nullptr, *right = nullptr, *kick = nullptr, *shown = nullptr;
         Image* face = nullptr;
@@ -60,13 +61,13 @@ namespace online {
     } cards[4];
     struct Waiting { Element* row = nullptr; Label* text = nullptr; Button* accept = nullptr; } waiting[netplay::MAX_SEATS];
     Element *mode_row = nullptr, *mini_row = nullptr; // the host's: a party or minigames; then Free Play or a tournament
-    Button *mode_buttons[3] = {}, *mini_buttons[2] = {};
+    Button *mode_buttons[3] = {}, *mini_buttons[3] = {};
     Element* duel_row = nullptr; // Duel Mode's: its board
     Button* duel_button = nullptr;
     int mini_mode = 1; // the one of the two chosen last
     Element* room_end = nullptr;
     bool showing = false; // the room's page is up
-    Button *start = nullptr, *look_button = nullptr, *load_button = nullptr, *streamer_button = nullptr, *ready = nullptr, *leave = nullptr;
+    Button *start = nullptr, *look_button = nullptr, *games_button = nullptr, *options_button = nullptr, *load_button = nullptr, *streamer_button = nullptr, *ready = nullptr, *leave = nullptr;
 
     bool in_room() { return lobby != nullptr; }
     bool host() { return in_room() && view.host; }
@@ -245,9 +246,13 @@ namespace online {
         return who != nullptr && who->you && k >= 0 && k < 4 ? k : -1;
     }
 
+    void set_name(const std::string& t);
     void keep_name() {
         if (name_in == nullptr) return;
-        name = plain(name_in->get_text(), 12);
+        set_name(name_in->get_text());
+    }
+    void set_name(const std::string& t) {
+        name = plain(t, 12);
         while (!name.empty() && name.back() == ' ') name.pop_back();
         while (!name.empty() && name.front() == ' ') name.erase(name.begin());
     }
@@ -352,8 +357,9 @@ namespace online {
         for (int i = 0; i < 4; i++) costumes[i] = std::clamp<int>(v[28 + i], 0, 5);
         board = v[0]; turns = v[1]; turn = v[kOnlineWords]; wheel = v[16];
         const bool loaded = turn > 0;
-        if (looking && !h && page_now >= 15 && page_now <= 17 && v != looked) { // (the host has changed something)
+        if (looking && !h && (page_now == 6 || (page_now >= 15 && page_now <= 17)) && v != looked) { // (the host has changed something)
             looked = v;
+            refresh_game_options();
             refresh_changes();
             if (page_now == 16) custom::show_kind();
             if (page_now == 17) itempool::show_all();
@@ -379,9 +385,13 @@ namespace online {
         show_button->set_display(h && streamer == 1 ? Display::Flex : Display::None);
         show_button->set_text(hide ? "Show Code" : "Hide Code");
         const int mine = my_port();
+        const bool two = !loaded && v[tour::kFirst] == 3; // Duel Mode: two play
+        std::string watching;
         for (int p = 0; p < 4; p++) {
             Card& c = cards[p];
             int s = -1, k = 0;
+            c.card->set_display(two && p > 1 ? Display::None : Display::Flex);
+            if (two && p > 1 && who_at(p, s, k) && player(s) != nullptr) watching += (watching.empty() ? "" : " and ") + player(s)->name + (k == 0 ? "" : k == 1 ? " (2nd)" : k == 2 ? " (3rd)" : " (4th)");
             const netplay::LobbyPlayer* who = who_at(p, s, k) ? player(s) : nullptr;
             c.head->set_text("Player " + std::to_string(p + 1));
             c.who->set_text(who == nullptr ? std::string("Computer") : words_of(who->name + (k > 0 ? (k == 1 ? " (2nd)" : k == 2 ? " (3rd)" : " (4th)") : who->you ? " (you)" : "")));
@@ -397,7 +407,7 @@ namespace online {
             c.level->set_enabled(h);
             c.moves->set_display(h ? Display::Flex : Display::None);
             c.left->set_enabled(p > 0);
-            c.right->set_enabled(p < 3);
+            c.right->set_enabled(p < (two ? 1 : 3));
             c.seat->set_display((h || mine >= 0) && (who == nullptr || (k > 0 && (h || who->you))) ? Display::Flex : Display::None);
             c.seat->set_text(words_of(who == nullptr ? "Add a Player" : "Computer"));
             c.kick->set_display(h && s > 0 && k == 0 ? Display::Flex : Display::None); // (their whole computer goes)
@@ -412,27 +422,30 @@ namespace online {
             waiting[s].row->set_display(on ? Display::Flex : Display::None);
             if (on) waiting[s].text->set_text(who->hidden ? std::string("Someone wants to join") : who->name + " wants to join");
         }
-        const int mode = std::clamp<int>(v[tour::kFirst], 0, 3);
+        const int mode = std::clamp<int>(v[tour::kFirst], 0, 4);
         mode_row->set_display(h && !loaded ? Display::Flex : Display::None);
-        mini_row->set_display(h && !loaded && (mode == 1 || mode == 2) ? Display::Flex : Display::None);
+        mini_row->set_display(h && !loaded && (mode == 1 || mode == 2 || mode == 4) ? Display::Flex : Display::None);
         // The lines at the top in the middle (the frame rate, the delay) stay clear of the room's code with the Minigames'
         // rows on the page; with somebody asking to join there as well, their row has the delay's place.
-        const bool long_page = h && !loaded && (mode == 1 || mode == 2);
+        const bool long_page = h && !loaded && (mode == 1 || mode == 2 || mode == 4);
         bool asking = false;
         for (const auto& q : view.players) asking = asking || q.asking;
-        room_page->set_margin_top(long_page ? (asking ? 20.0f : 50.0f) : 0.0f, Unit::Dp);
+        const bool longest = long_page && mode == 2; // (the tournament's)
+        room_page->set_margin_top(long_page ? (asking ? 20.0f : longest ? 66.0f : 50.0f) : 0.0f, Unit::Dp);
+        room_page->set_margin_bottom(longest ? 8.0f : long_page ? 12.0f : 0.0f, Unit::Dp); // (the next row is the party page's own)
+        room_end->set_margin_top(longest ? 0.0f : 12.0f, Unit::Dp);
         room_delay->set_display(showing && !(long_page && asking) ? Display::Block : Display::None);
         duel_row->set_display(h && !loaded && mode == 3 ? Display::Flex : Display::None);
         duel_button->set_text(words_of(std::string("Duel Board: ") + kDuelMaps[duel_map.load()]));
-        if (mode == 1 || mode == 2) mini_mode = mode;
+        if (mode == 1 || mode == 2 || mode == 4) mini_mode = mode;
         for (int k = 0; k < 3; k++) mode_buttons[k]->apply_button_style((mode == 0 ? 0 : mode == 3 ? 2 : 1) == k ? ButtonStyle::Primary : ButtonStyle::Secondary);
-        for (int k = 0; k < 2; k++) {
-            mini_buttons[k]->apply_button_style(mode == k + 1 ? ButtonStyle::Primary : ButtonStyle::Secondary);
+        for (int k = 0; k < 3; k++) {
+            mini_buttons[k]->apply_button_style(mode == (k < 2 ? k + 1 : 4) ? ButtonStyle::Primary : ButtonStyle::Secondary);
         }
-        std::string sum = mode == 1 ? "Free Play: every minigame, anyone picks" : mode == 2 ? "Tournament: " + std::to_string(v[tour::kFirst + 1]) + " rounds   " + tour::kWho[v[tour::kFirst + 2] & 3] + (v[tour::kFirst + 3] ? "   Placings" : "   1st only") : mode == 3 ? std::string("Duel Mode: ") + kDuelMaps[std::clamp<int>(v[tour::kFirst + 1], 0, 5)] + "   Players 1 and 2 play" : "Board: ";
+        std::string sum = mode == 1 ? "Free Play: every minigame, anyone picks" : mode == 2 ? "Tournament: " + std::to_string(v[tour::kFirst + 1]) + " rounds   " + tour::kWho[v[tour::kFirst + 2] & 3] + (v[tour::kFirst + 3] ? "   Placings" : "   1st only") : mode == 3 ? std::string("Duel Mode: ") + kDuelMaps[std::clamp<int>(v[tour::kFirst + 1], 0, 5)] + "   Players 1 and 2 play" : mode == 4 ? "Play All Minigames: " + std::to_string(v[tour::kFirst + 1]) + " minigames in a random order" : "Board: ";
         for (const auto& b : all_boards()) if (mode == 0 && b.choice == board) sum += b.name;
         if (mode == 0) sum += loaded ? "   Saved party, turn " + std::to_string(turn) + " of " + std::to_string(turns) : "   " + std::to_string(turns) + " turns";
-        if (mode == 0) sum += wheel == 0 ? "   All minigames" : "   MP" + std::to_string(wheel) + " minigames";
+        if (mode == 0) sum += wheel == 0 ? "   All minigames" : wheel == 4 ? "   Custom minigames" : "   MP" + std::to_string(wheel) + " minigames";
         room_sum->set_text(sum);
         std::string line;
         if (h) line = view.can_start ? "Everyone is ready." : view.not_yet;
@@ -447,6 +460,7 @@ namespace online {
         for (const auto& p : view.players) if (p.you) me = &p;
         const bool am_ready = me != nullptr && me->ready;
         if (line.empty()) line = am_ready ? "Waiting for the host to start." : "Pick your character, then press Ready.";
+        if (!watching.empty()) line += "  Duel Mode is for two: " + watching + " will watch.";
         room_line->set_text(line);
         start->set_display(h ? Display::Flex : Display::None);
         const bool none = mode == 2 && !loaded && tour::pool_size() == 0;
@@ -454,6 +468,8 @@ namespace online {
         start->set_enabled(view.can_start && !none);
         party_page->set_display(showing && h && !loaded && mode != 1 && mode != 3 ? Display::Flex : Display::None); // (the host's options, in the room)
         room_sum->set_display(h && !loaded && mode != 1 && mode != 3 ? Display::None : Display::Block); // (a label as Flex shows no text)
+        options_button->set_display(!loaded && mode == 0 && (h || (view.stage == netplay::LobbyStage::InRoom && !asking_me)) ? Display::Flex : Display::None);
+        games_button->set_display(!loaded && mode == 0 && (h || (view.stage == netplay::LobbyStage::InRoom && !asking_me)) ? Display::Flex : Display::None);
         load_button->set_display(h ? Display::Flex : Display::None);
         load_button->set_text(words_of(loaded ? "New Party" : "Load Game"));
         streamer_button->set_display(h ? Display::Flex : Display::None);
@@ -521,6 +537,17 @@ namespace online {
         }
         if (all.size() < 2) return add_player(p, 0);
         pick_one(cards[p].seat, "WHERE DO THEY PLAY?", all, -1, [p](int seat) { add_player(p, seat); });
+    }
+
+    // Party Mode, Minigames (-1: the last of its kinds), Duel Mode.
+    void to_mode(int m) {
+        party_mode = m < 0 ? mini_mode : m;
+        int s = -1, k = 0;
+        for (int p = 2; m == 3 && p < 4; p++) { // (the first two places play: a computer's there is given up for a player)
+            for (int to = 0; to < 2 && who_at(p, s, k); to++) if (!who_at(to, s, k)) { swap_places(p, to); break; }
+        }
+        refresh_party();
+        redraw();
     }
 
     std::atomic<bool> going{ false }; // the room has started a match: the game starts over into it
@@ -759,7 +786,7 @@ namespace online {
         Element* row = flex(room_page, FlexDirection::Row, 20, NavigationType::Horizontal);
         for (int p = 0; p < 4; p++) {
             Card& c = cards[p];
-            Element* card = flex(row, FlexDirection::Column, 8, NavigationType::Vertical);
+            Element* card = c.card = flex(row, FlexDirection::Column, 8, NavigationType::Vertical);
             card->set_align_items(AlignItems::Center);
             card->set_width(400, Unit::Dp);
             card->set_padding(12, Unit::Dp);
@@ -795,7 +822,6 @@ namespace online {
             }, p, ButtonStyle::Danger);
         }
         mode_row = flex(room_page, FlexDirection::Row, 12, NavigationType::Horizontal);
-        const auto to_mode = [](int m) { party_mode = m < 0 ? mini_mode : m; refresh_party(); redraw(); };
         mode_buttons[0] = btn(mode_row, "Party Mode", to_mode, 0, ButtonStyle::Secondary);
         mode_buttons[1] = btn(mode_row, "Minigames", to_mode, -1, ButtonStyle::Secondary);
         mode_buttons[2] = btn(mode_row, "Duel Mode", to_mode, 3, ButtonStyle::Secondary);
@@ -809,8 +835,11 @@ namespace online {
         mini_row = flex(room_page, FlexDirection::Row, 12, NavigationType::Horizontal);
         mini_buttons[0] = btn(mini_row, "Free Play", to_mode, 1, ButtonStyle::Secondary);
         mini_buttons[1] = btn(mini_row, "Tournament", to_mode, 2, ButtonStyle::Secondary);
-        for (Button* b : { mode_buttons[0], mode_buttons[1], mode_buttons[2], mini_buttons[0], mini_buttons[1] }) b->set_min_width(260, Unit::Dp);
+        mini_buttons[2] = btn(mini_row, "Play All", to_mode, 4, ButtonStyle::Secondary);
+        for (Button* b : { mode_buttons[0], mode_buttons[1], mode_buttons[2], mini_buttons[0], mini_buttons[1], mini_buttons[2] }) b->set_min_width(260, Unit::Dp);
     }
+    void open_options();
+    void open_games();
     void look() { // a guest: the host's Board Changes
         std::vector<int32_t> v;
         if (host() || !unpacked(view.info, v)) return;
@@ -835,6 +864,8 @@ namespace online {
             redraw();
         }, 0, ButtonStyle::Primary);
         look_button = btn(last, "Board Changes", [](int) { look(); }, 0, ButtonStyle::Secondary);
+        games_button = btn(last, "Custom Minigames", [](int) { open_games(); }, 0, ButtonStyle::Secondary);
+        options_button = btn(last, "Game Options", [](int) { open_options(); }, 0, ButtonStyle::Secondary);
         load_button = btn(last, "Load Game", [](int) {
             if (load >= 0) { load = -1; redraw(); return; }
             build_load_list();
@@ -855,12 +886,46 @@ namespace online {
         title_ctx.set_autofocus_element(look_button);
         look_button->focus();
     }
+    // The party's Game Options: the host's own, which a guest looks at.
+    void open_options() {
+        if (!host()) {
+            std::vector<int32_t> v;
+            if (!unpacked(view.info, v)) return;
+            looked = v;
+            looking = true;
+        }
+        refresh_game_options();
+        show_page(6);
+    }
+    // The Custom list of minigames, straight from the room: the host's to change, a guest's to look at.
+    void open_games() {
+        if (!host()) {
+            std::vector<int32_t> v;
+            if (!unpacked(view.info, v)) return;
+            looked = v;
+            looking = true;
+        }
+        custom::from_room = true;
+        custom::open();
+    }
+    void games_left() {
+        looking = false;
+        refresh_changes();
+        show_page(8);
+        title_ctx.set_autofocus_element(games_button);
+        games_button->focus();
+    }
+    void options_left() {
+        show_page(8);
+        title_ctx.set_autofocus_element(options_button);
+        options_button->focus();
+    }
     // Which page shows (show_page).
     Button* shown(int which) {
         home_page->set_display(which == 9 ? Display::Flex : Display::None);
         ask_page->set_display(which == 10 ? Display::Flex : Display::None);
         showing = which == 8;
-        if (looking && (which < 15 || which > 17)) { looking = false; refresh_changes(); } // (the room closed meanwhile, say)
+        if (looking && which != 6 && (which < 15 || which > 17)) { looking = false; refresh_changes(); refresh_game_options(); } // (the room closed meanwhile, say)
         room_page->set_display(showing ? Display::Flex : Display::None);
         room_delay->set_display(showing ? Display::Block : Display::None);
         room_end->set_display(showing ? Display::Flex : Display::None);
@@ -871,11 +936,62 @@ namespace online {
         if (which == 8) { refresh_party(); if (in_room() && copy_button) copy_button->set_text(words_of("Copy Code")); redraw(); }
         return which == 9 ? home_first : which == 10 ? ask_first : which == 8 ? (host() ? start : ready) : nullptr;
     }
+    // Tests: MPU_LAB_ROOM=check: every choice of every option goes through a room's words as it does to the guests, and
+    // has to come out the same there and be a party the match takes.
+    void check_words() {
+        int tried = 0, bad = 0;
+        const auto one = [&](const std::string& what, const std::atomic<int>* p) {
+            std::vector<int32_t> v = party(), got;
+            v[kExtrasWord] = extras_word(true);
+            const bool whole = unpacked(packed(v), got) && got == v, takes = mpu_online_sane(v);
+            int there = 0;
+            if (p != nullptr) { looked = v; looking = true; there = change_value(p); looking = false; }
+            const bool same = p == nullptr || there == change_value(p);
+            tried++;
+            if (whole && takes && same) return;
+            bad++;
+            fprintf(stderr, "[check] %s: %s%s%s\n", what.c_str(), whole ? "" : "lost on the way ", takes ? "" : "NOT TAKEN ", same ? "" : ("a guest sees " + std::to_string(there)).c_str());
+        };
+        const int board_was = party_board_index.load(), mode_was = party_mode.load();
+        const int n = int(all_boards().size());
+        for (int mode : { 0, 1, 2, 3, 4 }) {
+            party_mode = mode;
+            for (int b = 0; b < (mode == 0 ? n : 1); b++) {
+                party_board_index = b;
+                const std::string where = "mode " + std::to_string(mode) + " board " + std::to_string(all_boards()[b].choice) + " ";
+                for (size_t c = 0; c < changes.size(); c++) {
+                    const int was = changes[c]->value->load();
+                    // (spaces that only another game's boards get have no word of their own there)
+                    const std::atomic<int>* p = changes[c]->value;
+                    const int game = game_picked();
+                    const bool other = p == &party_guys ? game != 0 : p == &party_guys2 ? game == 0 : p == &party_new_mushrooms || p == &party_new_minis ? game == 2 : (p == &party_new_mushrooms3 || p == &party_new_minis3) && game != 2;
+                    for (const auto& o : changes[c]->all) { *changes[c]->value = o.first; one(where + "option " + std::to_string(c) + " " + o.second, other ? nullptr : p); }
+                    *changes[c]->value = was;
+                }
+                for (int i = 0; i < 5; i++) { const int was = game_opts[i]; for (int k = 0; k < 3; k++) { if (k == 2 && i != 2 && i != 3 && i != 4) continue; game_opts[i] = k; one(where + "game option " + std::to_string(i) + " " + std::to_string(k), nullptr); } game_opts[i] = was; }
+                for (int f = 0; f < 2; f++) for (int m = 0; m < 3; m++) { const int a = walk_fastest, d = map_speed; walk_fastest = f; map_speed = m; one(where + "speeds", nullptr); walk_fastest = a; map_speed = d; }
+                { const int was = party_turns; for (int t : kTurns) { party_turns = t; one(where + "turns " + std::to_string(t), nullptr); } party_turns = was; }
+                for (int k = 0; k < 6; k++) { const int was = duel_map; duel_map = k; one(where + "duel map", nullptr); duel_map = was; }
+                for (int k = 0; k < 8 * 6; k++) { const int a = party_players[1], d = party_costumes[1]; party_players[1] = k % 8; party_costumes[1] = k / 8; one(where + "character " + std::to_string(k % 8) + " costume " + std::to_string(k / 8), nullptr); party_players[1] = a; party_costumes[1] = d; }
+                { const bool was = skip_rules; skip_rules = !was; one(where + "skip", nullptr); skip_rules = was; }
+                { const bool was = party_stars_open; const int s = party_stars[0]; party_stars_open = true; for (int k = 0; k < 10; k++) { party_stars[0] = k; one(where + "handicap", nullptr); } party_stars_open = was; party_stars[0] = s; }
+                { const int was = party_bonus_off; party_bonus_off = !was; one(where + "bonus stars", nullptr); party_bonus_off = was; }
+            }
+        }
+        party_mode = mode_was;
+        party_board_index = board_was;
+        fprintf(stderr, "[check] %d tried, %d wrong\n", tried, bad);
+    }
     // Tests: MPU_LAB_ROOM=host|join, the code by way of MPU_LAB_ROOM_FILE; the guest picks MPU_LAB_ROOM_CHR and is ready;
     // the host starts MPU_LAB_ROOM_GO matches (0: the room stays as it is), with MPU_LAB_ROOM_LOAD the newest saved party.
     void lab() {
         static const char* const role = std::getenv("MPU_LAB_ROOM");
         if (role == nullptr || going) return;
+        if (std::strcmp(role, "check") == 0) {
+            static bool done = false;
+            if (!done && !changes.empty()) { done = true; check_words(); }
+            return;
+        }
         static const char* const file = std::getenv("MPU_LAB_ROOM_FILE");
         static int go = std::getenv("MPU_LAB_ROOM_GO") ? std::atoi(std::getenv("MPU_LAB_ROOM_GO")) : 0;
         static const bool streams = std::getenv("MPU_LAB_ROOM_STREAM") != nullptr;
@@ -902,6 +1018,14 @@ namespace online {
             return;
         }
         if (!lobby) { good = 0; picked = false; return; }
+        // MPU_LAB_ROOM_LEAVE=<seconds>: leaves the room again (its socket is to be closed then).
+        static const int leaves = std::getenv("MPU_LAB_ROOM_LEAVE") ? std::atoi(std::getenv("MPU_LAB_ROOM_LEAVE")) : 0;
+        static int64_t in_since = now;
+        if (leaves > 0 && now - in_since > leaves * 1000) {
+            fprintf(stderr, "[ultimate-online] test: leaving the room\n");
+            edit_title([]() { leave_room(); });
+            return;
+        }
         if (as_host) {
             if (!written && !code.empty()) { std::ofstream(file) << code; written = true; fprintf(stderr, "[ultimate-online] test: room %s\n", code.c_str()); }
             for (const auto& p : view.players) if (p.asking && now - drawn_at < 50 && good++ > 60) lobby->let_in(p.seat);
@@ -915,6 +1039,8 @@ namespace online {
                 if (b == 0) add_player(3, b); // (1: the guest asks for it)
                 if (std::getenv("MPU_LAB_ROOM_ASK")) seat_pressed(2); // (the chooser)
             }
+            static bool duel = std::getenv("MPU_LAB_ROOM_DUEL") != nullptr; // tests: Duel Mode, once everybody is there
+            if (duel && now - in_since > 14000) { duel = false; edit_title([]() { to_mode(3); }); }
             static int64_t since = 0;
             if (!view.can_start) since = 0;
             else if (since == 0) since = now;

@@ -53,7 +53,7 @@
 04655c r func_800DB884_shared_board
 0b31c0 r HuVecAdd
 076afc r omSetStatBit
-02d0a0 r func_8001F9E4_main
+02d0a0 s vm_model_seen2
 0442dc r MBModelDispOff
 0446b4 r func_800D9F5C_shared_board
 078ec8 r func_80049FB8_main
@@ -65,7 +65,7 @@
 067c6c s vm_map_scroll
 076b70 r omPrcResetStatBit
 027154 r HuMemAllocTag
-02d124 r func_8001FA68_main
+02d124 s vm_model_fades
 04e484 r MBItemDescExec
 056b78 r func_800ED128_shared_board
 044530 r MBMotionShiftSet
@@ -386,7 +386,7 @@
 0601dc r MBStatusSideSet
 068150 s vm_nothing
 06a608 s vm_letters2
-0732b0 r func_80045ED0_main
+0732b0 s vm_cheer
 076f14 r func_80047F50_main
 0794f0 r func_8004A9DC_main
 07954c r func_8004AA38_main
@@ -452,7 +452,7 @@
 06ae14 s vm_letters_close2
 076ba0 i
 076bc0 i
-079128 s vm_nothing
+079128 s vm_scene_begin
 0798f8 s vm_sound_level
 079d10 r omVibrate
 07df98 s vm_nothing
@@ -687,7 +687,7 @@
 0116b4 r func_80003B70_main
 011738 s vm_channel
 015388 r func_800078F8_main
-0153cc r func_8000793C_main
+0153cc s vm_sound_playing
 018d64 i
 018e78 r func_8000B638_main
 018f58 r func_8000B710_main
@@ -736,8 +736,8 @@
 069654 r func_8003714C_main
 06d4d0 r func_8003F578_main
 06d518 r func_8003F5C0_main
-0732d4 r func_80045EF4_main
-0732fc r func_80045F1C_main
+0732d4 s vm_cheer_level
+0732fc s vm_cheer_of
 076bd0 r func_80047C0C_main
 076d80 r func_80047DBC_main
 076d98 r func_80047DD4_main
@@ -821,3 +821,15 @@
 068cd4 s vm_text_load
 040e10 s vm_zero
 078ea8 r func_80049F98_main
+3e:103bc4 s vm_help_start
+3e:103c94 s vm_help_end
+41:103bc4 s vm_help_start
+41:103c94 s vm_help_end
+43:103f10 s vm_help_start
+43:103fe0 s vm_help_end
+45:103bc4 s vm_help_start
+45:103c94 s vm_help_end
+47:103bc4 s vm_help_start
+47:103c94 s vm_help_end
+49:103f1c s vm_help_start
+49:103fec s vm_help_end

@@ -318,6 +318,27 @@ index c76a1dc..dee8156 100644
      while (SDL_PollEvent(&cur_event) && !exited) {
          exited = sdl_event_filter(nullptr, &cur_event);
  
+diff --git a/recompinput/src/input_mapping.cpp b/recompinput/src/input_mapping.cpp
+index bfcfef4..2bd10f5 100644
+--- a/recompinput/src/input_mapping.cpp
++++ b/recompinput/src/input_mapping.cpp
+@@ -36,13 +36,14 @@ namespace recompinput {
+ 
+     default_game_input_device_mapping default_n64_mappings_controller = {
+         { GameInput::A,              { InputField::controller_digital(SDL_CONTROLLER_BUTTON_SOUTH) } },
+-        { GameInput::B,              { InputField::controller_digital(SDL_CONTROLLER_BUTTON_WEST) } },
++        // (the button on the right as well: it is the one marked B on many controllers)
++        { GameInput::B,              { InputField::controller_digital(SDL_CONTROLLER_BUTTON_WEST), InputField::controller_digital(SDL_CONTROLLER_BUTTON_EAST) } },
+         { GameInput::L,              { InputField::controller_digital(SDL_CONTROLLER_BUTTON_LEFTSHOULDER) } },
+         { GameInput::R,              { InputField::controller_analog( SDL_CONTROLLER_AXIS_TRIGGERRIGHT, true) } },
+         { GameInput::Z,              { InputField::controller_analog( SDL_CONTROLLER_AXIS_TRIGGERLEFT, true) } },
+         { GameInput::START,          { InputField::controller_digital(SDL_CONTROLLER_BUTTON_START) } },
+         { GameInput::C_LEFT,         { InputField::controller_analog( SDL_CONTROLLER_AXIS_RIGHTX, false), InputField::controller_digital(SDL_CONTROLLER_BUTTON_NORTH) } },
+-        { GameInput::C_RIGHT,        { InputField::controller_analog( SDL_CONTROLLER_AXIS_RIGHTX, true),  InputField::controller_digital(SDL_CONTROLLER_BUTTON_EAST) } },
++        { GameInput::C_RIGHT,        { InputField::controller_analog( SDL_CONTROLLER_AXIS_RIGHTX, true) } },
+         { GameInput::C_UP,           { InputField::controller_analog( SDL_CONTROLLER_AXIS_RIGHTY, false), InputField::controller_digital(SDL_CONTROLLER_BUTTON_RIGHTSTICK) } },
+         { GameInput::C_DOWN,         { InputField::controller_analog( SDL_CONTROLLER_AXIS_RIGHTY, true),  InputField::controller_digital(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) } },
+         { GameInput::DPAD_LEFT,      { InputField::controller_digital(SDL_CONTROLLER_BUTTON_DPAD_LEFT) } },
 diff --git a/recompinput/src/input_state.cpp b/recompinput/src/input_state.cpp
 index 03ed871..4cd6466 100644
 --- a/recompinput/src/input_state.cpp
@@ -792,7 +813,7 @@ index 08cb3f3..7cc459b 100644
  
  void playerassignment::add_keyboard_player() {
 diff --git a/recompinput/src/profiles.cpp b/recompinput/src/profiles.cpp
-index c89956e..0ff0487 100644
+index c89956e..8e97fc1 100644
 --- a/recompinput/src/profiles.cpp
 +++ b/recompinput/src/profiles.cpp
 @@ -42,6 +42,8 @@ static const std::string controller_sp_profile_name = "Controller (SP)";
@@ -1073,13 +1094,24 @@ index c89956e..0ff0487 100644
              
              for (int j = 0; j < (int)(GameInput::COUNT); j++) {
                  add_input_bindings(profile["mappings"], i, static_cast<GameInput>(j));
-@@ -515,7 +698,14 @@ namespace recompinput {
+@@ -515,7 +698,25 @@ namespace recompinput {
          return true;
      }
  
 +    static bool load_controls_file(const std::filesystem::path& path);
      bool profiles::load_controls_config(const std::filesystem::path& path) {
 +        const bool loaded = load_controls_file(path);
++        // B was the left button alone, and the right one C Right, until 0.9.4: whoever still has those as they came gets
++        // the new ones (input_mapping.cpp). Buttons a player chose stay as they are.
++        const InputField left = InputField::controller_digital(SDL_CONTROLLER_BUTTON_WEST), right = InputField::controller_digital(SDL_CONTROLLER_BUTTON_EAST);
++        for (int i = 0; i < (int)input_profiles.size(); i++) {
++            if (input_profiles[i].device != InputDevice::Controller) continue;
++            if (get_input_binding(i, GameInput::B, 0) == left && get_input_binding(i, GameInput::B, 1) == InputField{} &&
++                get_input_binding(i, GameInput::C_RIGHT, 0) == InputField::controller_analog(SDL_CONTROLLER_AXIS_RIGHTX, true) && get_input_binding(i, GameInput::C_RIGHT, 1) == right) {
++                set_input_binding(i, GameInput::B, 1, right);
++                set_input_binding(i, GameInput::C_RIGHT, 1, InputField{});
++            }
++        }
 +        use_own_profiles();
 +        return loaded;
 +    }

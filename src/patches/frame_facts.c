@@ -55,6 +55,7 @@ extern u32 D_800B2574_main;
 s32 mpu_reset_take(void);
 void mpu_reset_now(void);
 void mpu_debug_frame(void);
+void mpu_run_frame(void);
 void mpu_vm_sounds(void);
 extern u8 D_800A176C_main; // set from a change of scene's asking until the new one is loaded
 static s32 reset_wanted;
@@ -72,6 +73,7 @@ RECOMP_PATCH void func_8004D7D8_main(void) {
         mpu_reset_now();
     }
     mpu_debug_frame(); // the title's Debug Tests (patches/ultimate_menu.c)
+    mpu_run_frame(); // the speedrun's clock (src/game/ultimate_run.inl)
 
     frame_now++;
     frame_refreshes = frame_now * 2;
@@ -267,7 +269,7 @@ RECOMP_PATCH void func_80105A8C_koopa(void) { cursor_sound(&D_80109414_koopa); }
 // the voice it got, which the game keeps to change or stop it, and indexes its own tables by (a volume in
 // D_800CE218_main, the fades func_8004D094_main runs each frame while func_800078F8_main says it plays). Which voice
 // is free depends on which sounds the sound thread has already ended. Here the game gets a stand-in number from 0 to
-// D_800A1910_main-1, the lowest not in use: playing at the frame's start (the facts), or started since. The real voice
+// D_800A1910_main-1, the lowest of those its sound may have (voices_of) not in use: playing at the frame's start (the facts), or started since. The real voice
 // is kept with it, and each function that takes a voice number gives the real one to the sound thread. A stand-in
 // whose sound has ended, or never got a voice, is passed over; -1 still means every voice. These are all the game's
 // functions that take one.
@@ -291,8 +293,6 @@ NETPLAY_STATE static s16 sound_of[VOICES];
 NETPLAY_STATE static u32 started[VOICES] = { NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER,
                                              NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER,
                                              NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER };
-// With every stand-in in use, the next is taken in turn.
-NETPLAY_STATE static s32 next_taken;
 
 static s32 voice_count(void) {
     s32 n = D_800A1910_main;
@@ -357,18 +357,41 @@ static s32 voice_in_use(s32 v) {
     return (facts & FACT_VOICE(v)) || (started[v] != NEVER && facts_from <= started[v] + 1);
 }
 
-static s32 voice_new(s32 real, s32 id) {
+// The voices a sound may have, a bit each, as the console's own choice (func_800072A4_main) reads them from the sound's
+// record: a stand-in is one of the same. Games keep numbers of sounds long over and stop them again: Toadstool Titan
+// stops its players' last steps each frame till it starts, steps have voices 2 to 8 and its bricks coming up voice 0; with
+// any stand-in for any sound the bricks had one of the steps', and were stopped as they began.
+static u32 voices_of(s32 id, s32 option) {
     u8* m = func_8000704C_main();
-    s32 v, n = voice_count();
+    u8* sound;
+    u32 mask;
+    if (m == NULL || id < 0 || id >= *(s16*)(m + 0x28) || (sound = (*(u8***)(m + 0xC))[id]) == NULL) {
+        return 0;
+    }
+    mask = *(u16*)(sound + 0xA);
+    return option > 0 ? mask << ((option - 1) * (sound[0x9] & 0xF)) : mask;
+}
+
+static s32 voice_new(s32 real, s32 id, s32 option) {
+    u8* m = func_8000704C_main();
+    s32 v, i, n = voice_count();
+    u32 may;
     mpu_vm_log(17, id, real); // (tests)
     if (n == 0) {
         return real;
     }
-    for (v = 0; v < n && voice_in_use(v); v++) {
+    may = voices_of(id, option) & ((1u << n) - 1);
+    if (may == 0) {
+        may = (1u << n) - 1;
     }
-    if (v == n) {
-        v = next_taken;
-        next_taken = (next_taken + 1) % n;
+    for (v = 0; v < n && (!(may >> v & 1) || voice_in_use(v)); v++) {
+    }
+    if (v == n) { // all in use: the one started first
+        for (i = 0; i < n; i++) {
+            if ((may >> i & 1) && (v == n || started[i] < started[v])) {
+                v = i;
+            }
+        }
     }
     real_of[v] = real;
     sound_of[v] = id;
@@ -411,7 +434,7 @@ __attribute__((noinline)) static void stack_cleared_short(void) {
 static s32 fx_start(s32 id, s32 option) {
     s32 real = mpu_rb_fx(FX_ASK, 0, 0, 0) ? -1 : fx_real(id, option), v;
     stack_cleared();
-    v = voice_new(real, id);
+    v = voice_new(real, id, option);
     mpu_rb_fx(FX_START, id, option, v);
     return v;
 }
@@ -466,6 +489,15 @@ RECOMP_PATCH s32 func_800078F8_main(s32 v) {
         return 0;
     }
     return voice_in_use(v) ? 2 : 0;
+}
+
+// The stand-in that plays sound id, -1 none (MP2's minigames ask, ultimate_sounds.c).
+s32 mpu_sound_playing(s32 id) {
+    s32 v;
+    for (v = 0; v < voice_count(); v++) {
+        if (sound_of[v] == id && voice_in_use(v)) return v;
+    }
+    return -1;
 }
 
 // The four setters: a voice's byte or halfword, and a message to the sound thread; -1 sets every voice's.
@@ -525,6 +557,7 @@ static void voice_stop_real(u8* m, s32 r) {
 RECOMP_PATCH void func_80007DD8_main(s32 v) {
     u8* m = func_8000704C_main();
     s32 r = real_voice(v);
+    mpu_vm_log(18, v, r); // (tests)
     // Freed whether this PC's sound had ended already or not, as the game stops it on every PC. Freed only where the
     // sound still played, a stand-in stopped within the facts' delay of its start stayed in use on the PCs whose sound
     // had ended and not on the others, and the next sound effect got another stand-in on each: a minigame player's

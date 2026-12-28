@@ -10,6 +10,7 @@
 // minigames, the players' names).
 constexpr int kOnlineWords = 61; // (the last: the board's speeds, mpu_speeds)
 constexpr int kExtrasWord = 59;  // 1 no bonus stars, 2 | 4 how many Game Guy spaces MP1's and MP2's boards get, from 8 on the number their places are drawn by
+bool mpu_online_sane(const std::vector<int32_t>& words); // numbers of a party a menu could have made
 bool mpu_online();                                  // in a match, and it has not ended
 bool mpu_online_host();                             // this copy is the match's host
 void mpu_online_party(int32_t v[kOnlineWords]);     // ultimate_ui.cpp: this copy's own party, as its room or page has it

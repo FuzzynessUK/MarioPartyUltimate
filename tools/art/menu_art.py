@@ -1,4 +1,4 @@
-# menu_art.py: draws Mario Party Ultimate's own menu pictures (src/assets/ultimate): the logo and the pages' backgrounds.
+# menu_art.py: draws Mario Party Ultimate's own menu pictures (src/assets/ultimate): the logo. (The backgrounds: back_art.py.)
 # All drawn here from shapes and Luckiest Guy (Apache 2.0): no picture from the games. Needs pillow, numpy, shapely. python tools/art/menu_art.py FONTS
 import sys, math, random
 import numpy as np
@@ -166,48 +166,4 @@ def draw_logo():
     im = im.resize((W // S, H // S), Image.LANCZOS)
     im.crop(im.getbbox()).save(OUT + 'logo.png', optimize=True)
     print('logo', im.getbbox())
-def dice_block(size, numbers, rot, al):
-    # a dice block of the games: white, rounded, a coloured number on each side; seen from a corner, turned by rot
-    N = 200; Z = 3; R = size * Z; cols = [(226, 40, 60), (44, 74, 220), (130, 40, 190), (20, 150, 80), (236, 120, 10)]
-    q = math.radians(rot); im = Image.new('RGBA', (int(R * 2.4),) * 2); mid = R * 1.2
-    def at(x, y): return (mid + (x * math.cos(q) - y * math.sin(q)) * R, mid + (x * math.sin(q) + y * math.cos(q)) * R)
-    a, b = 0.80, 0.42 # half the width, and the top side's half height
-    p = {'l': (-a, -0.40), 'c': (0, -0.40 + b), 'r': (a, -0.40), 't': (0, -0.40 - b), 'dl': (-a, 0.46), 'dc': (0, 0.46 + b), 'dr': (a, 0.46)}
-    hull = Image.new('L', im.size); ImageDraw.Draw(hull).polygon([at(*p[k]) for k in ('t', 'r', 'dr', 'dc', 'dl', 'l')], fill=255)
-    hull = hull.filter(ImageFilter.GaussianBlur(R * 0.05)).point(lambda v: max(0, min(255, (v - 118) * 12)))
-    im.paste((110, 104, 170, 255), (0, 0), hull)
-    for k, (quad, shade) in enumerate(((('l', 'c', 'dc', 'dl'), 236), (('c', 'r', 'dr', 'dc'), 204), (('l', 't', 'r', 'c'), 255))):
-        face = Image.new('RGBA', (N, N)); d = ImageDraw.Draw(face); d.rounded_rectangle([5, 5, N - 6, N - 6], 34, fill=(shade, shade, min(255, shade + 8), 255))
-        n = numbers[k]; d.text((N / 2, N / 2 + 6), str(n), font=font(LUCKY, 150 if n < 10 else 118), fill=darker(cols[n % 5], 0 if shade > 210 else 0.15) + (255,), anchor='mm')
-        P = [at(*p[c]) for c in quad]; m = []; v = []
-        for (x, y), (u, w) in zip(P, ((0, 0), (N, 0), (N, N), (0, N))):
-            m += [[x, y, 1, 0, 0, 0, -u * x, -u * y], [0, 0, 0, x, y, 1, -w * x, -w * y]]; v += [u, w]
-        im.alpha_composite(face.transform(im.size, Image.PERSPECTIVE, list(np.linalg.solve(np.array(m), np.array(v))), Image.BICUBIC))
-    im = im.resize((im.width // Z,) * 2, Image.LANCZOS); im.putalpha(im.getchannel('A').point(lambda v: int(v * al))); return im
-def background(name, a, b, c, seed, rays=1.0):
-    # a sunburst of two shades from a little above the middle, light in the centre, stars and dice floating over it
-    W, H = 1920, 1080; yy, xx = np.mgrid[0:H, 0:W].astype(np.float32); cx, cy = W / 2, H * 0.42
-    ang = np.arctan2(yy - cy, xx - cx); r = np.hypot(xx - cx, (yy - cy)) / 1100
-    ray = np.clip((np.sin(ang * 14) * r * 90) + 0.5, 0, 1)[..., None]
-    t = np.clip(r, 0, 1)[..., None]
-    base = np.array(a, np.float32) * (1 - t) + np.array(b, np.float32) * t
-    col = base + (np.array(c, np.float32) - base) * ray * (0.20 + 0.12 * (1 - t)) * rays
-    col += 26 * np.exp(-(r[..., None] * 2.6) ** 2)
-    im = Image.fromarray(np.clip(col, 0, 255).astype('uint8'), 'RGB').convert('RGBA')
-    rnd = random.Random(seed); lay = Image.new('RGBA', (W, H))
-    spots = [(gx * W / 8 + rnd.uniform(-70, 70), gy * H / 5 + rnd.uniform(-50, 50)) for gx in range(9) for gy in range(6)]
-    for i, (x, y) in enumerate(spots):
-        away = abs(x - W / 2) / (W / 2)
-        al = int(18 + 34 * away); size = rnd.randint(34, 78); rot = rnd.uniform(-35, 35); k = (i // 6 + i % 6) % 3
-        if k == 0: continue # (MP3's own dice float there, from the player's ROM: ultimate_ui.cpp, put_dice)
-        elif k == 1:
-            _, m = star(size * 3, int(size * 0.8), False); m = m.rotate(rot, Image.BICUBIC); p = Image.new('RGBA', m.size, (255, 255, 255, 0)); p.putalpha(m.point(lambda v: v * al // 255))
-        else:
-            p = Image.new('RGBA', (size * 2, size * 2)); d = ImageDraw.Draw(p); d.ellipse([size * .45, size * .45, size * 1.55, size * 1.55], fill=(255, 255, 255, al)); d.ellipse([size * .68, size * .68, size * 1.32, size * 1.32], fill=(255, 255, 255, al // 3))
-        lay.alpha_composite(p, (max(0, int(x)), max(0, int(y)))) if x < W and y < H else None
-    im.alpha_composite(lay)
-    im.convert('RGB').save(OUT + name + '.png', optimize=True)
 draw_logo()
-background('back_title', (72, 96, 232), (52, 20, 120), (120, 150, 255), 3)
-background('back_minigames', (24, 176, 150), (6, 70, 96), (120, 240, 190), 8)
-background('back_boards', (112, 92, 236), (44, 22, 112), (160, 150, 255), 11, 0.35)

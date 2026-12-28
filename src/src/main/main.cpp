@@ -24,6 +24,7 @@ bool mpu_online_rumble(); // ultimate_online.cpp
 #define SDL_MAIN_HANDLED
 #ifndef _WIN32
 #include <unistd.h>
+#include "../game/ultimate_linux.h"
 #endif
 #ifdef _WIN32
 #include "SDL.h"
@@ -75,7 +76,7 @@ bool mpu_online_rumble(); // ultimate_online.cpp
 #endif
 
 extern const std::string version_string; // (ultimate_update.cpp has it too)
-const std::string version_string = "0.9.3"; // Ultimate's own: the updater compares it with the newest release's
+const std::string version_string = "1.0.1"; // Ultimate's own: the updater compares it with the newest release's
 static const std::string base_version = "0.2.127"; // of Mario Party 3: Recompiled, which this is built on: mods go by it
 
 template<typename... Ts>
@@ -486,9 +487,8 @@ void mpu_restart(bool page) {
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
 #elif !defined(__EMSCRIPTEN__)
-    std::error_code ec;
-    const std::string exe = std::filesystem::read_symlink("/proc/self/exe", ec).string();
-    if (ec) return;
+    const std::string exe = mpu_linux::program.string(); // (as it was at the start: an update may have put a new one there)
+    if (exe.empty()) return;
     if (fork() == 0) {
         if (page) execl(exe.c_str(), exe.c_str(), "--start-page", nullptr);
         else execl(exe.c_str(), exe.c_str(), nullptr);

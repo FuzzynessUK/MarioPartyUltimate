@@ -355,7 +355,7 @@ static void play(s32 index) {
         GwPlayer[i].group = group_of(mg->type, i);
         GwPlayer[i].cpu_difficulty = sLevel[i];
         GwPlayer[i].stat = sCpu[i] ? (GwPlayer[i].stat | PLAYER_IS_CPU) : (GwPlayer[i].stat & ~PLAYER_IS_CPU);
-        GwPlayer[i].gameCoin = 0;
+        GwPlayer[i].gameCoin = GwPlayer[i].bonusCoin = 0;
         GwPlayer[i].coin = MPU_START_COINS; // coins to lose or bet (Bash 'n' Cash, battles); the result is the change
         GwPlayer[i].checkCoin = 0;
         if (mg->type == 3) {
@@ -429,6 +429,16 @@ void MBMasuTypeSet(s16, u8);
 void func_800EBDAC_shared_board(void);
 extern u8 (*D_801012C4_shared_board)[];
 void mpu_debug_mp1_space(s32 space, s32 kind);
+extern s16 D_800D4080_main; // MP3's own test words: a hidden star, coin or item block at every space
+extern u16 D_800D2130_main, D_800D1708_main;
+static void debug_hidden(void) {
+    s32 lab[20];
+    const s32 what = mpu_lab_get(lab) ? lab[17] >> 25 & 7 : 0;
+    if (what == 0) return;
+    D_800D4080_main = what == 1;
+    D_800D2130_main = what == 2;
+    D_800D1708_main = what >= 3;
+}
 static void debug_spaces(void) {
     s32 lab[20];
     s32 i, new = 0;
@@ -458,6 +468,7 @@ void mpu_debug_frame(void) {
     online_places();
     mpu_vm_panels();
     debug_spaces();
+    debug_hidden();
     if (sDebugIntro && omovl >= 0x48 && omovl <= 0x4D && omovlevtno == 2 && D_800A176C_main == 0) {
         sDebugIntro = 0;
         mpu_lab_log(2, 7003, GwSystem.current_board_index);
@@ -695,13 +706,18 @@ static void start_party(void) {
     sLoading = 0;
     sHadSave = _CheckFlag(0x16);
     _ClearFlag(0); // (a new party, whatever was saved or loaded before)
+    _SetFlag(0x1B); // (MP3's "Bonus", which its own menu sets before a party: without it no hidden blocks. Left as each one's save has it otherwise)
+    { // (Debug Tests' "Blue spaces" leave none to hide a block under, and MP3 looks for one until it finds it)
+        s32 lab[20];
+        if (mpu_lab_get(lab) && lab[16] != 0) _ClearFlag(0x1B);
+    }
     omOvlCallEx(0x47, 0, 0x92);
 }
 
 #include "ultimate_tour.h"
 static s32 tour_on(void) { return sTour.state != TOUR_OFF; }
 static s32 tour_half(void) { return sTour.half; }
-static s32 free_play(void) { return sPlaying >= 0 && (!tour_on() || sTour.mode == 1); }
+static s32 free_play(void) { return sPlaying >= 0; } // (a tournament and Play All too: no results of MP3's)
 
 void mpu_menu_music(void);
 void HuAudSeqFadeOut(s16 speed);
@@ -735,6 +751,7 @@ static void main_frame(void) {
     }
 }
 
+static s32 sMgUi; // 1 while the minigame select (ultimate_ui.cpp) is up
 static void menu_frame(omObjData* obj) {
     static s32 list[MPU_MINIGAME_COUNT];
     s32 n;
@@ -785,7 +802,6 @@ static void menu_frame(omObjData* obj) {
     {
         // Ultimate's own minigame select (ultimate_ui.cpp, recompui over the game): the players and the last result go
         // to it, the minigame chosen and the players comes back. (The text list below is the old one, kept unused.)
-        static s32 sMgUi;  // 1 while it is up
         s32 io[8];
         s32 a;
         if (!sMgUi) {
@@ -892,17 +908,25 @@ void mpu_reset_now(void) {
     func_8005F524_main();
     omOvlKill();
 }
+void func_800035E8_main(s16 h);
+void HuAudFXStop(s32);
 void mpu_reset_to_title(void) {
     tour_forget();
     sOriginal = 0;
     sScreen = 0;
     sUiOpen = 0;
+    sMgUi = 0;
     sPlaying = -1;
     sForeign = 0;
     sBoardChosen = 0;
     mpu_board = 0;
     mpu_lab_log(2, 5000, 0);
     HuAudSeqFadeOut(30);
+    { // (a tune over the board's, a battle's, is another player's of songs: the menu's own song would leave it playing)
+        s16 k;
+        for (k = 0; k < 2; k++) if (k != *(s16*)0x800CDBC8) func_800035E8_main(k);
+    }
+    HuAudFXStop(-1);
     omovlhisidx = -1;
     omOvlCallEx(OVL_BOOT, 0, 0x84);
 }
@@ -930,7 +954,7 @@ RECOMP_PATCH void func_801059A0_ovl_boot(void) {
             // A battle's screen (sForeign 2) has already added its share (gameCoin) into coin.
             coins[i] = sForeign == 1 ? sForeignCoins[i]
                      : sForeign == 2 ? GwPlayer[i].coin - MPU_START_COINS
-                     : GwPlayer[i].gameCoin + GwPlayer[i].coin - MPU_START_COINS;
+                     : GwPlayer[i].gameCoin + GwPlayer[i].coin - MPU_START_COINS + (sMpuMinigames[sPlaying].type != 3 ? GwPlayer[i].bonusCoin : 0); // (what is won, which MP3's results screen would have added)
         }
         if (tour_on()) {
             // A battle's places: another game's as its program said, MP3's as its battle screen found them.
@@ -1314,6 +1338,11 @@ static s32 slot_picked(void) {
         if (sSlotMp3[slot] == GwSystem.minigame_index) return sSlotPick[slot];
     }
     return -1;
+}
+
+s32 mpu_wheel_alone(void) { // one of MP1's 1-player ones: who landed there alone
+    s32 i = slot_picked();
+    return i >= 0 && sMpuMinigames[i].type == 8;
 }
 
 // The teams for the wheel's pick: the player who landed there is the one alone, or has a partner drawn.

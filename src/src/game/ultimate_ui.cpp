@@ -10,6 +10,7 @@
 
 #include "ultimate_online.h"
 #include "ultimate_update.h"
+#include "ultimate_times.h"
 #include <random>
 #include <algorithm>
 #include <array>
@@ -61,6 +62,7 @@ bool mpu_costumes_ready();      // ultimate_roms.cpp: Waluigi's and Daisy's were
 extern std::atomic<uint32_t> mpu_picture_gap;
 extern std::atomic<uint32_t> mpu_pictures_shown; // rt64_present_queue.cpp (ultimate_stats.inl)
 #include "mpu_whose.h"          // ultimate_roms.cpp: the costume each character wears
+bool mpu_lab_again(long frame);
 int mpu_lab_ui_pick();         // ultimate_roms.cpp: --ultimate-lab-ui-pick
 std::vector<char> mpu_face_picture(int chr); // ultimate_roms.cpp
 std::vector<char> mpu_board_logo(int choice, int& w, int& h); // ultimate_roms.cpp
@@ -74,12 +76,15 @@ static void lab_setenv(const char* name) { _putenv_s(name, "1"); }
 static void lab_setenv(const char* name) { setenv(name, "1", 1); }
 #endif
 void mpu_settings_open(const std::string& tab); // ultimate_places.inl
+void mpu_title_options(int which); // the same: 0 Game ROMs, 1 Menu Music
 std::vector<char> mpu_dice_picture(int which, float turn, int size);
 void mpu_settings_lab(int page); // tests: 0 the escape menu, 1 Mods, 2 Assign Players
 void mpu_request_reset();
 extern const std::string version_string; // main.cpp
 void mpu_restart(bool start_page); // main.cpp: this program ends and starts again
 bool mpu_choose_rom(int game, const std::filesystem::path& file);
+int mpu_vm_program();                       // ultimate_vm.cpp: which of MP1's and MP2's scenes is open
+bool mpu_vm_minigame_played();
 void mpu_helpers_start();                   // ultimate_handoff.cpp
 
 namespace {
@@ -108,40 +113,25 @@ namespace {
         static bool done = false;
         if (done) return;
         done = true;
-        for (const char* name : { "logo", "back_title", "back_minigames", "back_boards", "controller", "mp4" }) {
+        for (const char* name : { "rays", "shape_star", "shape_ring", "logo", "back_title", "back_minigames", "back_boards", "controller", "mp4", "b_party", "b_party_on", "b_minigames", "b_minigames_on",
+                                 "b_online", "b_online_on", "b_load", "b_load_on", "b_game", "b_game_on", "b_options", "b_options_on", "b_mods",
+                                 "b_mods_on", "b_exit", "b_exit_on" }) {
             std::ifstream f(recompui::file::get_asset_path((std::string("ultimate/") + name + ".png").c_str()), std::ios::binary);
             const std::vector<char> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
             if (!bytes.empty()) queue_image_from_bytes_file(std::string("?/mpu_") + name, bytes);
         }
     }
-    // MP3's dice in the backgrounds, behind everything else (recomp.rcss, .mpu-die), from the player's ROM (none before it is there).
-    void put_dice(ContextId& ctx, Element* root) {
-        if (!dice_there) return;
-        static const struct { float x, y, size; int which; } at[] = {
-            { 3, 7, 84, 0 }, { 76, 8, 118, 1 }, { 30, 25, 62, 2 }, { 66, 27, 58, 3 }, { 3, 68, 92, 2 }, { 14, 45, 60, 1 }, { 87, 42, 66, 0 },
-            { 26, 86, 72, 3 }, { 62, 87, 100, 2 }, { 79, 62, 78, 3 }, { 42, 5, 72, 1 }, { 92, 80, 88, 1 } };
-        for (const auto& d : at) {
-            Image* i = ctx.create_element<Image>(root, "?/mpu_dice_" + std::to_string(d.which));
-            i->set_class("mpu-die");
-            i->set_position(Position::Absolute);
-            i->set_left(d.x, Unit::Percent);
-            i->set_top(d.y, Unit::Percent);
-            i->set_width(d.size, Unit::Dp);
-            i->set_height(d.size, Unit::Dp);
-            i->set_opacity(0.27f); // (the stars and rings painted in the backgrounds: 0.21, without gaps)
-            i->set_pointer_events(PointerEvents::None);
-        }
-    }
+#include "ultimate_back.inl"
     // All of a screen: its lettering, and one of the backgrounds.
     void back_of(Element* root, int which) {
         for (int k = 0; k < 3; k++) root->set_class(std::string("mpu-back-") + kBacks[k], k == which);
-        root->set_class("mpu-over", which < 0); // (over a game: no dice)
+        root->set_class("mpu-over", which < 0); // (over a game: none of it)
     }
     void dress(Element* root, int which) {
         load_menu_art();
         load_dice();
         ContextId ctx = get_current_context();
-        put_dice(ctx, root);
+        moving::build(ctx, root);
         root->set_font_family("Lilita One");
         root->set_class("mpu-root");
         back_of(root, which);
@@ -259,6 +249,7 @@ namespace {
     // Each frame while the screen is up: the lab's choice (tests), after a few seconds.
     void tiles_follow_window();
     void follow_update();
+    void follow_board();
     class Ticker : public Element {
     public:
         Ticker(ResourceId rid, Element* parent) : Element(rid, parent, Events(EventType::Update)) {}
@@ -267,6 +258,7 @@ namespace {
             if (e.type == EventType::Update) {
                 tiles_follow_window();
                 follow_update();
+                follow_board();
                 int pick = mpu_lab_ui_pick();
                 if (title_shown_for_lab() && answer.load() == -1 &&
                     std::chrono::steady_clock::now() - opened_at > std::chrono::seconds(4)) {
@@ -555,10 +547,10 @@ namespace {
     Button* mg_costume_buttons[4] = {};
     std::atomic<int> mg_costumes[4] = { {0}, {0}, {0}, {0} };
     // The players' characters wear these from now on.
-    void wear(const std::atomic<int>* chars, const std::atomic<int>* costumes) {
+    void wear(const std::atomic<int>* chars, const std::atomic<int>* costumes, const int (&pads)[4] = { 0, 1, 2, 3 }) {
         int c[4], w[4];
         for (int p = 0; p < 4; p++) c[p] = chars[p].load() & 7, w[p] = costumes[p].load() % 6;
-        mpu_wear(c, w);
+        mpu_wear(c, w, pads);
         fprintf(stderr, "[ultimate-ui] costumes %d %d %d %d %d %d %d %d\n", mpu_costumes[0], mpu_costumes[1], mpu_costumes[2],
                 mpu_costumes[3], mpu_costumes[4], mpu_costumes[5], mpu_costumes[6], mpu_costumes[7]);
     }
@@ -725,7 +717,7 @@ namespace {
             card->set_display(Display::Flex);
             card->set_flex_direction(FlexDirection::Column);
             card->set_align_items(AlignItems::Center);
-            card->set_gap(4, Unit::Dp);
+            card->set_gap(10, Unit::Dp);
             card->set_padding(8, Unit::Dp);
             card->set_class("mpu-card");
             card->set_class("mpu-p" + std::to_string(p + 1));
@@ -759,7 +751,7 @@ namespace {
         frow->set_flex_direction(FlexDirection::Row);
         frow->set_flex_wrap(FlexWrap::NoWrap);
         frow->set_justify_content(JustifyContent::Center);
-        frow->set_gap(6, Unit::Dp);
+        frow->set_gap(10, Unit::Dp);
         frow->set_flex_shrink(0);
         frow->set_as_navigation_container(NavigationType::Horizontal);
         const char* games[4] = { "All", "MP1", "MP2", "MP3" };
@@ -789,7 +781,7 @@ namespace {
         mg_grid->set_flex_direction(FlexDirection::Row);
         mg_grid->set_flex_wrap(FlexWrap::Wrap);
         mg_grid->set_justify_content(JustifyContent::Center);
-        mg_grid->set_gap(6, Unit::Dp);
+        mg_grid->set_gap(12, Unit::Dp);
         mg_grid->set_as_navigation_container(NavigationType::Auto);
 
         Button* back = mg_ctx.create_element<Button>(root, "Back", ButtonStyle::Tertiary);
@@ -817,6 +809,7 @@ namespace {
     std::atomic<int> duel_map{ 0 };   // Duel Mode's: which of MP3's six duel boards
     const char* const kDuelMaps[6] = { "Gate Guy", "Arrowhead", "Pipesqueak", "Blowhard", "Mr. Mover", "Backtrack" };
     namespace tour { std::string kept(); void read(const std::string& key, const std::vector<int>& v); }
+    namespace run { std::string kept(); void read(const std::vector<int>& v); }
     Element* title_page = nullptr;
     Element* party_page = nullptr;
     Element* debug_page = nullptr;
@@ -856,7 +849,7 @@ namespace {
         { 1, "Baby Bowser's black star", 997 }, { 1, "The false Toad", 995 }, { 1, "Baby Bowser's shop", 994 }, { 1, "Bowser Bomb item game", 993 }, { 2, "Baby Bowser's black star", 997 }, { 2, "The false Toad", 995 }, { 2, "Baby Bowser's shop", 994 }, { 2, "Bowser Bomb item game", 993 }, { 3, "Baby Bowser's black star", 997 }, { 3, "The false Toad", 995 }, { 3, "Baby Bowser's shop", 994 }, { 3, "Bowser Bomb item game", 993 }, { 4, "Baby Bowser's black star", 997 }, { 4, "The false Toad", 995 }, { 4, "Baby Bowser's shop", 994 }, { 4, "Bowser Bomb item game", 993 }, { 5, "Baby Bowser's black star", 997 }, { 5, "The false Toad", 995 }, { 5, "Baby Bowser's shop", 994 }, { 5, "Bowser Bomb item game", 993 }, { 6, "Baby Bowser's black star", 997 }, { 6, "The false Toad", 995 }, { 6, "Baby Bowser's shop", 994 }, { 6, "Bowser Bomb item game", 993 },
         { 100, "? Happening Space", 199 }, { 101, "? Happening Space", 199 }, { 102, "? Happening Space", 199 }, { 103, "? Happening Space", 199 }, { 104, "? Happening Space", 199 }, { 105, "? Happening Space", 199 }, 
         { 100, "Snowman (everyone presses)", 143 }, { 100, "Boo", 146 },
-        { 101, "Button machine", 125 }, { 101, "Boo", 121 }, { 104, "Mine cart 1", 112 }, { 104, "Mine cart 2", 150 }, { 100, "Star space", 998 }, { 100, "The false star (after Multiplying Stars)", 997 }, { 101, "Star space", 998 }, { 101, "The false star (after Multiplying Stars)", 997 }, { 102, "Star space", 998 }, { 102, "The false star (after Multiplying Stars)", 997 }, { 103, "Star space", 998 }, { 103, "The false star (after Multiplying Stars)", 997 }, { 104, "Star space", 998 }, { 104, "The false star (after Multiplying Stars)", 997 }, { 105, "Star space", 998 }, { 105, "The false star (after Multiplying Stars)", 997 },
+        { 101, "Button machine", 125 }, { 101, "Boo", 121 }, { 102, "Boo", 142 }, { 103, "Boo", 141 }, { 104, "Boo", 79 }, { 105, "Boo", 127 }, { 104, "Mine cart 1", 112 }, { 104, "Mine cart 2", 150 }, { 100, "Star space", 998 }, { 100, "The false star (after Multiplying Stars)", 997 }, { 101, "Star space", 998 }, { 101, "The false star (after Multiplying Stars)", 997 }, { 102, "Star space", 998 }, { 102, "The false star (after Multiplying Stars)", 997 }, { 103, "Star space", 998 }, { 103, "The false star (after Multiplying Stars)", 997 }, { 104, "Star space", 998 }, { 104, "The false star (after Multiplying Stars)", 997 }, { 105, "Star space", 998 }, { 105, "The false star (after Multiplying Stars)", 997 },
     };
     std::atomic<int> debug_event{ -1 }; // into the list; the board's own only
     const DebugEvent* debug_event_now(int board) {
@@ -875,7 +868,9 @@ namespace {
     const char* const kDebugItems[] = { "none", "Mushroom", "Skeleton Key", "Poison Mushroom", "Reverse Mushroom", "Cellular Shopper", "Warp Block",
         "Plunder Chest", "Bowser Phone", "Dueling Glove", "Lucky Lamp", "Golden Mushroom", "Boo Bell", "Boo Repellent", "Bowser Suit", "Magic Lamp",
         "Koopa Kard", "Barter Box", "Lucky Charm", "Wacky Watch" }; // MP3's numbers + 1
-    std::atomic<int> debug_bowser{ 0 }, debug_walk{ 0 }, debug_item{ 0 };
+    const char* const kDebugHidden[] = { "as usual", "always a star", "always coins", "always an item", "always the Bowser Bomb" };
+    std::atomic<int> debug_bowser{ 0 }, debug_walk{ 0 }, debug_item{ 0 }, debug_hidden{ 0 };
+    Button *debug_hidden_button = nullptr, *debug_boo_button = nullptr;
     Button* debug_item_button = nullptr;
     Button *debug_bowser_button = nullptr, *debug_walk_button = nullptr, *debug_engine_button = nullptr;
     std::atomic<int> debug_engine{ 0 }; // 1: MP1's and MP2's minigames by the old helper programs, to compare, until the game is closed
@@ -901,6 +896,7 @@ namespace {
     Button* debug_chr[4] = {};
     Button* party_chr[4] = {};
     Image* party_faces[4] = {};
+    Element* party_card[4] = {};
     Button* party_cpu[4] = {};
     Button* party_costume_buttons[4] = {};
     std::atomic<int> party_costumes[4] = { {0}, {0}, {0}, {0} };
@@ -930,23 +926,28 @@ namespace {
         return test != nullptr ? std::atoi(test) : walk_fastest.load() | map_speed.load() << 1;
     }
     std::atomic<int> party_bonus_off{ 0 };        // Bonus Stars: Off
-    std::atomic<int> party_guys{ 1 };             // Game Guy spaces added to MP1's and MP2's boards: 0 to 2 (0 is 3 in the word, where 0 is a party from before)
+    std::atomic<int> party_guys{ 1 }, party_guys2{ 1 }; // Game Guy spaces added to MP1's boards, and to MP2's: 0 to 2 (0 is 3 in the word, where 0 is a party from before)
     std::atomic<int> party_bowsers{ 0 };          // Bowser spaces added to MP1's boards: 0 to 2
     std::atomic<int> party_bowser_kind{ 0 };      // whose Bowser spaces, on every board: 0 both, 1 MP2's, 2 MP3's
     std::atomic<int> party_battles{ 2 };          // battle spaces added to MP1's boards: 0 to 2
-    std::atomic<int> party_new_mushrooms{ 0 }, party_new_minis{ 0 }; // MP1's mushroom and Mini-Game spaces added to MP2's and MP3's: 0 to 2
+    std::atomic<int> party_new_mushrooms{ 0 }, party_new_minis{ 0 };   // MP1's mushroom and Mini-Game spaces added to MP2's boards: 0 to 2
+    std::atomic<int> party_new_mushrooms3{ 0 }, party_new_minis3{ 0 }; // and to MP3's
+    int game_picked();                            // the game of the board that is picked: 0 to 2
     std::atomic<int> party_item_onep{ 0 };        // MP1's 1-player minigames on the item spaces' wheels too, on every board
     std::atomic<int> party_mazes{ 0 };            // MP1's Bumper Ball Mazes among its 1-player minigames on the wheels (a Custom list has its own word on them)
     std::atomic<int> party_shops{ 1 };            // item shops added to MP1's boards: 0 or 1
     std::atomic<int> party_items{ 0 };            // item spaces added to MP1's boards: 0 to 2
+    std::atomic<int> party_boo{ 0 };              // whose Boo is on every board: 0 MP2's and MP3's, 1 MP1's
     std::atomic<int> party_dark{ 0 };             // Baby Bowser's black star space on MP3's boards, and with it the Bowser Bomb there and his Appearing Act
     std::atomic<int> party_chance_from{ 0 };      // whose Chance Time comes, on every board: 0 any, else that game's
     std::atomic<int> party_chances{ 0 };          // Chance Time spaces added there, the same (one at most on Yoshi's Tropical Island: patches/ultimate_boards.c)
     Button* party_bonus_button = nullptr;
     int extras_word(bool drawn) { // kExtrasWord; drawn: with a new number for the places of the spaces a board gets
         const uint32_t n = !drawn ? 0 : std::getenv("MPU_LAB_SPACES") ? uint32_t(std::atoi(std::getenv("MPU_LAB_SPACES"))) : std::random_device{}();
-        return party_bonus_off.load() | (party_guys.load() == 0 ? 3 : party_guys.load()) << 1 | party_bowsers.load() << 3 | party_bowser_kind.load() << 5 | int(n & 0xFFFF) << 7 |
-            party_new_mushrooms.load() << 23 | party_new_minis.load() << 25 | (party_battles.load() == 1 ? 1 << 27 : 0) | party_item_onep.load() << 28 | (party_battles.load() == 0 ? 1 << 29 : 0) | (skip_rules.load() ? 1 << 30 : 0) |
+        const int game = game_picked(), guys = (game == 0 ? party_guys : party_guys2).load();
+        const int mushrooms = (game == 2 ? party_new_mushrooms3 : party_new_mushrooms).load(), minis = (game == 2 ? party_new_minis3 : party_new_minis).load();
+        return party_bonus_off.load() | (guys == 0 ? 3 : guys) << 1 | party_bowsers.load() << 3 | party_bowser_kind.load() << 5 | int(n & 0xFFFF) << 7 |
+            mushrooms << 23 | minis << 25 | (party_battles.load() == 1 ? 1 << 27 : 0) | party_item_onep.load() << 28 | (party_battles.load() == 0 ? 1 << 29 : 0) | (skip_rules.load() ? 1 << 30 : 0) |
             (party_mazes.load() ? int(1u << 31) : 0);
     }
     std::atomic<int> party_stars[4] = {};         // the handicap: the stars each player starts with (0..9)
@@ -957,7 +958,7 @@ namespace {
     Label* party_stars_labels[4] = {};
     Element* party_stars_cells[4] = {};
     std::atomic<int> party_onep{ 6 };             // MP1's 1P Mini-Game spaces, on any board: 6 MP1's 1-player minigames, 7 item spaces, 1 any minigame for everyone, 2 MP2's, 3 MP3's, 4 MP1's, 5 the Custom list's (0: as before there were 6 and 7, in saved games)
-    std::atomic<int> party_mushrooms{ 0 };        // MP1's mushroom spaces: 0 item spaces, 1 its own mushrooms, 2 shops, 3 minigame spaces
+    std::atomic<int> party_mushrooms{ 0 };        // MP1's mushroom spaces: 0 item spaces, 1 its own mushrooms, 2 shops, 3 minigame spaces, 4 a mushroom or a poison one as an item
     // The Item Pool: whose items a party has, 0 MP2's and MP3's, 1 MP2's, 2 MP3's, 3 the Custom list's. The word has a bit
     // for each item taken out, as patches/ultimate_items.c takes them: MP3's numbers 0 to 18, then the Bowser Bomb.
     std::atomic<int> party_pool{ 0 };
@@ -981,7 +982,7 @@ namespace {
         }
         return out == 0xFFFFF ? 0 : out; // (none in: every item)
     }
-    int mushrooms_word() { return party_mushrooms.load() | party_chance_from.load() << 2 | (party_shops.load() ? 0 : 16) | party_items.load() << 5 | items_word() << 7 | party_dark.load() << 27 | party_chances.load() << 28; } // (what MP1's boards get goes with it, and the items)
+    int mushrooms_word() { return (party_mushrooms.load() == 4 ? 1 | 1 << 30 : party_mushrooms.load()) | party_chance_from.load() << 2 | (party_shops.load() ? 0 : 16) | party_items.load() << 5 | items_word() << 7 | party_dark.load() << 27 | party_chances.load() << 28 | (party_boo.load() ? int(1u << 31) : 0); } // (what MP1's boards get goes with it, and the items)
     std::atomic<int> party_duels{ 0 };            // whose duels the duel wheel has, on every board: 0 (and 1, once) all, 2 MP2's, 3 MP3's, 4 the Custom list's
     constexpr int custom_count = int(sizeof(mpu_data::sMpuMinigames) / sizeof(mpu_data::sMpuMinigames[0]));
     std::array<std::atomic<bool>, custom_count> custom_off{}; // Board Changes' Custom list of minigames: these taken out
@@ -1019,9 +1020,12 @@ namespace {
     template <typename F> void edit_title(F f) {
         Skin skin;
         const auto lock = lock_ui();
-        bool opened = title_ctx.open_if_not_already();
+        // (one at a time: what is open, if anything is, is closed first and opened again after it; a room's news come with none)
+        ContextId was = recompui::try_close_current_context();
+        title_ctx.open();
         f();
-        if (opened) title_ctx.close();
+        title_ctx.close();
+        if (was != ContextId::null()) was.open();
     }
 
     // The choices of the title screen's options (page 13), and back to the page and the button they were opened from.
@@ -1086,49 +1090,71 @@ namespace {
     }
 
     // The menu's music: the songs of the three games by the numbers patches/ultimate_title.c gives them (MP3's own,
-    // 131 + MP2's, 229 + MP1's, 310 + MP1's second file's). MP1's and MP2's names are their own (MP1's Option House and MP2's
-    // record list); MP3 has no such list: its songs by where they play.
-    struct Song { int id; const char* name; };
+    // 131 + MP2's, 229 + MP1's, 310 + MP1's second file's), by the games' own names: MP1's juke box, MP2's record list and
+    // MP3's sound room (its numbers go as its soundtrack does). In four groups.
+    const char* const kSongGroups[4] = { "Menu", "Boards", "Minigames", "Credits" };
+    struct Song { int id; const char* name; int group; };
     struct SongList { const char* title; std::vector<Song> songs; };
     const std::vector<SongList>& song_lists() {
         static const std::vector<SongList> lists = {
-            { "Mario Party", { { 311, "Mario Party Theme" }, { 231, "Peaceful Mushroom Village" }, { 232, "Traveling the Warp Pipe" },
-                { 233, "Mushroom Bank Theme" }, { 234, "Option House Theme" }, { 235, "Mushroom Shop Theme" }, { 236, "Mini-Game House Theme" },
-                { 237, "Jungle Adventure" }, { 238, "Birthday Cake" }, { 239, "Tropical Island" }, { 240, "Battle Canyon" },
-                { 241, "Engine Room" }, { 242, "Rainbow Castle" }, { 243, "Magma Mountain" }, { 244, "Eternal Star" },
-                { 245, "Outcome of Adventure" }, { 246, "Adventure Begins" }, { 247, "Bowser's Theme" }, { 248, "Koopa Troopa Theme" },
-                { 315, "Everyone's a Super Star!" }, { 250, "Play a Mini-Game!" }, { 253, "Move to the Mambo!" }, { 254, "The Wide, Wide Ocean" },
-                { 255, "In the Mushroom Forest" }, { 256, "Ducking and Dodging" }, { 257, "Full of Danger" }, { 258, "Coins of the World" },
-                { 259, "Taking Coins" }, { 260, "The Room Underground" }, { 261, "Slowly, Slowly" }, { 262, "Dodging Danger" },
-                { 263, "Let's Limbo!" }, { 264, "Let's Go Lightly" }, { 265, "Hit or Miss Chance Game" }, { 266, "Can It Be Done?" },
-                { 267, "Faster Than All" }, { 268, "Saving Courage" }, { 312, "The Power of Stars" }, { 313, "Ending" },
-                { 271, "Playing the Game" }, { 272, "Where Have the Stars Gone" }, { 316, "Opening" }, { 276, "The Stolen Star" },
-                { 277, "Where's the Star?" }, { 278, "Mini-Game Stadium Theme" }, { 294, "Mini-Game Island Theme" } } },
-            { "Mario Party 2", { { 140, "Pirate Land" }, { 139, "Western Land" }, { 141, "Space Land" }, { 143, "Mystery Land" },
-                { 142, "Horror Land" }, { 181, "Mini-Game Land" }, { 136, "Rules Land" }, { 145, "Adventure Begins" },
-                { 189, "The Way to Play" }, { 148, "Star Spot" }, { 149, "Bowser's Theme" }, { 192, "I Can Do It!" }, { 166, "Chance Time" },
-                { 150, "A Ways to Go" }, { 168, "Duel!" }, { 146, "The Adventure Ends" }, { 147, "Ending" }, { 190, "The Star Appears" },
-                { 191, "Bowser Appears" }, { 153, "Let the Game Begin" }, { 158, "Going for the Coins" }, { 159, "Not Gonna Lose" },
-                { 160, "Keepin' on the Path" }, { 161, "Couldn't Be Better" }, { 162, "Know What I Mean?" }, { 163, "That's All of It" },
-                { 164, "Let's Have Some Fun" }, { 165, "The Blue Skies Yonder" }, { 167, "Going Somewhere" }, { 169, "No Fright, No Fear" },
-                { 170, "Don't Look Back" }, { 171, "Got an Item" }, { 172, "This Way That" }, { 173, "Walking Underwater" },
-                { 174, "Spinning Polka" }, { 151, "How Many" }, { 152, "Take the Coin" }, { 182, "Woody" }, { 183, "Mini-Game Park" },
-                { 185, "Mini-Game Stadium" }, { 187, "Coaster" }, { 204, "Coaster (Double Mix)" }, { 205, "Coaster (Single Mix)" },
-                { 206, "Coaster (Hip Hop Mix)" }, { 207, "Coaster (Duo Mix)" }, { 208, "Coaster (Hermit Mix)" }, { 209, "Coaster (Speed Mix)" },
-                { 210, "Coaster (Survival Mix)" }, { 133, "Go Lucky" }, { 132, "Story One" }, { 195, "Story Two" }, { 196, "Story Three" },
-                { 134, "Welcome to Mario Land" }, { 135, "Laboratory" }, { 138, "In the Pipe" }, { 144, "Bowser Land" }, { 193, "Bowser Parade" },
-                { 137, "Credits" } } },
-            { "Mario Party 3", { { 0x02, "Title Screen" }, { 0x01, "Opening Story" }, { 0x03, "File Select" }, { 0x04, "Mode Select" },
-                { 0x09, "Party Setup" }, { 0x0A, "Board Choice" }, { 0x08, "Minigame Room" }, { 0x4A, "Options" }, { 0x0B, "Tutorial" },
-                { 0x0D, "Adventure Begins" }, { 0x18, "Chilly Waters" }, { 0x19, "Deep Bloober Sea" }, { 0x1A, "Spiny Desert" },
-                { 0x1B, "Woody Woods" }, { 0x1C, "Creepy Cavern" }, { 0x1D, "Waluigi's Island" }, { 0x1E, "Duel Boards 1" }, { 0x1F, "Duel Boards 2" },
-                { 0x12, "Star Spot" }, { 0x13, "Last Five Turns" }, { 0x42, "Chance Time" }, { 0x43, "Game Guy" }, { 0x24, "Koopa's Bank" },
-                { 0x10, "Minigame Rules" }, { 0x14, "Minigame Results" }, { 0x15, "Battle Results" }, { 0x0F, "Board Results" },
-                { 0x20, "Showdown" }, { 0x2E, "Minigames: River Raiders" }, { 0x2F, "Minigames: Tidal Toss" }, { 0x30, "Minigames: Snowball Summit" },
-                { 0x31, "Minigames: Messy Memory" }, { 0x32, "Minigames: Ridiculous Relay" }, { 0x33, "Minigames: Parasol Plummet" },
-                { 0x34, "Minigames: Cheep Cheep Chase" }, { 0x35, "Minigames: Eye Sore" }, { 0x36, "Minigames: Eatsa Pizza" },
-                { 0x37, "Minigames: Bounce 'n' Trounce" }, { 0x38, "Minigames: Toadstool Titan" }, { 0x3F, "The Beat Goes On" },
-                { 0x41, "Stardust Battle" }, { 0x44, "Item Minigames" }, { 0x4C, "Minigame Mode" }, { 0x4E, "Staff Credits" } } },
+            { "Mario Party", {
+                { 316, "Opening", 0 }, { 311, "Mario Party Theme", 0 }, { 231, "Peaceful Mushroom Village", 0 },
+                { 271, "Playing the Game", 0 }, { 232, "Traveling the Warp Pipe", 0 }, { 233, "Mushroom Bank Theme", 0 },
+                { 235, "Mushroom Shop Theme", 0 }, { 234, "Option House Theme", 0 }, { 236, "Mini-Game House Theme", 0 },
+                { 246, "Adventure Begins", 1 }, { 237, "Jungle Adventure", 1 }, { 238, "Birthday Cake", 1 },
+                { 239, "Tropical Island", 1 }, { 240, "Battle Canyon", 1 }, { 241, "Engine Room", 1 },
+                { 242, "Rainbow Castle", 1 }, { 243, "Magma Mountain", 1 }, { 244, "Eternal Star", 1 },
+                { 272, "Where Have the Stars Gone", 1 }, { 277, "Where's the Star?", 1 }, { 276, "The Stolen Star", 1 },
+                { 248, "Koopa Troopa Theme", 1 }, { 247, "Bowser's Theme", 1 }, { 265, "Hit or Miss Chance Game", 1 },
+                { 312, "The Power of Stars", 1 }, { 245, "Outcome of Adventure", 1 },
+                { 250, "Play a Mini-Game!", 2 }, { 255, "In the Mushroom Forest", 2 }, { 256, "Ducking and Dodging", 2 },
+                { 257, "Full of Danger", 2 }, { 254, "The Wide, Wide Ocean", 2 }, { 258, "Coins of the World", 2 },
+                { 259, "Taking Coins", 2 }, { 264, "Let's Go Lightly", 2 }, { 267, "Faster Than All", 2 },
+                { 260, "The Room Underground", 2 }, { 261, "Slowly, Slowly", 2 }, { 266, "Can It Be Done?", 2 },
+                { 262, "Dodging Danger", 2 }, { 268, "Saving Courage", 2 }, { 253, "Move to the Mambo!", 2 },
+                { 263, "Let's Limbo!", 2 }, { 278, "Mini-Game Stadium Theme", 2 }, { 294, "Mini-Game Island Theme", 2 },
+                { 313, "Ending", 3 }, { 315, "Everyone's a Super Star!", 3 }, } },
+            { "Mario Party 2", {
+                { 133, "Go Lucky", 0 }, { 132, "Story One", 0 }, { 195, "Story Two", 0 }, { 196, "Story Three", 0 },
+                { 134, "Welcome to Mario Land", 0 }, { 136, "Rules Land", 0 }, { 135, "Laboratory", 0 }, { 138, "In the Pipe", 0 },
+                { 145, "Adventure Begins", 1 }, { 140, "Pirate Land", 1 }, { 139, "Western Land", 1 }, { 141, "Space Land", 1 },
+                { 143, "Mystery Land", 1 }, { 142, "Horror Land", 1 }, { 144, "Bowser Land", 1 }, { 148, "Star Spot", 1 },
+                { 190, "The Star Appears", 1 }, { 191, "Bowser Appears", 1 }, { 149, "Bowser's Theme", 1 },
+                { 193, "Bowser Parade", 1 }, { 166, "Chance Time", 1 }, { 168, "Duel!", 1 }, { 150, "A Ways to Go", 1 },
+                { 146, "The Adventure Ends", 1 },
+                { 189, "The Way to Play", 2 }, { 192, "I Can Do It!", 2 }, { 153, "Let the Game Begin", 2 },
+                { 158, "Going for the Coins", 2 }, { 159, "Not Gonna Lose", 2 }, { 160, "Keepin' on the Path", 2 },
+                { 161, "Couldn't Be Better", 2 }, { 162, "Know What I Mean?", 2 }, { 163, "That's All of It", 2 },
+                { 164, "Let's Have Some Fun", 2 }, { 165, "The Blue Skies Yonder", 2 }, { 167, "Going Somewhere", 2 },
+                { 169, "No Fright, No Fear", 2 }, { 170, "Don't Look Back", 2 }, { 171, "Got an Item", 2 },
+                { 172, "This Way That", 2 }, { 173, "Walking Underwater", 2 }, { 174, "Spinning Polka", 2 },
+                { 151, "How Many", 2 }, { 152, "Take the Coin", 2 }, { 181, "Mini-Game Land", 2 }, { 182, "Woody", 2 },
+                { 183, "Mini-Game Park", 2 }, { 185, "Mini-Game Stadium", 2 }, { 187, "Coaster", 2 },
+                { 204, "Coaster (Double Mix)", 2 }, { 205, "Coaster (Single Mix)", 2 }, { 206, "Coaster (Hip Hop Mix)", 2 },
+                { 207, "Coaster (Duo Mix)", 2 }, { 208, "Coaster (Hermit Mix)", 2 }, { 209, "Coaster (Speed Mix)", 2 },
+                { 210, "Coaster (Survival Mix)", 2 },
+                { 147, "Ending", 3 }, { 137, "Credits", 3 }, } },
+            { "Mario Party 3", {
+                { 0x01, "Opening Demo", 0 }, { 0x02, "Title Screen", 0 }, { 0x39, "Prologue 1", 0 }, { 0x3A, "Prologue 2", 0 },
+                { 0x3B, "Prologue 3", 0 }, { 0x03, "Select File", 0 }, { 0x04, "Castle Grounds", 0 },
+                { 0x07, "Inside the Castle", 0 }, { 0x08, "Free-Play Room", 0 }, { 0x09, "Star Lift", 0 },
+                { 0x0A, "Preparations", 0 }, { 0x0B, "Rules Map", 0 }, { 0x4C, "Battle Room", 0 }, { 0x4D, "Game Guy's Room", 0 },
+                { 0x4A, "Sound Configuration", 0 },
+                { 0x0D, "The Adventure Begins", 1 }, { 0x18, "Chilly Waters", 1 }, { 0x19, "Deep Bloober Sea", 1 },
+                { 0x1A, "Spiny Desert", 1 }, { 0x1B, "Woody Woods", 1 }, { 0x1C, "Creepy Cavern", 1 },
+                { 0x1D, "Waluigi's Island", 1 }, { 0x1E, "Good Luck!", 1 }, { 0x1F, "The Winner is... Me!", 1 },
+                { 0x12, "Here's the Star", 1 }, { 0x24, "Bowser Event", 1 }, { 0x42, "Chance Time", 1 },
+                { 0x3C, "Genie's Theme", 1 }, { 0x3D, "Jeanie's Theme", 1 }, { 0x13, "Still Going", 1 },
+                { 0x0F, "The Adventure Ends", 1 }, { 0x21, "Foolish Bowser", 1 }, { 0x28, "Heeeere's Waluigi!", 1 },
+                { 0x29, "Vs. Millennium Star!", 1 }, { 0x26, "Victory!", 1 }, { 0x2C, "Defeat...", 1 },
+                { 0x10, "Begin Mini-Game", 2 }, { 0x2D, "Aim", 2 }, { 0x2E, "Don't Hurry", 2 }, { 0x2F, "Panic!", 2 },
+                { 0x30, "Fighting Spirit", 2 }, { 0x31, "Got It?", 2 }, { 0x32, "Let's Get a Move On", 2 },
+                { 0x33, "Looking Ahead", 2 }, { 0x34, "Big Trouble!", 2 }, { 0x35, "What to Do!?!", 2 },
+                { 0x36, "Mustn't Panic", 2 }, { 0x37, "Nice and Easy", 2 }, { 0x38, "On Your Toes", 2 },
+                { 0x44, "Item Mini-Game", 2 }, { 0x43, "Game Guy Mini-Game", 2 }, { 0x48, "Game Guy Dance", 2 },
+                { 0x3F, "Bang Out a Drum", 2 }, { 0x41, "Stardust Battle", 2 }, { 0x14, "Mini-Game End 1", 2 },
+                { 0x15, "Mini-Game End 2", 2 },
+                { 0x2A, "The End", 3 }, { 0x06, "Staff Credits", 3 }, } },
         };
         return lists;
     }
@@ -1144,10 +1170,45 @@ namespace {
     Element* update_corner = nullptr;
     Button* update_button = nullptr;
     Label* update_line = nullptr;
+    // A newer version is out: this one isn't played any more (everybody online has the same). The title has one page
+    // alone then, with the update and the way out. Without the internet nothing is known of one, and the game starts.
+    namespace online { bool in_room(); }
+    bool update_must = false;
+    Element* must_page = nullptr;
+    Button* must_button = nullptr;
+    Label *must_line = nullptr, *must_more = nullptr;
+    void show_page(int which);
+    void press_update() {
+        switch (mpu_update::state()) {
+            case mpu_update::Found: mpu_update::get(); break;
+            case mpu_update::Ready: mpu_restart(false); break;
+            default: mpu_update::check(); break;
+        }
+    }
+    void follow_must(mpu_update::State s) {
+        static std::string was = "-";
+        if (s == mpu_update::Found) update_must = true;
+        if (s == mpu_update::Latest && update_must) { // (it was taken back)
+            update_must = false;
+            edit_title([]() { show_page(0); });
+        }
+        if (!update_must || online::in_room()) return;
+        if (page_now != 18) edit_title([]() { show_page(18); });
+        const std::string now = std::to_string(int(s)) + mpu_update::text();
+        if (now == was) return;
+        was = now;
+        const bool busy = s == mpu_update::Checking || s == mpu_update::Getting;
+        must_button->set_text(s == mpu_update::Found ? "Update Now" : s == mpu_update::Ready ? "Restart Now" : busy ? "Please Wait..." : "Try Again");
+        must_button->set_enabled(!busy);
+        must_line->set_text(mpu_update::text());
+        must_more->set_text(s == mpu_update::Failed ? "You can also download it yourself: " + mpu_update::page() : "Your saves and settings stay as they are.");
+    }
     void follow_update() { // (each frame: what the updater says now)
         static std::string was = "-";
-        if (update_line == nullptr || page_now != 0) return;
+        if (update_line == nullptr) return;
         const mpu_update::State s = mpu_update::state();
+        follow_must(s);
+        if (page_now != 0 && page_now != 18) return;
         static const bool lab = std::getenv("MPU_LAB_UPDATE_PRESS") != nullptr; // tests: the button presses itself
         if (lab && s == mpu_update::Found) mpu_update::get();
         if (lab && s == mpu_update::Ready) { static bool once = false; if (!once) { once = true; mpu_restart(false); } }
@@ -1179,6 +1240,7 @@ namespace {
         o << "\nspeeds " << walk_fastest.load() << ' ' << map_speed.load();
         o << "\nextras " << party_bonus_off.load() << ' ' << party_guys.load() << ' ' << party_bowsers.load() << ' ' << party_bowser_kind.load()
           << ' ' << party_battles.load() << ' ' << party_new_mushrooms.load() << ' ' << party_new_minis.load() << ' ' << party_item_onep.load();
+        o << "\neachgame " << party_guys2.load() << ' ' << party_new_mushrooms3.load() << ' ' << party_new_minis3.load(); // (after extras, which sets them too: a file from before)
         o << "\nmazes " << party_mazes.load();
         o << "\ncustomout"; // (what is taken out, by the list's numbers)
         for (int i = 0; i < custom_count; i++) if (custom_off[i]) o << ' ' << i;
@@ -1186,7 +1248,7 @@ namespace {
         o << "\nitempool " << party_pool.load() << "\nitemsout";
         for (int i = 0; i < item_count; i++) if (item_off[i]) o << ' ' << i;
         o << "\nmp1adds " << party_shops.load() << ' ' << party_items.load();
-        o << "\nmp1chance " << party_chances.load() << "\nchancefrom " << party_chance_from.load() << "\nblackstar " << party_dark.load();
+        o << "\nmp1chance " << party_chances.load() << "\nchancefrom " << party_chance_from.load() << "\nblackstar " << party_dark.load() << "\nboo " << party_boo.load();
         o << "\ndebug " << debug_on.load() << "\nnewcostumes " << new_costumes.load();
         o << "\nhandicap";
         for (auto& v : party_stars) o << ' ' << v.load();
@@ -1198,7 +1260,7 @@ namespace {
         for (auto& v : players) o << ' ' << v.load();
         for (auto& v : mg_costumes) o << ' ' << v.load();
         o << "\nskiprules " << skip_rules.load() << "\nshowfps " << stats_line::on.load();
-        o << "\nonline " << online_streamer() << ' ' << online_name() << "\n" << tour::kept();
+        o << "\nonline " << online_streamer() << ' ' << online_name() << "\n" << tour::kept() << run::kept();
         return o.str();
     }
     std::string menu_saved;
@@ -1236,21 +1298,24 @@ namespace {
                 for (size_t i = 0; i < all_boards().size(); i++) if (all_boards()[i].choice == v[0]) party_board_index = int(i);
             }
             if (key == "turns" && v.size() == 1) for (int t : kTurns) if (t == v[0]) party_turns = t;
-            if (key == "options" && v.size() == 4 && in_range(0, 4) && in_range(1, 4) && in_range(2, 3) && in_range(3, 7)) {
+            if (key == "options" && v.size() == 4 && in_range(0, 4) && in_range(1, 4) && in_range(2, 4) && in_range(3, 7)) {
                 party_wheel = v[0]; party_duels = v[1]; party_mushrooms = v[2]; party_onep = v[3] == 0 ? 6 : v[3];
             }
             if (key == "game" && v.size() == 5 && in_range(0, 1) && in_range(1, 1) && in_range(2, 2) && in_range(3, 2) && (v[4] == 0 || v[4] == 2)) {
                 for (int i = 0; i < 5; i++) game_opts[i] = v[i];
             }
             if (key == "tour" || key == "tourout") tour::read(key, v);
+            if (key == "speedrun") run::read(v);
             if (key == "customout") for (int i : v) if (i >= 0 && i < custom_count) custom_off[i] = true;
             if (key == "driversed" && v.size() == 1 && drivers_ed >= 0) custom_off[drivers_ed] = v[0] == 0;
+            if (key == "boo" && v.size() == 1 && in_range(0, 1)) party_boo = v[0];
             if (key == "blackstar" && v.size() == 1 && in_range(0, 1)) party_dark = v[0];
             if (key == "chancefrom" && v.size() == 1 && in_range(0, 3)) party_chance_from = v[0];
             if (key == "mp1chance" && v.size() == 1 && in_range(0, 2)) party_chances = v[0];
             if (key == "mp1adds" && v.size() == 2 && in_range(0, 1) && in_range(1, 2)) { party_shops = v[0]; party_items = v[1]; }
             if (key == "itempool" && v.size() == 1 && in_range(0, 3)) party_pool = v[0];
             if (key == "itemsout") for (int i : v) if (i >= 0 && i < item_count) item_off[i] = true;
+            if (key == "eachgame" && v.size() == 3 && in_range(0, 2) && in_range(1, 2) && in_range(2, 2)) { party_guys2 = v[0]; party_new_mushrooms3 = v[1]; party_new_minis3 = v[2]; }
             if (key == "mazes" && v.size() == 1) party_mazes = v[0] != 0;
             if (key == "showfps" && v.size() == 1) stats_line::on = v[0] != 0;
             if (key == "newcostumes" && v.size() == 1) new_costumes = v[0] != 0;
@@ -1258,10 +1323,10 @@ namespace {
             if (key == "debug" && v.size() == 1) debug_on = v[0] != 0;
             if (key == "extras" && v.size() == 8 && in_range(7, 1)) { party_item_onep = v[7]; v.resize(7); }
             if (key == "extras" && v.size() == 7 && in_range(4, 2) && in_range(5, 2) && in_range(6, 2)) {
-                party_battles = v[4]; party_new_mushrooms = v[5]; party_new_minis = v[6];
+                party_battles = v[4]; party_new_mushrooms = party_new_mushrooms3 = v[5]; party_new_minis = party_new_minis3 = v[6];
                 v.resize(4);
             }
-            if (key == "extras" && v.size() == 4 && in_range(0, 1) && in_range(1, 2) && in_range(2, 2) && in_range(3, 2)) { party_bonus_off = v[0]; party_guys = v[1]; party_bowsers = v[2]; party_bowser_kind = v[3]; }
+            if (key == "extras" && v.size() == 4 && in_range(0, 1) && in_range(1, 2) && in_range(2, 2) && in_range(3, 2)) { party_bonus_off = v[0]; party_guys = party_guys2 = v[1]; party_bowsers = v[2]; party_bowser_kind = v[3]; }
             if (key == "speeds" && v.size() == 2 && in_range(0, 1) && in_range(1, 2)) { walk_fastest = v[0]; map_speed = v[1]; }
             if (key == "handicap" && (v.size() == 4 || v.size() == 5) && in_range(0, 9) && in_range(1, 9) && in_range(2, 9) && in_range(3, 9)) {
                 for (int i = 0; i < 4; i++) party_stars[i] = v[i];
@@ -1271,7 +1336,7 @@ namespace {
                 const bool party = key == "party";
                 bool ok = true;
                 for (size_t i = 0; i < v.size(); i++) ok = ok && in_range(i, i < 4 ? 7 : i < 8 ? 1 : party && i < 12 ? 2 : 5);
-                for (int i = 0; party && i < 4; i++) for (int j = 0; j < i; j++) ok = ok && v[i] != v[j];
+                for (int i = 0; party && i < 4; i++) for (int j = 0; j < i; j++) ok = ok && (v[i] != v[j] || v[12 + i] != v[12 + j]); // (the same character, in another outfit)
                 if (!ok) continue;
                 for (size_t i = 0; i < v.size(); i++) {
                     if (party) (i < 12 ? party_players[i] : party_costumes[i - 12]) = v[i];
@@ -1320,6 +1385,10 @@ namespace {
     Button* party_board_button = nullptr;
     Image* party_board_picture = nullptr;
     Element* music_page = nullptr;
+    const char* const kOptionTabs[5] = { "Game ROMs", "Menu Music", "Controls", "Graphics", "Sound" };
+    Element* option_tabs = nullptr;
+    Button* option_tab[5] = {};
+    void title_options(int which);
     ScrollContainer* music_of[3] = {};
     Button* music_tab[3] = {};
     Label* music_label = nullptr;
@@ -1329,6 +1398,8 @@ namespace {
 
     void show_page(int which);
     void refresh_party();
+    int game_of(int choice); // (below)
+    int game_picked() { return game_of(all_boards()[party_board_index.load()].choice); }
     int game_of(int choice) { return choice >= 100 ? 2 : choice >= 7 ? 0 : 1; }
 
     // A tile's place, by the window's shape (its height is 1080 dp): as many across as the game's rows have.
@@ -1427,7 +1498,7 @@ namespace {
             music_of[g]->set_display(g == game ? Display::Block : Display::None);
             music_tab[g]->apply_button_style(g == game ? ButtonStyle::Primary : ButtonStyle::Secondary);
         }
-        for (const SongButton& s : song_buttons) s.button->apply_button_style(s.id == now ? ButtonStyle::Success : ButtonStyle::Tertiary);
+        for (const SongButton& s : song_buttons) s.button->set_class("mpu-song-on", s.id == now);
         music_label->set_text("Playing: " + song_name(now));
     }
     void choose_song(int id) {
@@ -1444,7 +1515,7 @@ namespace {
     }
     void build_boards_page() {
         heading(title_ctx, boards_page, "CHOOSE A BOARD");
-        static const char* const names[kBoardTabs] = { "Mario Party", "Mario Party 2", "Mario Party 3", "Mario Party 4" };
+        static const char* const names[kBoardTabs] = { "Mario Party 1", "Mario Party 2", "Mario Party 3", "Mario Party 4" };
         Element* tabs = flex(boards_page, FlexDirection::Row, 12, NavigationType::Horizontal);
         for (int g = 0; g < kBoardTabs; g++) {
             boards_tab[g] = title_ctx.create_element<Button>(tabs, words(names[g]), ButtonStyle::Secondary, ButtonSize::Medium);
@@ -1506,11 +1577,25 @@ namespace {
         Button* back = title_ctx.create_element<Button>(boards_page, "Back", ButtonStyle::Tertiary, ButtonSize::Medium);
         back->add_pressed_callback([]() { edit_title([]() { show_page(boards_from); }); });
     }
+    // One of Options' pages here: what is in it, as tall as the settings' pages, so that Back is where it is there.
+    Element* option_box(Element* p, float gap) {
+        p->set_height(100, Unit::Percent);
+        p->set_padding_top(122, Unit::Dp); // (under the tabs)
+        p->set_justify_content(JustifyContent::FlexStart);
+        p->set_gap(16, Unit::Dp);
+        Element* in = flex(p, FlexDirection::Column, gap, NavigationType::Vertical);
+        in->set_align_items(AlignItems::Center);
+        in->set_justify_content(JustifyContent::Center);
+        in->set_width(100, Unit::Percent);
+        in->set_height(790, Unit::Dp);
+        in->set_flex_shrink(0);
+        return in;
+    }
     void build_music_page() {
-        heading(title_ctx, music_page, "MENU MUSIC");
-        music_label = title_ctx.create_element<Label>(music_page, "", LabelStyle::Small);
+        Element* in = option_box(music_page, 12);
+        music_label = title_ctx.create_element<Label>(in, "", LabelStyle::Small);
         music_label->set_flex_shrink(0);
-        Element* tabs = flex(music_page, FlexDirection::Row, 12, NavigationType::Horizontal);
+        Element* tabs = flex(in, FlexDirection::Row, 12, NavigationType::Horizontal);
         tabs->set_flex_shrink(0);
         for (int g = 0; g < 3; g++) {
             music_tab[g] = title_ctx.create_element<Button>(tabs, words(song_lists()[g].title), ButtonStyle::Secondary, ButtonSize::Medium);
@@ -1518,17 +1603,29 @@ namespace {
             music_tab[g]->add_pressed_callback([g]() { edit_title([g]() { show_music_of(g); }); });
         }
         for (int g = 0; g < 3; g++) {
-            music_of[g] = title_ctx.create_element<ScrollContainer>(music_page, ScrollDirection::Vertical);
-            music_of[g]->set_width(1000, Unit::Dp);
+            music_of[g] = title_ctx.create_element<ScrollContainer>(in, ScrollDirection::Vertical);
+            music_of[g]->set_width(1260, Unit::Dp);
             music_of[g]->set_flex(1.0f, 1.0f, 0.0f); // (all the height the page has left)
-            Element* list = flex(music_of[g], FlexDirection::Column, 8, NavigationType::GridCol);
-            const std::vector<Song>& songs = song_lists()[g].songs;
-            for (size_t i = 0; i < songs.size(); i += 2) {
-                Element* row = flex(list, FlexDirection::Row, 12, NavigationType::GridRow);
-                for (size_t k = i; k < i + 2 && k < songs.size(); k++) {
-                    Button* b = title_ctx.create_element<Button>(row, words(songs[k].name), ButtonStyle::Tertiary, ButtonSize::Medium);
-                    b->set_width(480, Unit::Dp);
-                    const int id = songs[k].id;
+            Element* list = flex(music_of[g], FlexDirection::Column, 2, NavigationType::GridCol);
+            for (int group = 0; group < 4; group++) {
+                Label* head = title_ctx.create_element<Label>(list, words(kSongGroups[group]), LabelStyle::Normal);
+                head->set_class("mpu-songs");
+                Element* row = nullptr;
+                int across = 0;
+                for (const Song& song : song_lists()[g].songs) {
+                    if (song.group != group) continue;
+                    if (across++ % 3 == 0) {
+                        row = flex(list, FlexDirection::Row, 0, NavigationType::GridRow);
+                        row->set_width(1230, Unit::Dp);
+                        row->set_justify_content(JustifyContent::FlexStart);
+                    }
+                    Button* b = title_ctx.create_element<Button>(row, words(song.name), ButtonStyle::Basic, ButtonSize::Small); // (words alone)
+                    b->set_class("mpu-song");
+                    b->hide_focus_ring();
+                    b->set_width(410, Unit::Dp);
+                    b->set_justify_content(JustifyContent::FlexStart);
+                    b->set_label_size(26);
+                    const int id = song.id;
                     b->add_pressed_callback([id]() { choose_song(id); });
                     song_buttons.push_back({ b, id });
                 }
@@ -1582,7 +1679,7 @@ namespace {
             uint8_t head[kSaveHead] = { 'M', 'P', 'U', 'S', 1 };
             for (int p = 0; p < 4; p++) {
                 const int chr = block[32 + 0x68 + p * 0x38 + 3] & 7;
-                head[8 + p] = uint8_t(mpu_costume_of(p, chr));
+                head[8 + p] = uint8_t(mpu_costume_of(block[32 + 0x68 + p * 0x38 + 2] & 3, chr));
                 head[12 + p] = uint8_t(mpu_online_who(block[32 + 0x68 + p * 0x38 + 2] & 3));
             }
             f.write((const char*)head, sizeof(head));
@@ -1639,6 +1736,11 @@ namespace {
             s.step[k]->set_opacity(k <= at ? 1.0f : 0.55f);
         }
     }
+    // A guest in a room looks at the host's Board Changes and Game Options, and changes nothing: the values come from the
+    // party's words the host sends (mushrooms_word, extras_word, custom_words), not from this computer's own.
+    bool looking = false;
+    std::vector<int32_t> looked; // those words
+    void options_left(); // ultimate_room.inl's: back to the room
     void refresh_game_options();
     void build_steps(Element* parent, Steps& s, const char* name, std::initializer_list<const char*> steps, void (*chosen)(int)) {
         Element* row = flex(parent, FlexDirection::Row, 18, NavigationType::GridRow);
@@ -1660,12 +1762,16 @@ namespace {
         }
     }
     void refresh_game_options() {
-        game_opt_buttons[0]->set_text(words(std::string("Minigame Screen: ") + (game_opts[0].load() ? "Hide" : "Show")));
-        game_opt_buttons[1]->set_text(words(std::string("Show COM Minigames: ") + (game_opts[1].load() ? "Off" : "On")));
-        slide(speed_sliders[0], walk_fastest.load() && game_opts[2].load() == 0 ? 3 : 2 - game_opts[2].load());
-        slide(speed_sliders[1], map_speed.load());
-        slide(speed_sliders[2], 2 - game_opts[3].load());
-        game_opt_buttons[4]->set_text(words(std::string("Save Every Turn: ") + (game_opts[4].load() ? "Off" : "Every")));
+        const auto opt = [](int i) { return looking ? int(looked[23 + i]) : game_opts[i].load(); }; // (a guest sees the host's)
+        const int speeds = looking ? int(looked[kOnlineWords - 1]) : walk_fastest.load() | map_speed.load() << 1;
+        game_opt_buttons[0]->set_text(words(std::string("Minigame Screen: ") + (opt(0) ? "Hide" : "Show")));
+        game_opt_buttons[1]->set_text(words(std::string("Show COM Minigames: ") + (opt(1) ? "Off" : "On")));
+        slide(speed_sliders[0], (speeds & 1) && opt(2) == 0 ? 3 : 2 - std::clamp(opt(2), 0, 2));
+        slide(speed_sliders[1], speeds >> 1 & 3);
+        slide(speed_sliders[2], 2 - std::clamp(opt(3), 0, 2));
+        game_opt_buttons[4]->set_text(words(std::string("Save Every Turn: ") + (opt(4) ? "Off" : "Every")));
+        for (const Steps& s : speed_sliders) for (Button* b : s.step) b->set_enabled(!looking);
+        for (int i : { 0, 1, 4 }) game_opt_buttons[i]->set_enabled(!looking);
     }
 #include "ultimate_launcher.inl"
     void build_options_and_load(Element* root) {
@@ -1696,7 +1802,7 @@ namespace {
         }
         refresh_game_options();
         Button* oback = title_ctx.create_element<Button>(options_page, "Back", ButtonStyle::Tertiary);
-        oback->add_pressed_callback([]() { edit_title([]() { show_page(0); }); });
+        oback->add_pressed_callback([]() { edit_title([]() { if (online::in_room()) options_left(); else show_page(0); }); });
         load_page = column("LOAD GAME", "The five newest parties, each from the start of its last saved turn.");
         load_list = title_ctx.create_element<Element>(load_page);
         load_list->set_display(Display::Flex);
@@ -1709,10 +1815,6 @@ namespace {
     }
 
     std::string words_of(const std::string& s) { return words(s); }
-    // A guest in a room looks at the host's Board Changes, and changes nothing: the values come from the party's words the
-    // host sends (mushrooms_word, extras_word, custom_words), not from this computer's own.
-    bool looking = false;
-    std::vector<int32_t> looked; // those words
     int looked_items() { return looked[17] >> 7 & 0xFFFFF; }
     bool custom_out(int i) { return looking ? !(uint32_t(looked[41 + i / 32]) >> (i % 32) & 1) : custom_off[i].load(); }
     bool item_out(int bit) { return looking ? (looked_items() >> bit & 1) != 0 : item_off[bit].load(); }
@@ -1722,8 +1824,9 @@ namespace {
         const uint32_t e = uint32_t(looked[kExtrasWord]);
         const std::pair<const std::atomic<int>*, int> all[] = {
             { &party_duels, looked[15] == 1 ? 0 : looked[15] }, { &party_wheel, looked[16] }, { &party_onep, looked[18] },
-            { &party_mushrooms, m & 3 }, { &party_chance_from, m >> 2 & 3 }, { &party_shops, m & 16 ? 0 : 1 }, { &party_items, m >> 5 & 3 },
-            { &party_dark, m >> 27 & 1 }, { &party_chances, m >> 28 & 3 }, { &party_guys, (e >> 1 & 3) == 3 ? 0 : int(e >> 1 & 3) },
+            { &party_mushrooms, m >> 30 & 1 ? 4 : int(m & 3) }, { &party_chance_from, m >> 2 & 3 }, { &party_shops, m & 16 ? 0 : 1 }, { &party_items, m >> 5 & 3 },
+            { &party_boo, m >> 31 & 1 }, { &party_dark, m >> 27 & 1 }, { &party_chances, m >> 28 & 3 }, { &party_guys, (e >> 1 & 3) == 3 ? 0 : int(e >> 1 & 3) },
+            { &party_guys2, (e >> 1 & 3) == 3 ? 0 : int(e >> 1 & 3) }, { &party_new_mushrooms3, int(e >> 23 & 3) }, { &party_new_minis3, int(e >> 25 & 3) },
             { &party_bowsers, int(e >> 3 & 3) }, { &party_bowser_kind, int(e >> 5 & 3) }, { &party_new_mushrooms, int(e >> 23 & 3) },
             { &party_new_minis, int(e >> 25 & 3) }, { &party_battles, e >> 27 & 1 ? 1 : e >> 29 & 1 ? 0 : 2 },
             { &party_item_onep, int(e >> 28 & 1) }, { &party_mazes, int(e >> 31) },
@@ -1772,7 +1875,7 @@ namespace {
         changes_page->set_gap(18, Unit::Dp);
         heading(title_ctx, changes_page, "BOARD CHANGES");
         title_ctx.create_element<Label>(changes_page, "What is new on the boards, and whose minigames they play.", LabelStyle::Small);
-        static const char* const names[4] = { "All Boards", "Mario Party", "Mario Party 2", "Mario Party 3" };
+        static const char* const names[4] = { "Shared", "Mario Party", "Mario Party 2", "Mario Party 3" };
         Element* tabs = flex(changes_page, FlexDirection::Row, 12, NavigationType::Horizontal);
         for (int g = 0; g < 4; g++) {
             changes_tab[g] = title_ctx.create_element<Button>(tabs, words(names[g]), ButtonStyle::Secondary, ButtonSize::Medium);
@@ -1785,13 +1888,13 @@ namespace {
             both = changes_of[g] = flex(changes_page, FlexDirection::Row, 26, NavigationType::Horizontal);
             both->set_align_items(AlignItems::FlexStart);
             both->set_width(1590, Unit::Dp);
-            both->set_height(590, Unit::Dp);
+            both->set_height(680, Unit::Dp);
         };
         Element* side = nullptr;
         Element* panel = nullptr;
         auto column = [&]() { side = flex(both, FlexDirection::Column, 18, NavigationType::Vertical); };
         auto group = [&](const char* name) {
-            panel = flex(side, FlexDirection::Column, 8, NavigationType::Vertical);
+            panel = flex(side, FlexDirection::Column, 16, NavigationType::Vertical);
             panel->set_class("mpu-panel");
             panel->set_padding(16, Unit::Dp);
             Label* l = title_ctx.create_element<Label>(panel, name, LabelStyle::Normal);
@@ -1813,7 +1916,7 @@ namespace {
             });
         };
         const Choices count = { { 0, "Off" }, { 1, "1" }, { 2, "2" } };
-        // A page a game's boards, and what every board has first: a tab each, all as tall as the tallest, so nothing moves.
+        // What more than one game's boards have, then a tab each for what a game's boards have to themselves, all as tall as the tallest, so nothing moves.
         tab(0);
         column();
         group("Minigames");
@@ -1829,44 +1932,39 @@ namespace {
             b->add_pressed_callback([open]() { edit_title([open]() { open(); }); });
             return b;
         };
-        custom::button = list("Custom Minigames", custom::open);
+        custom::button = list("Custom Minigames", []() { custom::from_room = false; custom::open(); });
         line("Item Wheel Includes MP1 1-Player Minigames", "ITEM WHEEL INCLUDES MP1 1-PLAYER MINIGAMES", party_item_onep, { { 0, "Off" }, { 1, "On" } });
         line("Include MP1 Bumper Ball Mazes", "INCLUDE MP1 BUMPER BALL MAZES", party_mazes, { { 0, "Off" }, { 1, "On" } });
         column();
         group("Items and Spaces");
         line("Item Pool", "ITEM POOL", party_pool, { { 1, "MP2" }, { 2, "MP3" }, { 0, "MP2 + MP3" }, { 3, "Custom" } });
         itempool::button = list("Custom Items", itempool::open);
+        line("Boo", "BOO", party_boo, { { 1, "Mario Party" }, { 0, "Mario Party 2 and 3" } });
         line("Bowser Spaces From", "BOWSER SPACES FROM", party_bowser_kind, { { 0, "MP2 + MP3" }, { 1, "Mario Party 2" }, { 2, "Mario Party 3" } });
         line("Chance Time From", "CHANCE TIME FROM", party_chance_from, { { 0, "MP1 + MP2 + MP3" }, { 1, "Mario Party" }, { 2, "Mario Party 2" }, { 3, "Mario Party 3" } });
+        line("MP1 Mushroom Spaces", "MP1 MUSHROOM SPACES", party_mushrooms, { { 1, "Vanilla" }, { 4, "Mushroom Items" }, { 0, "Items" }, { 2, "Shops" }, { 3, "Minigames" } });
         line("MP1 Minigame Spaces", "MP1 MINIGAME SPACES", party_onep, { { 6, "MP1 1-Player" }, { 7, "Item Space" }, { 4, "Mario Party" }, { 2, "Mario Party 2" }, { 3, "Mario Party 3" }, { 1, "All Games" }, { 5, "Custom" } });
         tab(1);
         column();
         group("Mario Party Boards");
-        line("Mushroom Spaces", "MUSHROOM SPACES", party_mushrooms, { { 1, "Vanilla" }, { 0, "Items" }, { 2, "Shops" }, { 3, "Minigames" } });
         line("Add Battle Spaces", "ADD BATTLE SPACES", party_battles, count);
         line("Add Bowser Spaces", "ADD BOWSER SPACES", party_bowsers, count);
-        line("Add Item Spaces", "ADD ITEM SPACES", party_items, count);
         line("Add Chance Time Spaces", "ADD CHANCE TIME SPACES", party_chances, count);
-        line("Add Shops", "ADD SHOPS", party_shops, { { 0, "Off" }, { 1, "1" } });
-        column();
-        group("Mario Party and Mario Party 2 Boards");
         line("Add Game Guy Spaces", "ADD GAME GUY SPACES", party_guys, count);
+        line("Add Item Spaces", "ADD ITEM SPACES", party_items, count);
+        line("Add Shops", "ADD SHOPS", party_shops, { { 0, "Off" }, { 1, "1" } });
         tab(2);
         column();
-        group("Mario Party 2 and 3 Boards");
+        group("Mario Party 2 Boards");
+        line("Add Game Guy Spaces", "ADD GAME GUY SPACES", party_guys2, count);
         line("Add MP1 Mushroom Spaces", "ADD MP1 MUSHROOM SPACES", party_new_mushrooms, count);
         line("Add MP1 Minigame Spaces", "ADD MP1 MINIGAME SPACES", party_new_minis, count);
-        column();
-        group("Mario Party and Mario Party 2 Boards");
-        line("Add Game Guy Spaces", "ADD GAME GUY SPACES", party_guys, count);
         tab(3);
         column();
         group("Mario Party 3 Boards");
         line("Add Black Star Space", "ADD BLACK STAR SPACE", party_dark, { { 0, "Off" }, { 1, "On" } });
-        column();
-        group("Mario Party 2 and 3 Boards");
-        line("Add MP1 Mushroom Spaces", "ADD MP1 MUSHROOM SPACES", party_new_mushrooms, count);
-        line("Add MP1 Minigame Spaces", "ADD MP1 MINIGAME SPACES", party_new_minis, count);
+        line("Add MP1 Mushroom Spaces", "ADD MP1 MUSHROOM SPACES", party_new_mushrooms3, count);
+        line("Add MP1 Minigame Spaces", "ADD MP1 MINIGAME SPACES", party_new_minis3, count);
         show_changes_of(0);
         refresh_changes();
         Button* b = title_ctx.create_element<Button>(changes_page, "Back", ButtonStyle::Tertiary);
@@ -1879,9 +1977,15 @@ namespace {
         }); });
     }
 
+namespace board { void open(); std::string foot(); std::string end_line(); extern bool gone; }
+#include "ultimate_run.inl"
 #include "ultimate_tour.inl"
 #include "ultimate_room.inl"
+#include "ultimate_times.inl"
+    void follow_board() { board::follow(); }
+    void custom::back_to_room() { from_room = false; online::games_left(); }
     void looked_enough() { online::looked_enough(); }
+    void options_left() { online::options_left(); }
     int online_streamer() { return online::streamer; }
     std::string online_name() { return online::name; }
     void online_kept(int streamer, const std::string& name) {
@@ -1895,10 +1999,15 @@ namespace {
     // 0 the title, 1 the party setup, 2 the debug tests, 3 the character chooser, 4 the board select, 5 the menu's music.
     void show_page(int which) {
         if (which == 1 && online::in_room()) which = 8; // (a room has the party's options on its own page)
+        if (update_must && !online::in_room()) which = 18;
+        board::board_page->set_display(which == 19 ? Display::Flex : Display::None);
+        must_page->set_display(which == 18 ? Display::Flex : Display::None);
         party_chooser.page->set_display(Display::None);
         back_of(title_root, which == 11 || which == 12 || (which == 1 && party_mode.load() != 0) ? 1 : 0);
         Button* room_first = online::shown(which);
         title_page->set_display(which == 0 ? Display::Flex : Display::None);
+        option_tabs->set_display(which == 5 || which == 14 ? Display::Flex : Display::None);
+        if (which == 5 || which == 14) for (int k = 0; k < 2; k++) option_tab[k]->apply_button_style((which == 5) == (k == 1) ? ButtonStyle::Warning : ButtonStyle::Secondary);
         debug_corner->set_display(which == 0 ? Display::Flex : Display::None);
         update_corner->set_display(which == 0 ? Display::Flex : Display::None);
         party_page->set_display(which == 1 ? Display::Flex : Display::None);
@@ -1915,7 +2024,7 @@ namespace {
         itempool::list_page->set_display(which == 17 ? Display::Flex : Display::None);
         launcher::roms_page->set_display(which == 14 ? Display::Flex : Display::None);
         page_now = which;
-        title_ctx.set_autofocus_element(room_first != nullptr ? room_first : which == 1 ? (party_mode.load() ? party_start : party_first) : which == 2 ? debug_first : which == 15 ? changes_first : which == 16 ? custom::done : which == 17 ? itempool::done : which == 5 ? music_tab[music_game] : which == 6 ? speed_sliders[0].step[0] : which == 11 ? modes_first : which == 12 ? tour::pool_back : which == 14 ? launcher::roms_back : which == 7 ? load_first : title_first);
+        title_ctx.set_autofocus_element(room_first != nullptr ? room_first : which == 18 ? must_button : which == 19 ? board::back : which == 1 ? (party_mode.load() ? party_start : party_first) : which == 2 ? debug_first : which == 15 ? changes_first : which == 16 ? custom::done : which == 17 ? itempool::done : which == 5 ? option_tab[1] : which == 6 ? speed_sliders[0].step[0] : which == 11 ? modes_first : which == 12 ? tour::pool_back : which == 14 ? option_tab[0] : which == 7 ? load_first : title_first);
     }
 
     void answer_title(int a) {
@@ -1954,6 +2063,8 @@ namespace {
             debug_bomb_button->set_text(words(std::string("Bowser Bomb: ") + (debug_bomb.load() ? "on" : "off")));
             debug_bowser_button->set_text(words(std::string("MP2 Bowser: ") + kDebugBowser[debug_bowser.load()]));
             debug_item_button->set_text(words(std::string("Item every turn: ") + kDebugItems[debug_item.load()]));
+            debug_hidden_button->set_text(words(std::string("Hidden blocks: ") + kDebugHidden[debug_hidden.load()]));
+            debug_boo_button->set_text(words(std::string("Boo: ") + (party_boo.load() ? "Mario Party" : "Mario Party 2 and 3")));
             debug_walk_button->set_text(words(std::string("Walk: ") + kDebugWalk[debug_walk.load()]));
             debug_engine_button->set_text(words(std::string("MP1/MP2 minigames: ") + (debug_engine.load() ? "old programs" : "MP3's engine")));
             debug_human_button->set_text(words(std::string("Player 1: ") + (party_players[4].load() ? "COM" : "Player")));
@@ -1973,8 +2084,8 @@ namespace {
         party_title->set_display(online::in_room() ? Display::None : Display::Block);
         party_end_row->set_display(online::in_room() ? Display::None : Display::Flex);
         const int mode = party_mode.load();
-        party_title->set_text(mode == 0 ? "PARTY" : mode == 1 ? "FREE PLAY" : mode == 2 ? "TOURNAMENT" : "DUEL MODE");
-        party_skip->set_display(mode == 1 || mode == 2 ? Display::Flex : Display::None);
+        party_title->set_text(mode == 0 ? "PARTY" : mode == 1 ? "FREE PLAY" : mode == 2 ? "TOURNAMENT" : mode == 4 ? "PLAY ALL MINIGAMES" : mode == 5 ? "SPEEDRUN" : "DUEL MODE");
+        party_skip->set_display(mode == 1 || mode == 2 || mode == 4 ? Display::Flex : Display::None);
         party_skip->set_text(skip_words());
         // (A room has the players' cards and its own lines on the page as well: these rows lower, or it runs into the top.)
         const float tall = online::in_room() ? 50.0f : 72.0f;
@@ -1987,14 +2098,16 @@ namespace {
         party_board_row->set_display(mode == 0 ? Display::Flex : Display::None);
         party_options_row->set_display(mode == 0 ? Display::Flex : Display::None);
         party_stars_row->set_display(mode == 0 && party_stars_open ? Display::Flex : Display::None);
-        party_start->set_enabled(mode != 2 || tour::pool_size() > 0);
+        party_start->set_enabled(mode == 2 ? tour::pool_size() > 0 : mode < 4 || tour::all_size(true) > 0);
         tour::refresh(mode);
         for (int p = 0; p < 4; p++) {
+            party_card[p]->set_display(mode == 5 && p > 0 ? Display::None : Display::Flex); // (a speedrun's computers are drawn for each minigame)
             party_faces[p]->set_src(face_name(party_players[p].load()));
             party_costume_buttons[p]->set_text(costume_name(party_players[p].load() & 7, party_costumes[p].load()));
-            party_cpu[p]->set_text(party_players[4 + p].load() ? "COM" : "Player");
+            party_cpu[p]->set_text((mode == 5 ? p > 0 : party_players[4 + p].load() != 0) ? "COM" : "Player"); // (a speedrun: player 1 against Normal computers)
+            party_cpu[p]->set_display(mode == 5 ? Display::None : Display::Flex);
             party_level[p]->set_text(kLevels[party_players[8 + p].load() % 3]);
-            party_level[p]->set_display(party_players[4 + p].load() ? Display::Flex : Display::None); // the computer's
+            party_level[p]->set_display(party_players[4 + p].load() && mode != 5 ? Display::Flex : Display::None); // the computer's
         }
     }
 
@@ -2015,14 +2128,28 @@ namespace {
             b->focus();
         });
     }
-    // Another player who has that character gets this one's: no two alike in a party.
+    // The outfit `want` for a player of the party as character chr, or the next one nobody else in that character wears;
+    // -1: there is none (Waluigi and Daisy without their costumes).
+    int free_outfit(int p, int chr, int want) {
+        for (int k = 0; k < 6; k++) {
+            const int c = (want + k) % 6;
+            bool free = worn(chr, c) == c;
+            for (int o = 0; o < 4 && free; o++) free = o == p || (party_players[o].load() & 7) != (chr & 7) || worn(chr, party_costumes[o].load()) != c;
+            if (free) return c;
+        }
+        return -1;
+    }
+    // Several players may be the same character, each in an outfit of their own. With no outfit left, who has that
+    // character gets this one's.
     void party_character_chosen(int chr) {
         if (party_chooser_from == 8) { if (online::character_chosen(chr)) leave_party_chooser(); return; }
         const int had = party_players[party_chooser_player].load();
+        const int outfit = free_outfit(party_chooser_player, chr, worn(chr, party_costumes[party_chooser_player].load()));
         for (int o = 0; o < 4; o++) {
-            if (o != party_chooser_player && (party_players[o].load() & 7) == chr) party_players[o] = had;
+            if (outfit < 0 && o != party_chooser_player && (party_players[o].load() & 7) == chr) party_players[o] = had;
         }
         party_players[party_chooser_player] = chr;
+        if (outfit >= 0 && dressed(chr)) party_costumes[party_chooser_player] = outfit;
         leave_party_chooser();
     }
 
@@ -2041,6 +2168,34 @@ namespace {
         mpu_settings_open(tab);
     }
 
+    // Options: five tabs in a row, 0 Game ROMs and 1 Menu Music pages of the title's, 2 to 4 the settings' (ultimate_settings.inl,
+    // which has the same row in the same place).
+    void title_options(int which) {
+        if (which >= 2) {
+            open_settings(which == 2 ? recompui::config::controls::id : which == 3 ? recompui::config::graphics::id : recompui::config::sound::id);
+            edit_title([]() { show_page(0); });
+            return;
+        }
+        edit_title([which]() {
+            if (which == 0) launcher::refresh_roms("");
+            show_page(which == 0 ? 14 : 5);
+            if (which == 1) show_music_of(music_game);
+            option_tab[which]->focus();
+        });
+    }
+    class TitleRoot : public Element { // (L and R go through the tabs)
+    public:
+        TitleRoot(ResourceId rid, Element* parent) : Element(rid, parent, Events(EventType::MenuAction)) {}
+    protected:
+        void process_event(const Event& e) override {
+            if (e.type != EventType::MenuAction || (page_now != 5 && page_now != 14)) return;
+            const MenuAction a = std::get<EventMenuAction>(e.variant).action;
+            if (a == MenuAction::TabLeft) title_options(page_now == 14 ? 4 : 0);
+            else if (a == MenuAction::TabRight) title_options(page_now == 14 ? 1 : 2);
+        }
+        std::string_view get_type_name() override { return "MpuTitleRoot"; }
+    };
+
     void build_title() {
         Skin skin;
         menu_read();
@@ -2050,7 +2205,7 @@ namespace {
         title_ctx.set_captures_input(true);
         title_ctx.set_captures_mouse(true);
 
-        Element* root = title_ctx.create_element<Element>(title_ctx.get_root_element());
+        Element* root = title_ctx.create_element<TitleRoot>(title_ctx.get_root_element());
         root->set_display(Display::Flex);
         root->set_position(Position::Absolute);
         root->set_top(0);
@@ -2083,32 +2238,54 @@ namespace {
         logo->set_width(753, Unit::Dp);
         logo->set_height(512, Unit::Dp);
         logo->set_class("mpu-logo");
-        Element* menu = flex(title_page, FlexDirection::Column, 14, NavigationType::GridCol);
-        menu->set_width(840, Unit::Dp);
-        const auto item = [](Element* row, const char* text, ButtonStyle style, void (*press)()) {
-            Button* b = title_ctx.create_element<Button>(row, text, style);
-            b->set_flex(1.0f, 1.0f, 0.0f);
+        Element* menu = flex(title_page, FlexDirection::Column, 20, NavigationType::GridCol);
+        menu->set_width(1196, Unit::Dp);
+        // (each a picture of its own, words and all: tools/art/button_art.py; 12 dp of it are round the button)
+        const auto item = [](Element* row, const char* picture, float w, float h, void (*press)()) {
+            Button* b = title_ctx.create_element<Button>(row, "", ButtonStyle::Basic);
+            for (const char* c : { "mpb", "mpb-large", "mpb-basic" }) b->set_class(c, false);
+            b->set_class("mpu-art");
+            b->set_padding(0, Unit::Dp);
+            b->set_flex_shrink(0);
+            b->set_width(w, Unit::Dp);
+            b->set_height(h, Unit::Dp);
+            b->set_min_height(h, Unit::Dp);
+            b->set_max_height(h, Unit::Dp);
+            for (int lit = 0; lit < 2; lit++) {
+                Image* i = title_ctx.create_element<Image>(b, std::string("?/mpu_b_") + picture + (lit ? "_on" : ""));
+                i->set_position(Position::Absolute);
+                i->set_left(-12, Unit::Dp);
+                i->set_top(-12, Unit::Dp);
+                i->set_width(w + 24, Unit::Dp);
+                i->set_height(h + 24, Unit::Dp);
+                i->set_pointer_events(PointerEvents::None);
+                if (lit) i->set_class("mpu-lit");
+            }
             b->add_pressed_callback(press);
             return b;
         };
-        Element* mrow = flex(menu, FlexDirection::Row, 14, NavigationType::GridRow);
-        title_first = item(mrow, "Party", ButtonStyle::Primary, []() { party_mode = 0; edit_title([]() { refresh_party(); }); open_boards(0); });
-        item(mrow, "Minigames", ButtonStyle::Success, []() { edit_title([]() { show_page(11); }); });
-        mrow = flex(menu, FlexDirection::Row, 14, NavigationType::GridRow);
-        item(mrow, "Online", ButtonStyle::Secondary, []() { edit_title([]() { online::say(""); show_page(9); }); });
-        item(mrow, "Load Game", ButtonStyle::Secondary, []() { edit_title([]() { build_load_list(); show_page(7); }); });
-        mrow = flex(menu, FlexDirection::Row, 14, NavigationType::GridRow);
-        item(mrow, "Game Options", ButtonStyle::Tertiary, []() { edit_title([]() { refresh_game_options(); show_page(6); }); });
-        item(mrow, "Menu Music", ButtonStyle::Tertiary, []() { edit_title([]() { show_page(5); show_music_of(music_game); music_tab[music_game]->focus(); }); });
-        item(mrow, "Game ROMs", ButtonStyle::Tertiary, []() { edit_title([]() { launcher::refresh_roms(""); show_page(14); }); });
-        mrow = flex(menu, FlexDirection::Row, 14, NavigationType::GridRow);
-        item(mrow, "Controls", ButtonStyle::Tertiary, []() { open_settings(recompui::config::controls::id); });
-        item(mrow, "Graphics", ButtonStyle::Tertiary, []() { open_settings(recompui::config::graphics::id); });
-        item(mrow, "Sound", ButtonStyle::Tertiary, []() { open_settings(recompui::config::sound::id); });
-        mrow = flex(menu, FlexDirection::Row, 14, NavigationType::GridRow);
-        item(mrow, "MP3 Classic", ButtonStyle::Tertiary, []() { answer_title(3002); });
-        item(mrow, "Mods", ButtonStyle::Tertiary, []() { open_settings(recompui::config::mods::id); });
-        item(mrow, "Exit Game", ButtonStyle::Tertiary, []() { ultramodern::quit(); });
+        Element* mrow = flex(menu, FlexDirection::Row, 22, NavigationType::GridRow);
+        title_first = item(mrow, "party", 384, 176, []() { party_mode = 0; edit_title([]() { refresh_party(); }); open_boards(0); });
+        item(mrow, "minigames", 384, 176, []() { edit_title([]() { show_page(11); }); });
+        item(mrow, "online", 384, 176, []() { edit_title([]() { online::say(""); show_page(9); }); });
+        mrow = flex(menu, FlexDirection::Row, 19, NavigationType::GridRow);
+        item(mrow, "load", 224, 122, []() { edit_title([]() { build_load_list(); show_page(7); }); });
+        item(mrow, "game", 224, 122, []() { edit_title([]() { refresh_game_options(); show_page(6); }); });
+        item(mrow, "options", 224, 122, []() { title_options(0); });
+        item(mrow, "mods", 224, 122, []() { open_settings(recompui::config::mods::id); });
+        item(mrow, "exit", 224, 122, []() { ultramodern::quit(); });
+
+        // Options' tabs, over its two pages here.
+        option_tabs = flex(root, FlexDirection::Row, 10, NavigationType::Horizontal);
+        option_tabs->set_position(Position::Absolute);
+        option_tabs->set_left(0); option_tabs->set_right(0);
+        option_tabs->set_justify_content(JustifyContent::Center);
+        option_tabs->set_top(58, Unit::Dp);
+        for (int k = 0; k < 5; k++) {
+            option_tab[k] = title_ctx.create_element<Button>(option_tabs, kOptionTabs[k], ButtonStyle::Secondary);
+            option_tab[k]->set_width(230, Unit::Dp);
+            option_tab[k]->add_pressed_callback([k]() { title_options(k); });
+        }
 
         // Down on the left: the version, and a newer one if there is one.
         update_corner = flex(root, FlexDirection::Row, 14, NavigationType::Horizontal);
@@ -2119,13 +2296,7 @@ namespace {
         update_corner->set_min_height(48, Unit::Dp);
         update_button = title_ctx.create_element<Button>(update_corner, "Check for Updates", ButtonStyle::Tertiary, ButtonSize::Medium);
         update_button->set_width(270, Unit::Dp);
-        update_button->add_pressed_callback([]() {
-            switch (mpu_update::state()) {
-                case mpu_update::Found: mpu_update::get(); break;
-                case mpu_update::Ready: mpu_restart(false); break;
-                default: mpu_update::check(); break;
-            }
-        });
+        update_button->add_pressed_callback(press_update);
         update_line = title_ctx.create_element<Label>(update_corner, "v" + version_string, LabelStyle::Small);
         mpu_update::clean();
         mpu_update::check(false);
@@ -2178,6 +2349,20 @@ namespace {
         build_options_and_load(root);
         build_changes(root);
 
+        must_page = page(root);
+        must_page->set_display(Display::None);
+        heading(title_ctx, must_page, "A NEW VERSION IS OUT");
+        must_line = title_ctx.create_element<Label>(must_page, " ", LabelStyle::Normal);
+        must_more = title_ctx.create_element<Label>(must_page, " ", LabelStyle::Small);
+        must_more->set_margin_bottom(18, Unit::Dp);
+        {
+            Element* both = flex(must_page, FlexDirection::Column, 14, NavigationType::GridCol);
+            both->set_width(420, Unit::Dp);
+            must_button = title_ctx.create_element<Button>(both, "Update Now", ButtonStyle::Success);
+            must_button->add_pressed_callback(press_update);
+            title_ctx.create_element<Button>(both, "Exit Game", ButtonStyle::Tertiary)->add_pressed_callback([]() { ultramodern::quit(); });
+        }
+
         modes_page = page(root);
         modes_page->set_display(Display::None);
         heading(title_ctx, modes_page, "MINIGAMES");
@@ -2196,11 +2381,20 @@ namespace {
             party_mode = 2;
             edit_title([]() { refresh_party(); show_page(1); });
         });
+        mode_button("Play All Minigames", "Every minigame once, in a random order, one after the other.", ButtonStyle::Primary, []() {
+            party_mode = 4;
+            edit_title([]() { refresh_party(); show_page(1); });
+        });
+        mode_button("Play All Minigames: Speedrun", "One player against the clock.", ButtonStyle::Warning, []() {
+            party_mode = 5;
+            edit_title([]() { refresh_party(); show_page(1); });
+        });
         Button* mback = title_ctx.create_element<Button>(modes, "Back", ButtonStyle::Tertiary);
         mback->add_pressed_callback([]() { edit_title([]() { show_page(0); }); });
 
         // The party setup page.
         online::build(root);
+        board::build(root);
         party_page = page(root);
         party_page->set_display(Display::None);
         party_title = heading(title_ctx, party_page, "PARTY");
@@ -2225,12 +2419,12 @@ namespace {
         prow->set_gap(12, Unit::Dp);
         prow->set_as_navigation_container(NavigationType::Horizontal);
         for (int p = 0; p < 4; p++) {
-            Element* card = title_ctx.create_element<Element>(prow);
+            Element* card = party_card[p] = title_ctx.create_element<Element>(prow);
             card->set_display(Display::Flex);
             card->set_flex_direction(FlexDirection::Column);
             card->set_align_items(AlignItems::Center);
             card->set_width(268, Unit::Dp);
-            card->set_gap(6, Unit::Dp);
+            card->set_gap(10, Unit::Dp);
             card->set_padding(10, Unit::Dp);
             card->set_class("mpu-card");
             card->set_class("mpu-p" + std::to_string(p + 1));
@@ -2240,7 +2434,8 @@ namespace {
             party_chr[p]->add_pressed_callback([p]() { choose_party_character(p, 1); });
             party_costume_buttons[p] = title_ctx.create_element<Button>(card, "", ButtonStyle::Tertiary);
             party_costume_buttons[p]->add_pressed_callback([p]() {
-                if (dressed(party_players[p].load())) pick_costume(party_costume_buttons[p], p, party_costumes[p].load(), [p](int v) { party_costumes[p] = v; });
+                if (dressed(party_players[p].load())) pick_costume(party_costume_buttons[p], p, party_costumes[p].load(), [p](int v) { party_costumes[p] = v; },
+                    [p](int k) { return free_outfit(p, party_players[p].load() & 7, k) == k; });
             });
             party_cpu[p] = title_ctx.create_element<Button>(card, "", ButtonStyle::Tertiary);
             party_cpu[p]->add_pressed_callback([p]() {
@@ -2317,11 +2512,12 @@ namespace {
         party_start = start;
         party_end_row = orow;
         start->add_pressed_callback([]() {
-            answer_title(party_mode.load() == 2 ? 6000 : 4000);
+            const int m = party_mode.load();
+            answer_title(m == 2 || m == 4 || m == 5 ? 6000 : 4000);
         });
         Button* back = title_ctx.create_element<Button>(orow, "Back", ButtonStyle::Tertiary);
         back->add_pressed_callback([]() {
-            if (party_mode.load() == 2) edit_title([]() { show_page(11); });
+            if (party_mode.load() != 0) edit_title([]() { show_page(11); });
             else open_boards(0);
         });
 
@@ -2365,17 +2561,20 @@ namespace {
         }
         Element* dmenu = title_ctx.create_element<Element>(debug_page);
         dmenu->set_display(Display::Flex);
-        dmenu->set_flex_direction(FlexDirection::Column);
-        dmenu->set_gap(10, Unit::Dp);
-        dmenu->set_width(520, Unit::Dp);
-        dmenu->set_as_navigation_container(NavigationType::Vertical);
-        debug_first = title_ctx.create_element<Button>(dmenu, "Board finish: player 1 wins", ButtonStyle::Primary);
+        dmenu->set_flex_direction(FlexDirection::Row);
+        dmenu->set_flex_wrap(FlexWrap::Wrap);
+        dmenu->set_justify_content(JustifyContent::Center);
+        dmenu->set_flex_shrink(0);
+        dmenu->set_gap(12, Unit::Dp);
+        dmenu->set_width(1220, Unit::Dp);
+        dmenu->set_as_navigation_container(NavigationType::Auto);
+        debug_first = title_ctx.create_element<Button>(dmenu, "Board finish: player 1 wins", ButtonStyle::Primary); debug_first->set_width(600, Unit::Dp);
         debug_first->add_pressed_callback([]() { party_debug = 1; answer_title(4000); });
-        Button* draw = title_ctx.create_element<Button>(dmenu, "Board finish: draw (players 1 and 2)", ButtonStyle::Secondary);
+        Button* draw = title_ctx.create_element<Button>(dmenu, "Board finish: draw (players 1 and 2)", ButtonStyle::Secondary); draw->set_width(600, Unit::Dp);
         draw->add_pressed_callback([]() { party_debug = 2; answer_title(4000); });
-        Button* intro = title_ctx.create_element<Button>(dmenu, "Board intro only", ButtonStyle::Secondary);
+        Button* intro = title_ctx.create_element<Button>(dmenu, "Board intro only", ButtonStyle::Secondary); intro->set_width(600, Unit::Dp);
         intro->add_pressed_callback([]() { party_debug = 3; answer_title(4000); });
-        Button* last5 = title_ctx.create_element<Button>(dmenu, "The last five turns", ButtonStyle::Secondary);
+        Button* last5 = title_ctx.create_element<Button>(dmenu, "The last five turns", ButtonStyle::Secondary); last5->set_width(600, Unit::Dp);
         last5->add_pressed_callback([]() { party_debug = 5; answer_title(4000); });
         const auto option_row = []() {
             Element* e = title_ctx.create_element<Element>(debug_page);
@@ -2407,6 +2606,9 @@ namespace {
         opts = option_row();
         debug_walk_button = option(opts, 620, []() { debug_walk = (debug_walk.load() + 1) % int(std::size(kDebugWalk)); });
         debug_engine_button = option(opts, 520, []() { debug_engine = !debug_engine.load(); });
+        opts = option_row();
+        debug_hidden_button = option(opts, 620, []() { debug_hidden = (debug_hidden.load() + 1) % int(std::size(kDebugHidden)); });
+        debug_boo_button = option(opts, 480, []() { party_boo = !party_boo.load(); refresh_changes(); }); // (Board Changes' own)
         dmenu = title_ctx.create_element<Element>(debug_page);
         dmenu->set_display(Display::Flex);
         dmenu->set_flex_direction(FlexDirection::Column);
@@ -2434,8 +2636,9 @@ namespace {
     void lab_party(int pick) { // the tests' party, as the environment says
         // 4400 + n: Debug Tests' party on board n with MPU_LAB_DEBUG=<space option>,<by the star>,<always duel>,<bomb>.
         if (pick >= 4400 && pick < 4500) {
-            int o[4] = {};
-            if (const char* e = std::getenv("MPU_LAB_DEBUG")) sscanf(e, "%d,%d,%d,%d", &o[0], &o[1], &o[2], &o[3]);
+            int o[5] = {};
+            if (const char* e = std::getenv("MPU_LAB_DEBUG")) sscanf(e, "%d,%d,%d,%d,%d", &o[0], &o[1], &o[2], &o[3], &o[4]);
+            debug_hidden = std::clamp(o[4], 0, 4);
             debug_space = o[0] % int(std::size(kDebugSpaces)); debug_star = o[1]; debug_duels = o[2]; debug_bomb = o[3];
             party_debug = 4;
             pick = 4000 + pick % 100;
@@ -2453,8 +2656,9 @@ namespace {
         }
         if (const char* e = std::getenv("MPU_LAB_DUELMAP")) { party_mode = 3; duel_map = std::clamp(atoi(e), 0, 5); } // tests: Duel Mode on that board
         if (const char* e = std::getenv("MPU_LAB_WHEEL")) party_wheel = atoi(e) % 5; // tests: whose minigames
-        if (const char* e = std::getenv("MPU_LAB_MUSHROOMS")) party_mushrooms = atoi(e) % 4; // tests
+        if (const char* e = std::getenv("MPU_LAB_MUSHROOMS")) party_mushrooms = atoi(e) % 5; // tests
         if (const char* e = std::getenv("MPU_LAB_MP1ADDS")) { party_shops = atoi(e) & 1; party_items = std::min(atoi(e) >> 1 & 3, 2); party_chances = std::min(atoi(e) >> 3 & 3, 2); party_dark = atoi(e) >> 5 & 1; } // tests: a shop, 2 * the item spaces, 8 * the Chance Time ones, 32 MP3's black star
+        if (const char* e = std::getenv("MPU_LAB_BOO")) party_boo = atoi(e) & 1; // tests: whose Boo
         if (const char* e = std::getenv("MPU_LAB_CHANCE")) party_chance_from = atoi(e) & 3; // tests: whose Chance Time
         if (const char* e = std::getenv("MPU_LAB_ONEP")) party_onep = atoi(e) % 8; // tests
         if (const char* e = std::getenv("MPU_LAB_HANDICAP")) { // tests: the stars to start with
@@ -2531,9 +2735,10 @@ namespace {
             once = true;
             return;
         }
-        if (pick == 3036) { static bool once = false; if (!once) { party_mode = 2; edit_title([]() { refresh_party(); show_page(1); }); } once = true; return; }
+        if (pick == 3037) { static bool once = false; if (!once) edit_title([]() { party_mode = 5; refresh_party(); board::open(); }); once = true; return; } // the speedrun's leaderboard
+        if (pick == 3036) { static bool once = false; if (!once) { if (const char* e = std::getenv("MPU_LAB_CHOSEN")) for (const char* c = e; c[0] && c[1]; c += c[2] ? 3 : 2) { party_chooser_player = (c[0] - '0') & 3; party_chooser_from = 1; party_character_chosen((c[1] - '0') & 7); fprintf(stderr, "[ultimate-ui] chosen %d:%d %d:%d %d:%d %d:%d\n", party_players[0].load(), party_costumes[0].load(), party_players[1].load(), party_costumes[1].load(), party_players[2].load(), party_costumes[2].load(), party_players[3].load(), party_costumes[3].load()); } party_mode = std::getenv("MPU_LAB_MODE") ? std::atoi(std::getenv("MPU_LAB_MODE")) : 2; edit_title([]() { refresh_party(); show_page(1); }); } once = true; return; }
         if (pick == 3037) { static bool once = false; if (!once) edit_title([]() { tour::open_pool(); }); once = true; return; }
-        if (pick == 6000) { lab_party(0); party_mode = 2; answer_title(6000); return; } // a tournament (MPU_LAB_TOUR)
+        if (pick == 6000) { lab_party(0); if (party_mode.load() < 4) party_mode = 2; answer_title(6000); return; } // a tournament (MPU_LAB_TOUR)
         if (pick == 3005) { edit_title([]() { refresh_party(); show_page(2); }); return; } // Debug Tests (screenshots)
         lab_party(pick);
         answer_title(4000);
@@ -2543,7 +2748,7 @@ namespace {
 // mpu_ui_music(): the menu's song (0 none). Tests: MPU_LAB_SONG=<n> it is that one.
 extern "C" void mpu_ui_music(uint8_t* rdram, recomp_context* ctx) {
     static const char* const lab = std::getenv("MPU_LAB_SONG");
-    if (mpu_online()) { _return<int32_t>(ctx, mpu_online_given().size() == kOnlineWords && (mpu_online_given()[tour::kFirst] == 1 || mpu_online_given()[tour::kFirst] == 2) ? 0x04 : 0); return; } // (each copy has its own choice of music: a tournament's is Mode Select)
+    if (mpu_online()) { _return<int32_t>(ctx, mpu_online_given().size() == kOnlineWords && (mpu_online_given()[tour::kFirst] == 1 || mpu_online_given()[tour::kFirst] == 2 || mpu_online_given()[tour::kFirst] == 4) ? 0x04 : 0); return; } // (each copy has its own choice of music: a tournament's is Mode Select)
     _return<int32_t>(ctx, lab ? atoi(lab) : song_now());
 }
 
@@ -2590,6 +2795,7 @@ extern "C" void mpu_ui_open(uint8_t* rdram, recomp_context* ctx) {
         if (title_ctx == ContextId::null()) {
             build_title();
         }
+        for (ContextId left : { mg_ctx, board_ctx }) if (left != ContextId::null() && is_context_shown(left)) hide_context(left); // (Return to Main Menu from one of them)
         answer = -1;
         opened_at = std::chrono::steady_clock::now();
         if (!online::going) { }
@@ -2627,7 +2833,7 @@ extern "C" void mpu_ui_poll(uint8_t* rdram, recomp_context* ctx) {
             mp3_board = given[0] >= 100 ? given[0] - 100 : 0;
             dice_seed(rdram, uint32_t(given[kExtrasWord]) >> 7 & 0xFFFF);
             mpu_online_playing();
-            _return<s32>(ctx, !mpu_online_save().empty() ? 5000 : given[tour::kFirst] == 1 || given[tour::kFirst] == 2 ? 6000 : 4000);
+            _return<s32>(ctx, !mpu_online_save().empty() ? 5000 : given[tour::kFirst] == 1 || given[tour::kFirst] == 2 || given[tour::kFirst] == 4 ? 6000 : 4000);
         } else {
             _return<s32>(ctx, -1);
         }
@@ -2703,11 +2909,16 @@ extern "C" void mpu_reset_take(uint8_t* rdram, recomp_context* ctx) {
     // Tests: MPU_TEST_RESET_FRAME=<n> asks once on game frame n (the button can't be pressed off-screen).
     static long frames = 0;
     static long test_frame = [] { const char* e = std::getenv("MPU_TEST_RESET_FRAME"); return e ? std::atol(e) : -1L; }();
-    if (++frames == test_frame) reset_requested = true;
+    if (++frames == test_frame || mpu_lab_again(frames)) reset_requested = true;
+    static const long text_frame = [] { const char* e = std::getenv("MPU_LAB_TEXTOPEN"); return e ? std::atol(e) : -1L; }();
+    if (frames == text_frame) MEM_B(0, (gpr)(int32_t)0x800A2150) = 1; // tests: the text windows as a scene that never closed them leaves them
     static const long menu_frame = [] { const char* e = std::getenv("MPU_TEST_MENU_FRAME"); return e ? std::atol(e) : -1L; }();
     if (frames == menu_frame) recompui::config::open(); // tests: the escape menu's picture
     if (frames % 30 == 0) menu_keep();
     bool asked = reset_requested.exchange(false);
+    static const char* const goes = std::getenv("MPU_LAB_MATCH_LEAVE"); // tests: leaves the match after so many frames
+    static int in_match = 0;
+    if (goes != nullptr && mpu_online() && ++in_match == std::atoi(goes)) asked = true;
     if (asked && mpu_online()) mpu_online_leave(false); // the player leaves the match: the others go back to the room
     ctx->r2 = asked ? 1 : 0;
 }
@@ -2733,19 +2944,21 @@ void mpu_online_party(int32_t v[kOnlineWords]) {
     for (int i = 0; i < 4; i++) v[at++] = stars_given(i);
     // (Tests are of computers alone and are to be seen: their minigames shown, nothing saved but where a test wants it.)
     const bool own = menu_keeps();
-    for (int i = 0; i < 5; i++) v[at++] = i == 4 && (debug || !own) ? (std::getenv("MPU_LAB_SAVES") ? 0 : 2) : own ? game_opts[i].load() : 0; // (a debug test is not saved)
+    for (int i = 0; i < 5; i++) v[at++] = i == 4 && (debug || !own) ? (std::getenv("MPU_LAB_SAVES") ? 0 : 2) : own ? game_opts[i].load() : i == 1 && std::getenv("MPU_LAB_HIDECOM") ? 1 : 0; // (a debug test is not saved)
     for (int i = 0; i < 4; i++) v[at++] = worn(party_players[i].load(), party_costumes[i].load());
     const DebugEvent* ev = debug_event_now(v[0]);
     const char* test = std::getenv("MPU_LAB_EVENT"); // tests: the space itself
     v[at++] = debug == 4;
     v[at++] = debug_bomb.load() ? 21 : kDebugSpaces[debug_space.load()].type;
-    v[at++] = (debug_duels.load() ? 1 : 0) | (debug_star.load() ? 4 << debug_star.load() : 0) | debug_bowser.load() << 12 | (debug_walk.load() ? 1024 : 0) | (debug_walk.load() == 2 ? 2048 : 0) | debug_item.load() << 16 | 64; // (64: no opening, no dice for the order, straight to the first turn)
+    v[at++] = (debug_duels.load() ? 1 : 0) | (debug_star.load() ? 4 << debug_star.load() : 0) | debug_bowser.load() << 12 | (debug_walk.load() ? 1024 : 0) | (debug_walk.load() == 2 ? 2048 : 0) | debug_item.load() << 16 | debug_hidden.load() << 25 | 64; // (64: no opening, no dice for the order, straight to the first turn)
     v[at++] = ev ? ev->space + 1 : test ? std::atoi(test) + 1 : 0;
+    if (party_mode.load() == 5 && std::getenv("MPU_LAB_PARTY") == nullptr) for (int i = 0; i < 4; i++) v[6 + i] = i > 0, v[10 + i] = 1;
     tour::write_words(v, party_mode.load(), 1, nullptr);
     if (party_mode.load() == 3) v[tour::kFirst + 1] = duel_map.load();
     if (party_mode.load() == 0) custom_words(v);
     if (const char* e = std::getenv("MPU_LAB_EXTRAS")) { party_bonus_off = std::atoi(e) & 1; party_guys = (std::atoi(e) >> 1 & 3) == 3 ? 0 : std::max(std::atoi(e) >> 1 & 3, 1); party_bowsers = std::min(std::atoi(e) >> 3 & 3, 2); party_bowser_kind = std::min(std::atoi(e) >> 5 & 3, 2);
         party_new_mushrooms = std::min(std::atoi(e) >> 7 & 3, 2); party_new_minis = std::min(std::atoi(e) >> 9 & 3, 2); party_battles = std::atoi(e) >> 13 & 1 ? 0 : std::atoi(e) >> 11 & 1 ? 1 : 2; party_item_onep = std::atoi(e) >> 12 & 1; party_mazes = std::atoi(e) >> 14 & 1; } // tests (from bit 7 on not the word's own places)
+    if (std::getenv("MPU_LAB_EXTRAS")) { party_guys2 = party_guys.load(); party_new_mushrooms3 = party_new_mushrooms.load(); party_new_minis3 = party_new_minis.load(); }
     v[kExtrasWord] = extras_word(true);
     v[kOnlineWords - 1] = speeds_word();
 }
@@ -2774,7 +2987,15 @@ extern "C" void mpu_ui_party(uint8_t* rdram, recomp_context* ctx) {
     else mpu_online_party(v);
     std::atomic<int> chars[4], costumes[4];
     for (int i = 0; i < 4; i++) { chars[i] = v[2 + i] & 7; costumes[i] = v[28 + i] & 7; }
-    wear(chars, costumes);
+    // The controllers as patches/ultimate_menu.c gives them out: in a match and in the minigames each place's own, else the
+    // people the first ones, the computers the rest.
+    int pads[4] = { 0, 1, 2, 3 };
+    if (!mpu_online() && v[tour::kFirst] == 0) {
+        int people = 0, pad = 0, coms = 0;
+        for (int i = 0; i < 4; i++) people += v[6 + i] ? 0 : 1;
+        for (int i = 0; i < 4; i++) pads[i] = v[6 + i] ? people + coms++ : pad++;
+    }
+    wear(chars, costumes, pads);
     for (int i = 0; i < 28; i++) MEM_W(i * 4, out) = v[i];
     MEM_W(28 * 4, out) = v[kExtrasWord];
     for (int k = 0; k < 6; k++) MEM_W((29 + k) * 4, out) = v[41 + k];
@@ -2797,13 +3018,48 @@ extern "C" void mpu_tour_get(uint8_t* rdram, recomp_context* ctx) {
 // s32 mpu_ui_skip_rules(): the minigames' pages' Skip Instructions; in a match the host's.
 extern "C" void mpu_ui_skip_rules(uint8_t* rdram, recomp_context* ctx) {
     static const char* const test = std::getenv("MPU_LAB_SKIP");
-    ctx->r2 = mpu_online() && mpu_online_given().size() == kOnlineWords ? mpu_online_given()[kExtrasWord] >> 30 & 1 : test ? std::atoi(test) != 0 : skip_rules.load();
+    ctx->r2 = mpu_online() && mpu_online_given().size() == kOnlineWords ? mpu_online_given()[kExtrasWord] >> 30 & 1 : tour::running.load() == 5 ? 1 : test ? std::atoi(test) != 0 : skip_rules.load();
 }
-// mpu_tour_view(const s32 v[29]): what the table shows now (tour_show).
+// void mpu_speedrun_send(void): B at the end of a speedrun.
+extern "C" void mpu_speedrun_send(uint8_t* rdram, recomp_context* ctx) {
+    std::lock_guard ui_lock{ ui_state_mutex };
+    board::send_last();
+}
+// void mpu_run_frame(void): a game frame begins (the speedrun's clock).
+extern "C" void mpu_run_frame(uint8_t* rdram, recomp_context* ctx) { run::frame(rdram); }
+// s32 mpu_tour_click(void): what the mouse did on the speedrun's page of a minigame lost: 1 to 3 a button pressed, 4 to 6
+// one pointed at, 0 nothing.
+extern "C" void mpu_tour_click(uint8_t* rdram, recomp_context* ctx) { ctx->r2 = tour::clicked.exchange(0); }
+// mpu_speedrun_computers(s32 chr[4], const s32 cpu[4]): the speedrun's computers for its next minigame: three characters
+// at random, no two alike and none the person's, each in an outfit at random (Waluigi and Daisy have theirs with their
+// costumes' mod). The person's stay. Only the speedrun, which is played offline, asks.
+extern "C" void mpu_speedrun_computers(uint8_t* rdram, recomp_context* ctx) {
+    const gpr chr = (gpr)(int32_t)ctx->r4, cpu = (gpr)(int32_t)ctx->r5;
+    static std::mt19937 dice{ std::random_device{}() };
+    std::atomic<int> chars[4], costumes[4];
+    unsigned taken = 0;
+    for (int i = 0; i < 4; i++) if (!MEM_W(i * 4, cpu)) {
+        chars[i] = MEM_W(i * 4, chr) & 7;
+        costumes[i] = worn(party_players[i].load(), party_costumes[i].load());
+        taken |= 1u << chars[i].load();
+    }
+    for (int i = 0; i < 4; i++) if (MEM_W(i * 4, cpu)) {
+        int c;
+        do c = int(dice() % 8); while (taken >> c & 1);
+        taken |= 1u << c;
+        chars[i] = c;
+        costumes[i] = worn(c, int(dice() % 6));
+        MEM_W(i * 4, chr) = c;
+    }
+    wear(chars, costumes);
+    fprintf(stderr, "[ultimate-ui] speedrun: %d/%d %d/%d %d/%d %d/%d\n", chars[0].load(), costumes[0].load(), chars[1].load(), costumes[1].load(),
+            chars[2].load(), costumes[2].load(), chars[3].load(), costumes[3].load());
+}
+// mpu_tour_view(const s32 v[35]): what the table shows now (tour_show).
 extern "C" void mpu_tour_view(uint8_t* rdram, recomp_context* ctx) {
     const gpr in = (gpr)(int32_t)ctx->r4;
-    std::vector<int32_t> v(29);
-    for (int i = 0; i < 29; i++) v[i] = (int32_t)MEM_W(i * 4, in);
+    std::vector<int32_t> v(29 + tour::kPoolWords);
+    for (size_t i = 0; i < v.size(); i++) v[i] = (int32_t)MEM_W(i * 4, in);
     if (v[0] != 0 && v[0] != 2 && v == tour::shown) return;
     std::lock_guard ui_lock{ ui_state_mutex };
     tour::show(v);
@@ -2859,9 +3115,9 @@ extern "C" void mpu_save(uint8_t* rdram, recomp_context* ctx) {
     if (pick < 0 || pick >= int(saved.size()) || saved[pick].data.size() != kSaveHead + size) return;
     const SavedParty& s = saved[pick];
     for (size_t i = 0; i < size; i++) MEM_B(i, data) = (int8_t)s.data[kSaveHead + i];
-    int chrs[4], worn_by[4];
-    for (int p = 0; p < 4; p++) chrs[p] = save_block(s)[32 + 0x68 + p * 0x38 + 3] & 7, worn_by[p] = s.data[8 + p] % 6;
-    mpu_wear(chrs, worn_by);
+    int chrs[4], worn_by[4], pads[4];
+    for (int p = 0; p < 4; p++) chrs[p] = save_block(s)[32 + 0x68 + p * 0x38 + 3] & 7, worn_by[p] = s.data[8 + p] % 6, pads[p] = save_block(s)[32 + 0x68 + p * 0x38 + 2] & 3;
+    mpu_wear(chrs, worn_by, pads);
     save_now = s.file.filename().string(); // it goes on in the same file
     mpu_debug_set(false, 0, 0, 0);
     ctx->r2 = 1;

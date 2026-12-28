@@ -114,10 +114,98 @@ index b5fcf82..8422657 100644
  
  // An edge of a split screen's piece as gEXSetScissor takes it: the origin as far across the window (its x from there
 diff --git a/src/hud.cpp b/src/hud.cpp
-index 94dfe61..bc02b96 100644
+index 94dfe61..7bcb2cb 100644
 --- a/src/hud.cpp
 +++ b/src/hud.cpp
-@@ -2269,14 +2269,22 @@ namespace {
+@@ -857,7 +857,8 @@ namespace {
+     // Mario Party 2's shortest carry to or from over the character, 61 pixels (the upper left panel's, as an item is
+     // put back), so the item and its hand are there at its 4:3 place over the character. A short carry, 32, stops part
+     // way.
+-    constexpr float CARRY = 48.0f;
++    // Mario Party Ultimate: 34, as the Bowser Bomb stops 37 from the upper panels, above Baby Bowser in the middle.
++    constexpr float CARRY = 34.0f;
+     // How tall a panel is, from its place: Mario Party 3's, whose items rest 14 to 24 pixels below it.
+     constexpr float PANEL_H = 40.0f;
+     // How many of the items the board has moved a panel keeps: Mario Party 3's Barter Box flies three at once.
+@@ -956,6 +957,12 @@ namespace {
+     int32_t bar_top = 0, bar_bottom = 0;
+     // Whether the bar's game's sprites are Mario Party 2's (mp_hud_bar_float), x and y floats from their centre.
+     bool bar_float = false;
++    // The same, of pictures that go right and down from there and not both ways (mp_hud_bar_corners).
++    bool bar_corner = false;
++    // The groups of a big message's letters (mp_hud_letters), 0 for none: over a bar, not of it.
++    gpr letters[32] = {};
++    int letters_next = 0;
++    int32_t letter_members = 0;
+     // The messages' groups, 0 for none, and their members' offset in a group.
+     gpr messages[MESSAGES];
+     int32_t message_members = 0;
+@@ -1531,7 +1538,15 @@ namespace {
+             }
+         }
+         float y = bar_float ? word_float(MEM_W(FLOAT_SPRITE_Y, sprite)) : (float)(int16_t)MEM_H(SPRITE_Y, sprite);
+-        return (any && (y >= bar_top) && (y < bar_bottom)) ? OnBar::Over : OnBar::Off;
++        if (!any || (y < bar_top) || (y >= bar_bottom)) {
++            return OnBar::Off;
++        }
++        for (gpr group : letters) {
++            if ((group != 0) && has_member(rdram, group, letter_members, sprite)) {
++                return OnBar::Off;
++            }
++        }
++        return OnBar::Over;
+     }
+ 
+     // A sprite's x for the bar: its left (an s16) in Mario Party's, its centre (a float) in Mario Party 2's.
+@@ -1802,6 +1817,7 @@ extern "C" void mp_hud_bar_float(uint8_t* rdram, int32_t id, gpr basic, gpr grou
+     bar_top = top;
+     bar_bottom = bottom;
+     bar_float = true;
++    bar_corner = false;
+     bar_piece(rdram, 0, (int16_t)id, basic, groups, members, FLOAT_SPRITE_DATA);
+ }
+ 
+@@ -1814,12 +1830,39 @@ extern "C" void mp_hud_bar_floats(uint8_t* rdram, gpr ids, int32_t count, gpr ba
+     bar_top = top;
+     bar_bottom = bottom;
+     bar_float = true;
++    bar_corner = false;
+     for (int32_t i = 0; (i < count) && (i < BAR_PIECES); i++) {
+         bar_piece(rdram, i, (int16_t)MEM_H(i * 2, ids), basic, groups, members, FLOAT_SPRITE_DATA);
+     }
+ }
+ 
++// mp_hud_bar_corners(ids, count, basic, groups, members, top, bottom): mp_hud_bar_floats of sprites whose places are
++// their pictures' corners: Mario Party 1's Bobsled Run, as Mario Party 3's sprites (Mario Party Ultimate).
++extern "C" void mp_hud_bar_corners(uint8_t* rdram, gpr ids, int32_t count, gpr basic, gpr groups, int32_t members,
++                                   int32_t top, int32_t bottom) {
++    mp_hud_bar_floats(rdram, ids, count, basic, groups, members, top, bottom);
++    bar_corner = true;
++}
++
++// mp_hud_letters(group, members): the group is a big message's letters (START, FINISH): drawn as they are where they
++// come over a bar's rows.
++extern "C" void mp_hud_letters(uint8_t* rdram, gpr group, int32_t members) {
++    letter_members = members;
++    for (gpr known : letters) {
++        if (known == group) {
++            return;
++        }
++    }
++    letters[letters_next] = group;
++    letters_next = (letters_next + 1) % 32;
++}
++
+ extern "C" void mp_hud_group_killed(uint8_t* rdram, gpr group) {
++    for (gpr& known : letters) {
++        if (known == group) {
++            known = 0;
++        }
++    }
+     for (gpr& known : messages) {
+         if (known == group) {
+             known = 0;
+@@ -2269,14 +2312,22 @@ namespace {
  
      // Where a texture image (gDPSetTextureImage's address: a KSEG0 or physical one, or in a segment the same commands
      // set, segments, each 0 where they didn't) lies in RDRAM, as an address MEM_BU reads; 0 for one in a segment not
@@ -141,7 +229,26 @@ index 94dfe61..bc02b96 100644
          }
          uint32_t physical = address & 0x00FFFFFFu;
          return (physical < 0x800000u) ? (gpr)(int32_t)(0x80000000u | physical) : 0;
-@@ -5736,6 +5744,14 @@ extern "C" void mp_hud_strips_picture_start(uint8_t* rdram, gpr gfx, uint32_t ke
+@@ -4053,15 +4104,15 @@ extern "C" void mp_hud_sprite_start(uint8_t* rdram, gpr gfx, gpr sprite) {
+             // A piece starting near the screen's left edge or stopping near its right: from or to it, as much wider as
+             // it was in from it (Sky Pilots' last tile, 8 short of the right edge), the same about its centre.
+             float x = word_float(MEM_W(FLOAT_SPRITE_X, sprite));
+-            float left = x - width / 2.0f;
+-            float right = x + width / 2.0f;
++            float left = bar_corner ? x : x - width / 2.0f;
++            float right = left + width;
+             float from = ((left > 0.0f) && (left < BAR_GAP)) ? 0.0f : left;
+             float to = ((right < SCREEN_W) && (right > SCREEN_W - BAR_GAP)) ? (float)SCREEN_W : right;
+             if ((from != left) || (to != right)) {
+                 bar_moved = sprite;
+                 bar_x = MEM_W(FLOAT_SPRITE_X, sprite);
+                 bar_scale = MEM_W(FLOAT_SPRITE_SCALE_X, sprite);
+-                MEM_W(FLOAT_SPRITE_X, sprite) = float_word((from + to) / 2.0f);
++                MEM_W(FLOAT_SPRITE_X, sprite) = float_word(bar_corner ? from : (from + to) / 2.0f);
+                 MEM_W(FLOAT_SPRITE_SCALE_X, sprite) = float_word(word_float(bar_scale) * (to - from) / width);
+             }
+         } else {
+@@ -5736,6 +5787,14 @@ extern "C" void mp_hud_strips_picture_start(uint8_t* rdram, gpr gfx, uint32_t ke
      view_backdrop = false;
      view_strips = (int32_t)MEM_W(0, gfx);
  }
@@ -156,8 +263,23 @@ index 94dfe61..bc02b96 100644
  
  // mp_hud_wide_strips_picture_start: mp_hud_strips_picture_start for a picture that fills the screen, stretched over
  // the window in a picture wider than 4:3 (kept to 4:3 in a 4:3 one) until mp_hud_view_picture_end. RT64 by itself
+@@ -6463,6 +6522,14 @@ extern "C" void mp_hud_rescaled_end(uint8_t* rdram, gpr gfx, uint32_t key, uint3
+         if ((drawn & (1u << ((w1 >> 24) & 7))) == 0) {
+             continue;
+         }
++        // Toadstool Titan's room (func_8010AD8C_toadstool_titan): RT64 reads a clamped tile's mask of 1024 as none, so its
++        // pieces were paired after all, at another size, and black lines stood between them as it zooms on its winner. A
++        // mask of 11, which no game sets and RT64's sampledMask leaves alone, does unpair them. (The other scene, Story
++        // Mode's clouds, is to be paired: RT64's rule is for it.)
++        if (key == 0x8010AD8C && (w1 & MASK_S) == 0) {
++            MEM_W(i * 8 + 4, start) = (int32_t)((w1 & ~MIRROR_S) | CLAMP_S | (11u << 4));
++            continue;
++        }
+         if (!unpair_tile(w1)) {
+             continue;
+         }
 diff --git a/src/model_ids.cpp b/src/model_ids.cpp
-index d61200a..64c6f22 100644
+index d61200a..e6d3f01 100644
 --- a/src/model_ids.cpp
 +++ b/src/model_ids.cpp
 @@ -617,6 +617,8 @@
@@ -184,7 +306,15 @@ index d61200a..64c6f22 100644
  namespace {
      constexpr int32_t SLOTS = 128;
      constexpr int32_t CAMERAS = 8;
-@@ -1713,6 +1723,11 @@ namespace {
+@@ -1016,6 +1026,7 @@ namespace {
+         // Whether it is a part of a model not drawn in the frame before, whose place is a nearer one (the header says
+         // why).
+         bool fresh;
++        bool appears;
+         // Whether it seemed to blink (copy_number): drawn at its own matrix unless its camera flew.
+         bool doubt;
+         // Whether it was drawn in the frame before, its origin then, and its matrix's first three rows then and now,
+@@ -1713,6 +1724,11 @@ namespace {
          // The frame dealt_on last looked at the model in, and what it found.
          int32_t dealt_frame = -1;
          int32_t dealt = 0;
@@ -196,7 +326,7 @@ index d61200a..64c6f22 100644
      };
      std::unordered_map<uint32_t, PartsDrawn> parts_drawn;
  
-@@ -1860,6 +1875,77 @@ namespace {
+@@ -1860,6 +1876,77 @@ namespace {
          return d.dealt;
      }
  
@@ -274,7 +404,7 @@ index d61200a..64c6f22 100644
      // A walked part's ID as the part of its model (and copy) it goes on from, where the game drew the model's parts in
      // another order (the header says how): where it lies more than a fiftieth of its distance from the eye off its own
      // way, the ID of the part of the frame before it lies nearest, within a fiftieth and half as far as off its own way,
-@@ -1884,10 +1970,10 @@ namespace {
+@@ -1884,10 +1971,10 @@ namespace {
          const float near = COPY_NEAR * reach + 0.01f;
          const float own_off = own_before ? off_from(own->second, origin) : -1.0f;
          near_on = own_before && (own_off <= (BLINK * reach));
@@ -288,7 +418,27 @@ index d61200a..64c6f22 100644
                  const uint32_t from = (id & ~(uint32_t)(PARTS - 1)) | (((id & (uint32_t)(PARTS - 1)) + (uint32_t)dealt) % n);
                  auto it = seen.find(from);
                  if ((from != id) && (it != seen.end()) && (it->second.frame == frame - 1)) {
-@@ -2384,6 +2470,10 @@ namespace {
+@@ -2134,6 +2221,9 @@ namespace {
+         return false;
+     }
+ 
++    // The data of the slots a game says keep their own model (mp_model_stays).
++    gpr stays_data[SLOTS] = {};
++
+     // A walked part's ID as the model its slot's parts are drawn as in this frame, chosen at the slot's first part drawn
+     // in it (the header says how): the model they were drawn as in the frame before, where that part goes on from its
+     // copy there and no other slot took that model yet; or else that of another slot of its camera with its data drawn
+@@ -2146,6 +2236,9 @@ namespace {
+         uint32_t camera = camera_of(id);
+         uint32_t slot = (id >> MODEL_SHIFT) & (SLOTS - 1);
+         gpr data = slot_data[slot];
++        if ((data != 0) && (stays_data[slot] == data)) {
++            return id;
++        }
+         Held& h = held[camera][slot];
+         if (h.frame != frame) {
+             if (followed.size() > SLOTS * 64) {
+@@ -2384,6 +2477,10 @@ namespace {
                  } else {
                      jumped = next.set_off ? STILL : (known ? STARTED : JUMPED);
                  }
@@ -299,7 +449,43 @@ index d61200a..64c6f22 100644
                  next.hopped = !far_enough && !next.set_off &&
                                ((step / cosine) >= (JUMPING * std::fmax(before, 1e-6f)));
              }
-@@ -3297,6 +3387,12 @@ extern "C" gpr mp_model_push(uint8_t* rdram, gpr at, int32_t place, gpr mtx, int
+@@ -2497,7 +2594,7 @@ extern "C" void mp_model_camera_backdrop(uint8_t* rdram, recomp_context* ctx) {
+     _return(ctx, (int32_t)cut[camera]);
+ }
+ 
+-extern "C" void mp_model_slot(uint8_t*, int32_t camera, int32_t slot, gpr data) {
++extern "C" void mp_model_slot(uint8_t* rdram, int32_t camera, int32_t slot, gpr data) {
+     if ((slot < 0) || (slot >= SLOTS) || (camera < 0) || (camera >= CAMERAS)) {
+         walking = -1;
+         return;
+@@ -2520,6 +2617,16 @@ extern "C" void mp_model_slot(uint8_t*, int32_t camera, int32_t slot, gpr data)
+     walk_parts[slot] = 0;
+ }
+ 
++// The model in a slot is always that slot's own, however like another of its data it lies: Mario Party 3's Winner's
++// Wheel lays six covers, copies of one model turned about one place, on its panels and hides the lit panel's, and told
++// apart by where they lie, a cover was drawn between two of the game's frames turning from another's panel to its own.
++extern "C" void mp_model_stays(uint8_t* rdram, int32_t slot) {
++    if ((slot >= 0) && (slot < SLOTS)) {
++        gpr model = ADD32(MEM_W(0, (gpr)(int32_t)0x800D03F8), slot * 0xC0);
++        stays_data[slot] = MEM_W(0x64, model);
++    }
++}
++
+ extern "C" void mp_model_slot_end(uint8_t*) {
+     if (walking >= 0) {
+         slot_parts_sum[walking] = walk_parts_sum[walking];
+@@ -2774,6 +2881,9 @@ static void sparkle_group(uint8_t* rdram, gpr part, gpr at, uint32_t id, bool ju
+ // A part in its stand-in's group (put back, the header says how) is drawn partway from the stand-in however its camera
+ // turned or moved, and its draws again at their new place.
+ static void regroup(uint8_t* rdram, Placed& p, bool keep, uint8_t turned) {
++    if (p.appears) {
++        return;
++    }
+     uint8_t position = position_of(keep, turned, p.jumped);
+     if (p.wrap_id != 0) {
+         group(rdram, p.group, p.wrap_id, keep, position_of(keep, STILL, STILL));
+@@ -3297,6 +3407,12 @@ extern "C" gpr mp_model_push(uint8_t* rdram, gpr at, int32_t place, gpr mtx, int
      uint8_t jumped = STILL;
      bool spun = false;
      bool keep = interpolated(id, now, origin, frame, paired, turned, went_on, moved, jumped, spun) && !cut[camera];
@@ -312,10 +498,42 @@ index d61200a..64c6f22 100644
      std::memcpy(seen[id].rows, here.rows, sizeof(here.rows));
      // A part that set off from where it eased to a stop isn't put back (the header says why).
      steady = steady && !seen[id].set_off;
-@@ -3477,6 +3573,16 @@ extern "C" gpr mp_model_push(uint8_t* rdram, gpr at, int32_t place, gpr mtx, int
+@@ -3344,7 +3460,11 @@ extern "C" gpr mp_model_push(uint8_t* rdram, gpr at, int32_t place, gpr mtx, int
+     // A part new to a model drawn in the frame before, or come back from 0, draws only itself at its own matrix (the
+     // header says why).
+     const bool model_before = model_drawn_before(id, frame);
+-    here.spreads = here.own && !(keep && !paired && model_before) && !came_back;
++    // One its game says keeps its own model, not drawn in the frame before, too, and at its own matrix.
++    const uint32_t its_slot = (id >> MODEL_SHIFT) & (SLOTS - 1);
++    const bool appears = !paired && !is_course(id) && !is_loose(id) && (stays_data[its_slot] != 0) &&
++                         (stays_data[its_slot] == slot_data[its_slot]);
++    here.spreads = here.own && !(keep && !paired && model_before) && !came_back && !appears;
+     here.fresh = here.own && keep && !paired && !model_before;
+     here.went_on = went_on && keep;
+     here.spun = spun && keep;
+@@ -3446,6 +3566,8 @@ extern "C" gpr mp_model_push(uint8_t* rdram, gpr at, int32_t place, gpr mtx, int
+         }
+     }
+ 
++    here.appears = appears;
++    keep = keep && !appears;
+     here.keep = keep;
+     bool kept = drawn_kept(here, camera);
+     if (!here.course) {
+@@ -3477,6 +3599,26 @@ extern "C" gpr mp_model_push(uint8_t* rdram, gpr at, int32_t place, gpr mtx, int
          group(rdram, at, id, kept, position_of(kept, turning_camera[camera], here.jumped), here.spun,
                turning_camera[camera]);
      }
++    if (appears) {
++        // With no ID in this frame: RT64 would take a new one among parts that move together to go along with them (the
++        // wheel's lights all step as far as from one cover to the next).
++        GfxCommand none[2];
++        gEXMatrixGroupNoInterpolate(&none[0], G_EX_PUSH, MODELVIEW, G_EX_EDIT_NONE);
++        for (int i = 0; i < 2; i++) {
++            MEM_W(i * 8, at) = none[i].values.word0;
++            MEM_W(i * 8 + 4, at) = none[i].values.word1;
++        }
++    }
 +    static const bool say = std::getenv("MPU_LOG_PAIRS") != nullptr; // tests: parts that turn far in a game frame
 +    if (say && here.stepped) {
 +        float t = 0.0f;
@@ -648,7 +866,7 @@ index 9c09833..d63e90c 100644
  // same on every copy. A game's patch that asks whether something started after the facts were taken counts back by
  // this, not by Session::delay (this copy's own). 0 with no match.
 diff --git a/src/netplay/lobby.cpp b/src/netplay/lobby.cpp
-index 17750ac..544dff4 100644
+index 17750ac..9c4a3d4 100644
 --- a/src/netplay/lobby.cpp
 +++ b/src/netplay/lobby.cpp
 @@ -19,13 +19,13 @@ namespace netplay {
@@ -656,7 +874,7 @@ index 17750ac..544dff4 100644
  
  constexpr uint32_t MAGIC = 0x424C504Du;  // "MPLB"
 -constexpr uint8_t VERSION = 3;  // 2: the cookie, and the guest's id back in ROOM and BYE; 3: LINK, the guests' own links
-+constexpr uint8_t VERSION = 4;  // 4: extra, info, Streamer Mode; 2: the cookie, and the guest's id back in ROOM and BYE; 3: LINK, the guests' own links
++constexpr uint8_t VERSION = 5;  // 5: 1.0.0; 4: extra, info, Streamer Mode; 2: the cookie, and the guest's id back in ROOM and BYE; 3: LINK, the guests' own links
  enum Type : uint8_t { HI = 1, SET, ROOM, BYE, COOKIE, LINK };
  constexpr size_t MAX_PACKET = 1400;
  constexpr size_t SET_PIECE = 1100;
@@ -2547,7 +2765,7 @@ index a2877d1..76f4408 100644
  
  // Every copy starts the game again into the match. It takes a second, so not on the UI's thread.
 diff --git a/src/netplay/session.cpp b/src/netplay/session.cpp
-index 82f61aa..e2836b7 100644
+index 82f61aa..3192607 100644
 --- a/src/netplay/session.cpp
 +++ b/src/netplay/session.cpp
 @@ -59,7 +59,7 @@ bool Inputs::operator==(const Inputs& o) const {
@@ -2564,7 +2782,7 @@ index 82f61aa..e2836b7 100644
  
  constexpr uint32_t MAGIC = 0x504E504Du;  // "MPNP"
 -constexpr uint8_t VERSION = 5;  // 3: the seat's secret in the key; 4: a report's facts' age; 5: PEER
-+constexpr uint8_t VERSION = 11;  // 11: START says rollback's delay; 10: MP1's 1-player games on the item wheels; 9: the wheels draw anew, the Custom list; 8: the party has one more number; 7: rollback windows; 6: golf's carry; 3: the seat's secret in the key; 4: a report's facts' age; 5: PEER
++constexpr uint8_t VERSION = 14;  // 14: 1.0.1, the Bowser Bomb's price; 13: 1.0.0, the tour's and Boo's words; 12: sounds' numbers by their voices; 11: START says rollback's delay; 10: MP1's 1-player games on the item wheels; 9: the wheels draw anew, the Custom list; 8: the party has one more number; 7: rollback windows; 6: golf's carry; 3: the seat's secret in the key; 4: a report's facts' age; 5: PEER
  constexpr uint32_t RING = 256;           // frames of reports, fingerprints and agreed frames kept
  // Every packet repeats all the reports the other side hasn't confirmed (runs of one report, packed), as many as fit
  // in one datagram, and up to 30 fingerprints (8 bytes each).

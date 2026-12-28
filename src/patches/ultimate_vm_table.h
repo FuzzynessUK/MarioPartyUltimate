@@ -1,14 +1,17 @@
 // Made by tools/gen_vm_table.py from tools/vm_mp1.txt, vm_mp2.txt and vm_mp1_minigames.txt.
 
 const VmEntry sVmMp1[] = {
+    { 0x410FFE6C, (void*)vm_ending_stage, 0x0 }, // vm_ending_stage
+    { 0x410FFF08, (void*)vm_ending_stage_freed, 0x0 }, // vm_ending_stage_freed
     { 0x410FFF5C, (void*)vm_nothing, 0x0 }, // vm_nothing
-    { 0x411001D0, (void*)vm_nothing, 0x0 }, // vm_nothing
+    { 0x411001D0, (void*)vm_ending_flag, 0x0 }, // vm_ending_flag
     { 0x41104A14, (void*)vm_nothing, 0x0 }, // vm_nothing
     { 0x620F6660, (void*)vm_swap_players, 0x0 }, // vm_swap_players
     { 0x80008DE0, (void*)vm_nothing, 0x0 }, // vm_nothing
     { 0x8000AD80, (void*)vm_sndp_read, 0x0 }, // vm_sndp_read
     { 0x8000AFA0, (void*)vm_sndp_memory, 0x0 }, // vm_sndp_memory
     { 0x800145B0, (void*)vm_data_read, 0x0 }, // vm_data_read
+    { 0x80014614, (void*)vm_data_read_temp, 0x0 }, // vm_data_read_temp
     { 0x80014730, (void*)0x80009E6C, 0x0 }, // DataClose
     { 0x800174F4, (void*)vm_form_file, 0x0 }, // vm_form_file
     { 0x80017528, (void*)vm_form_file, 0x0 }, // vm_form_file
@@ -35,6 +38,7 @@ const VmEntry sVmMp1[] = {
     { 0x8001E268, (void*)0x800146DC, 0x0 }, // func_800146DC_main
     { 0x8001E2A8, (void*)0x80014714, 0x0 }, // func_80014714_main
     { 0x8001E2F8, (void*)0x80014794, 0x0 }, // func_80014794_main
+    { 0x8001E360, (void*)0x800147FC, 0x0 }, // func_800147FC_main
     { 0x8001E3B4, (void*)0x80014850, 0x0 }, // func_80014850_main
     { 0x8002019C, (void*)0x80016638, 0x0 }, // func_80016638_main
     { 0x800211BC, (void*)vm_model_seen, 0x0 }, // vm_model_seen
@@ -43,9 +47,11 @@ const VmEntry sVmMp1[] = {
     { 0x80021CDC, (void*)vm_player_face, 0x0 }, // vm_player_face
     { 0x800224A4, (void*)0x80017D24, 0x0 }, // func_80017D24_main
     { 0x80023448, (void*)0x80019490, 0x0 }, // HmfLightMaxSet
+    { 0x8002346C, (void*)0x800194B8, 0x0 }, // HmfLightStatSet
     { 0x800234B8, (void*)0x80019514, 0x0 }, // HmfLightColorSet
     { 0x80023504, (void*)0x80019568, 0x0 }, // HmfLightDirSet
     { 0x80023684, (void*)0x80019A14, 0x0 }, // HuMemAllocTag
+    { 0x80023728, (void*)0x80019A98, 0x0 }, // HuMemFree
     { 0x80023C14, (void*)0x8001A150, 0x0 }, // Hu3DModelCreate
     { 0x80023FC8, (void*)0x8001A61C, 0x0 }, // Hu3DModelLink
     { 0x8002451C, (void*)vm_draw_hook, 0x0 }, // vm_draw_hook
@@ -95,6 +101,7 @@ const VmEntry sVmMp1[] = {
     { 0x80037178, (void*)vm_nothing, 0x0 }, // vm_nothing
     { 0x80038A9C, (void*)0x800323CC, 0x0 }, // HmfAnimCreate
     { 0x80038D5C, (void*)0x80032694, 0x0 }, // func_80032694_main
+    { 0x80039084, (void*)vm_pictures, 0x0 }, // vm_pictures
     { 0x80039644, (void*)0x80032FC0, 0x0 }, // func_80032FC0_main
     { 0x8003967C, (void*)0x80032FF8, 0x0 }, // func_80032FF8_main
     { 0x800396B0, (void*)0x8003302C, 0x0 }, // func_8003302C_main
@@ -109,7 +116,7 @@ const VmEntry sVmMp1[] = {
     { 0x8003B908, (void*)0x800D6CA0, 0x0 }, // func_800D6CA0_shared_board
     { 0x8003BE84, (void*)0x800D7250, 0x0 }, // func_800D7250_shared_board
     { 0x8003C060, (void*)0x800D742C, 0x0 }, // func_800D742C_shared_board
-    { 0x8003C14C, (void*)0x800D7518, 0x0 }, // func_800D7518_shared_board
+    { 0x8003C14C, (void*)vm_way_chosen, 0x0 }, // vm_way_chosen
     { 0x8003C218, (void*)0x800D76A0, 0x0 }, // func_800D76A0_shared_board
     { 0x8003C314, (void*)vm_nothing, 0x0 }, // vm_nothing
     { 0x8003DAA8, (void*)0x800D8F80, 0x0 }, // MBModelInit
@@ -166,12 +173,7 @@ const VmEntry sVmMp1[] = {
     { 0x8004D8A4, (void*)vm_star_moves, 0x0 }, // vm_star_moves
     { 0x8004F28C, (void*)vm_see_map, 0x0 }, // vm_see_map
     { 0x8004F860, (void*)vm_nothing, 0x0 }, // vm_nothing
-    { 0x8004F898, (void*)vm_nothing, 0x0 }, // vm_nothing
     { 0x8004F8DC, (void*)vm_sprites_init, 0x0 }, // vm_sprites_init
-    { 0x8004F954, (void*)vm_minus, 0x0 }, // vm_minus
-    { 0x8004F9F4, (void*)vm_nothing, 0x0 }, // vm_nothing
-    { 0x8004FA90, (void*)vm_nothing, 0x0 }, // vm_nothing
-    { 0x8004FAB8, (void*)vm_nothing, 0x0 }, // vm_nothing
     { 0x800500A4, (void*)vm_nothing, 0x0 }, // vm_nothing
     { 0x80050160, (void*)vm_nothing, 0x0 }, // vm_nothing
     { 0x8005021C, (void*)0x800EEF80, 0x0 }, // MBRand
@@ -184,8 +186,8 @@ const VmEntry sVmMp1[] = {
     { 0x80052F6C, (void*)vm_player_model, 0x0 }, // vm_player_model
     { 0x80052FD4, (void*)0x800F2690, 0x0 }, // func_800F2690_shared_board
     { 0x80053020, (void*)vm_nothing, 0x0 }, // vm_nothing
-    { 0x800531E8, (void*)vm_wait_nothing, 0x0 }, // vm_wait_nothing
-    { 0x800532B4, (void*)vm_wait_nothing, 0x0 }, // vm_wait_nothing
+    { 0x800531E8, (void*)vm_board_shut, 0x0 }, // vm_board_shut
+    { 0x800532B4, (void*)vm_board_open, 0x0 }, // vm_board_open
     { 0x800544E4, (void*)0x800F453C, 0x0 }, // func_800F453C_shared_board
     { 0x80054654, (void*)0x800F4730, 0x0 }, // func_800F4730_shared_board
     { 0x800546B4, (void*)0x800F4798, 0x0 }, // MBStatusColorSet
@@ -335,6 +337,18 @@ const VmEntry sVmMp1[] = {
     { 0, 0, 0 },
 };
 const VmEntry sVmMp2[] = {
+    { 0x3E103BC4, (void*)vm_help_start, 0x0 }, // vm_help_start
+    { 0x3E103C94, (void*)vm_help_end, 0x0 }, // vm_help_end
+    { 0x41103BC4, (void*)vm_help_start, 0x0 }, // vm_help_start
+    { 0x41103C94, (void*)vm_help_end, 0x0 }, // vm_help_end
+    { 0x43103F10, (void*)vm_help_start, 0x0 }, // vm_help_start
+    { 0x43103FE0, (void*)vm_help_end, 0x0 }, // vm_help_end
+    { 0x45103BC4, (void*)vm_help_start, 0x0 }, // vm_help_start
+    { 0x45103C94, (void*)vm_help_end, 0x0 }, // vm_help_end
+    { 0x47103BC4, (void*)vm_help_start, 0x0 }, // vm_help_start
+    { 0x47103C94, (void*)vm_help_end, 0x0 }, // vm_help_end
+    { 0x49103F1C, (void*)vm_help_start, 0x0 }, // vm_help_start
+    { 0x49103FEC, (void*)vm_help_end, 0x0 }, // vm_help_end
     { 0x55105328, (void*)vm_swap_players, 0x0 }, // vm_swap_players
     { 0x80011018, (void*)0x800034D8, 0x0 }, // func_800034D8_main
     { 0x80011308, (void*)0x800037C4, 0x0 }, // func_800037C4_main
@@ -343,7 +357,7 @@ const VmEntry sVmMp2[] = {
     { 0x800116B4, (void*)0x80003B70, 0x0 }, // func_80003B70_main
     { 0x80011738, (void*)vm_channel, 0x0 }, // vm_channel
     { 0x80015388, (void*)0x800078F8, 0x0 }, // func_800078F8_main
-    { 0x800153CC, (void*)0x8000793C, 0x0 }, // func_8000793C_main
+    { 0x800153CC, (void*)vm_sound_playing, 0x0 }, // vm_sound_playing
     { 0x80015710, (void*)0x80007C80, 0x0 }, // func_80007C80_main
     { 0x80015950, (void*)0x80007EC0, 0x0 }, // func_80007EC0_main
     { 0x80017680, (void*)vm_data_read, 0x0 }, // vm_data_read
@@ -479,8 +493,8 @@ const VmEntry sVmMp2[] = {
     { 0x8002CD78, (void*)0x8001F6BC, 0x0 }, // func_8001F6BC_main
     { 0x8002CDB4, (void*)0x8001F6F8, 0x0 }, // func_8001F6F8_main
     { 0x8002CDF0, (void*)0x8001F734, 0x0 }, // func_8001F734_main
-    { 0x8002D0A0, (void*)0x8001F9E4, 0x0 }, // func_8001F9E4_main
-    { 0x8002D124, (void*)0x8001FA68, 0x0 }, // func_8001FA68_main
+    { 0x8002D0A0, (void*)vm_model_seen2, 0x0 }, // vm_model_seen2
+    { 0x8002D124, (void*)vm_model_fades, 0x0 }, // vm_model_fades
     { 0x8002D1EC, (void*)0x8001FB34, 0x0 }, // func_8001FB34_main
     { 0x8002D274, (void*)0x8001FBBC, 0x0 }, // func_8001FBBC_main
     { 0x8002D2B4, (void*)0x8001FBFC, 0x0 }, // func_8001FBFC_main
@@ -748,9 +762,9 @@ const VmEntry sVmMp2[] = {
     { 0x8006D4D0, (void*)0x8003F578, 0x0 }, // func_8003F578_main
     { 0x8006D518, (void*)0x8003F5C0, 0x0 }, // func_8003F5C0_main
     { 0x8007273C, (void*)vm_nothing, 0x0 }, // vm_nothing
-    { 0x800732B0, (void*)0x80045ED0, 0x0 }, // func_80045ED0_main
-    { 0x800732D4, (void*)0x80045EF4, 0x0 }, // func_80045EF4_main
-    { 0x800732FC, (void*)0x80045F1C, 0x0 }, // func_80045F1C_main
+    { 0x800732B0, (void*)vm_cheer, 0x0 }, // vm_cheer
+    { 0x800732D4, (void*)vm_cheer_level, 0x0 }, // vm_cheer_level
+    { 0x800732FC, (void*)vm_cheer_of, 0x0 }, // vm_cheer_of
     { 0x800760C0, (void*)vm_init_objects2, 0x0 }, // vm_init_objects2
     { 0x80076598, (void*)0x80047620, 0x0 }, // omAddObj
     { 0x80076724, (void*)0x800477A4, 0x0 }, // omSetObjPrio
@@ -773,7 +787,7 @@ const VmEntry sVmMp2[] = {
     { 0x80078EA8, (void*)0x80049F98, 0x0 }, // func_80049F98_main
     { 0x80078EC8, (void*)0x80049FB8, 0x0 }, // func_80049FB8_main
     { 0x80078FF8, (void*)0x8004A0E0, 0x0 }, // func_8004A0E0_main
-    { 0x80079128, (void*)vm_nothing, 0x0 }, // vm_nothing
+    { 0x80079128, (void*)vm_scene_begin, 0x0 }, // vm_scene_begin
     { 0x80079390, (void*)vm_song2, 0x0 }, // vm_song2
     { 0x80079428, (void*)vm_song_over, 0x0 }, // vm_song_over
     { 0x80079464, (void*)vm_jingle, 0x0 }, // vm_jingle
@@ -988,7 +1002,7 @@ const VmEntry sVmMp1Mini[] = {
     { 0x80023888, (void*)0x80019C00, 0x0 }, // func_80019C00_main
     { 0x80024198, (void*)vm_empty_model, 0x0 }, // vm_empty_model
     { 0x80024464, (void*)0x8001ABD4, 0x0 }, // func_8001ABD4_main
-    { 0x8002451C, (void*)0x8001AC8C, 0x0 }, // func_8001AC8C_main
+    { 0x8002451C, (void*)vm_draw_hook, 0x0 }, // vm_draw_hook
     { 0x800258EC, (void*)vm_model_flags, 0x0 }, // vm_model_flags
     { 0x80025D90, (void*)0x8001C718, 0x0 }, // func_8001C718_main
     { 0x80025DD8, (void*)0x8001C760, 0x0 }, // func_8001C760_main

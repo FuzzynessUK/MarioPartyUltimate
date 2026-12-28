@@ -82,6 +82,7 @@ $h = [IntPtr]::Zero
 for ($i = 0; $i -lt 400 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 50; $h = [MW]::Find([uint32]$p.Id) }
 if ($h -eq [IntPtr]::Zero) { "no window"; if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }; exit 1 }
 $k = 0
+Add-Type 'using System; using System.Runtime.InteropServices; public class MM { [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l); public static void At(IntPtr h, int x, int y, bool press) { IntPtr l = (IntPtr)(y << 16 | (x & 0xFFFF)); for (int i = 0; i < 4; i++) { PostMessageW(h, 0x200, IntPtr.Zero, (IntPtr)(y << 16 | ((x + i) & 0xFFFF))); System.Threading.Thread.Sleep(60); } if (press) { PostMessageW(h, 0x201, (IntPtr)1, l); System.Threading.Thread.Sleep(120); PostMessageW(h, 0x202, IntPtr.Zero, l); } } }'
 foreach ($st in $steps -split ';') {
   if ($p.HasExited) { "exited, code $($p.ExitCode)"; break }
   if ($until -and (Test-Path $until)) { "until: done"; break }
@@ -96,6 +97,8 @@ foreach ($st in $steps -split ';') {
       $sw = [Diagnostics.Stopwatch]::StartNew(); $due = 0
       for ($r = 0; $r -lt [int]$a[2]; $r++) { foreach ($q in $a[1] -split ',') { $b, $ms = $q -split '/'; [IO.File]::WriteAllText($inputFile, "$b 0 0"); $due += [int]$ms; $left = $due - $sw.ElapsedMilliseconds; if ($left -gt 0) { Start-Sleep -Milliseconds $left } } }
       [IO.File]::WriteAllText($inputFile, '0 0 0') }
+    'point' { [MM]::At($h, [int]$a[1], [int]$a[2], $false) } # point:x:y, click:x:y in the window's picture (its own messages only)
+    'click' { [MM]::At($h, [int]$a[1], [int]$a[2], $true) }
     'close' { [MW]::Close($h) } # its window's X
     'key'  { $c = [uint32]$vk[$a[1]]; $hold = if ($a.Count -gt 2) { [int]$a[2] } else { 120 }
              [MW]::Key($h, $c, $false); Start-Sleep -Milliseconds $hold; [MW]::Key($h, $c, $true) }

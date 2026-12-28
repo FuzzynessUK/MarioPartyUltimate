@@ -93,8 +93,13 @@ endif()
 # are built on, with its patches/ applied, if tools/build_n64recomp.sh hasn't already. The desktop build takes them too:
 # the code the patched N64Recomp writes uses the patched recomp.h (RECOMP_TAIL_CALL), and the web support in them is
 # behind __EMSCRIPTEN__.
+# MP_READY: a copy of a tree that was built already (the Linux build of the one built on Windows): its libraries are
+# patched and RecompiledPatches/ is made, the very same code on both.
+option(MP_READY "The libraries are patched and RecompiledPatches is made" OFF)
+if (NOT MP_READY)
 include(${CMAKE_SOURCE_DIR}/lib/N64Recomp-browser/patches/apply.cmake)
 n64recomp_browser_apply_patches(${CMAKE_SOURCE_DIR}/lib)
+endif()
 
 # The engine draws a frame in several RSP tasks (one a camera, the board's sprites and text in a later one), which RT64
 # interpolates as one game frame with RT64_GAME_FRAME_WORKLOADS, on with Emscripten and here on the desktop too: each
@@ -247,6 +252,7 @@ if (MP_PATCHES)
         ${CMAKE_SOURCE_DIR}/RecompiledPatches/patches_bin.c
     )
 
+    if (NOT MP_READY)
     # make is incremental, so this runs every build and relinks only when a patch source changed.
     add_custom_target(PatchesBin
         COMMAND ${CMAKE_COMMAND} -E env CC=${PATCHES_C_COMPILER} LD=${PATCHES_LD} make
@@ -281,6 +287,7 @@ if (MP_PATCHES)
             ${CMAKE_SOURCE_DIR}/RecompiledPatches/patches_bin.c ${CMAKE_SOURCE_DIR}/RecompiledPatches/patches_bin.h
         DEPENDS ${CMAKE_SOURCE_DIR}/patches/patches.bin
     )
+    endif() # MP_READY
 endif()
 
 add_executable(MarioParty3Recompiled)
@@ -318,6 +325,7 @@ target_sources(MarioParty3Recompiled PRIVATE
     ${CMAKE_SOURCE_DIR}/src/game/mp2_rainbow_run_sky.cpp
     ${CMAKE_SOURCE_DIR}/src/game/ultimate_handoff.cpp
     ${CMAKE_SOURCE_DIR}/src/game/ultimate_update.cpp
+    ${CMAKE_SOURCE_DIR}/src/game/ultimate_times.cpp
     ${CMAKE_SOURCE_DIR}/src/game/ultimate_ui.cpp
     ${CMAKE_SOURCE_DIR}/src/game/ultimate_online.cpp
     ${CMAKE_SOURCE_DIR}/src/game/mpu_whose.cpp

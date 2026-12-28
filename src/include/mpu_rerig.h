@@ -356,6 +356,19 @@ namespace mpu_rerig {
         return put ? out : own;
     }
 
+    // A model on the stand-in's own bones (the same rest), its movement carried over to his; empty if it is another's.
+    inline Bytes moved(const Bytes& b, const Bytes& stand, const Carry& carry) {
+        const Rig r = read(b), s = read(stand);
+        if (!r.ok || !s.ok || !carry.ok() || r.bones.size() != s.bones.size()) return {};
+        for (size_t n = 0; n < s.bones.size(); n++) {
+            if (r.bones[n].parent != s.bones[n].parent) return {};
+            for (int c = 0; n > 0 && c < 3; c++) if (fabs(r.rest[n][c] - s.rest[n][c]) > 0.01) return {};
+        }
+        std::vector<int> to(s.bones.size());
+        for (size_t n = 0; n < to.size(); n++) to[n] = (int)n;
+        return with_motions(b, b, r, r, to, carry);
+    }
+
     // `own` made over on `stand`'s skeleton, `size` times as big; empty if it can't be.
     inline Bytes made(const Bytes& own, const Bytes& stand, const Bytes& own_idle, const Bytes& stand_idle, bool along, double size, Carry& carry) {
         const Rig o = read(own), s = read(stand);
@@ -410,6 +423,11 @@ namespace mpu_rerig {
             const auto& t = o.rest[to[b]];
             const V at = V{ t[0] * whole, t[1] * whole, t[2] * whole } * a[s.bones[b].parent];
             for (int k = 0; k < 3; k++) rest[b][k] = at[k];
+            // (Waluigi's shoulders stand wide of him, for arms held out; hung down as Luigi's, they left a gap)
+            if (along && s.bones[b].parent == 0 && at[1] > 15 && fabs(at[0]) > 8) {
+                rest[b][0] -= at[0] > 0 ? 5.5 : -5.5;
+                rest[b][1] -= 4;
+            }
         }
         // ... in the stand-in's order.
         const auto write = [&](Bytes& file) {

@@ -106,7 +106,14 @@ RECOMP_PATCH void* HuMemMemoryAllocPerm(u32 size) {
 ROLLBACK_STATE static u8 sTempMore[0x20000] __attribute__((aligned(16)));
 NETPLAY_STATE static HeapNode* sTempMoreHeap;
 extern HeapNode* temp_heap_addr;
+// The text windows' table is in this heap: whatever a scene left open is gone with it, and marked open still (0x800A2150),
+// the next scene would not make its own: boxes without a word, waited for for good.
+void mpu_lab_log(s32 what, s32 a, s32 b);
 RECOMP_PATCH HeapNode* HuMemHeapInitTemp(void* ptr, u32 size) {
+    if (*(u8*)0x800A2150 != 0) {
+        mpu_lab_log(4, 7100, *(s32*)0x800CE200);
+        *(u8*)0x800A2150 = 0;
+    }
     sTempMoreHeap = NULL;
     temp_heap_addr = (HeapNode*)HuMemHeapInit(ptr, size);
     return temp_heap_addr;

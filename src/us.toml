@@ -82,6 +82,14 @@ func = "MBStatusPosSet"
 before_vram = 0x800F4874
 text = "{ void mp_hud_panel_at(uint8_t*, int32_t, gpr, int32_t, int32_t, gpr); int32_t p = (int32_t)ctx->r4; gpr s = (gpr)(int32_t)0x801057E0 + p * 0x6C; int16_t g = MEM_H(0xA, s); mp_hud_panel_at(rdram, p, (gpr)(int32_t)MEM_W(g * 4, (gpr)(int32_t)0x800CDD70), 0x10, (int16_t)ctx->r5, s + 0x10); }"
 
+# Mario Party's Boos (patches/ultimate_boards.c event_pass): the event's Boo stands on the player's next space (r16, r18)
+# as the Boo Bell's does; on MP1's boards (the word at 0x8011D39C has 0x4000) at his own place, size and height there (5, and the
+# 10 the event adds).
+[[patches.hook]]
+func = "MB1Ev_Teresa"
+before_vram = 0x8010DF78
+text = "{ int32_t at = MEM_H(0, (gpr)(int32_t)0x8011D39C); if (at & 0x4000) { ctx->r16 = ctx->r18 = at & 0xFFF; MEM_W(0x24, ctx->r8) = MEM_W(0x28, ctx->r8) = MEM_W(0x2C, ctx->r8) = 0x3F000000; MEM_W(0x30, ctx->r8) = 0x40A00000; } }"
+
 # A duel board's two panels the same way: func_800F6550_name_81(player, x, y) is its MBStatusPosSet, with a status of
 # its own for each player (0x6C bytes from 0x80105630), the panel's group at 0x4 and its xPos and yPos at 0xC.
 [[patches.hook]]
@@ -1460,21 +1468,21 @@ before_vram = 0x8010E138
 text = "{ void mp3_online_lift_place(uint8_t*, recomp_context*); gpr a0 = ctx->r4; gpr a1 = ctx->r5; gpr a2 = ctx->r6; gpr a3 = ctx->r7; mp3_online_lift_place(rdram, ctx); if (ctx->r2 != 0) { return; } ctx->r4 = a0; ctx->r5 = a1; ctx->r6 = a2; ctx->r7 = a3; }"
 
 # Mario Party Ultimate: the Bowser Bomb, item 21 (patches/ultimate_items.c), where the game looks an item up by number in
-# tables that end at 20: its price (10), its big picture (file 0x03000000) and small one, and what choosing it does.
+# tables that end at 20: its price (30), its big picture (file 0x03000000) and small one, and what choosing it does.
 [[patches.hook]]
 func = "MB1Ev_ShopMasu"
 before_vram = 0x8010BDA8
-text = "{ if ((int32_t)ctx->r2 == 21) ctx->r4 = 10; }"
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r4 = 30; }"
 
 [[patches.hook]]
 func = "MB1Ev_ShopMasu"
 before_vram = 0x8010BF34
-text = "{ if ((int32_t)ctx->r2 == 21) ctx->r5 = 10; }"
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r5 = 30; }"
 
 [[patches.hook]]
 func = "MB1Ev_ShopMasu"
 before_vram = 0x8010BF54
-text = "{ if ((int32_t)ctx->r2 == 21) ctx->r5 = 10; }"
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r5 = 30; }"
 
 [[patches.hook]]
 func = "MB1Ev_ShopMasu"
@@ -1494,6 +1502,22 @@ text = "{ void mpu_item_three(uint8_t*, recomp_context*); mpu_item_three(rdram, 
 func = "func_800F76A4_shared_board"
 before_vram = 0x800F7938
 text = "{ if ((int32_t)ctx->r2 == 84) ctx->r4 = 0x03000000; }"
+
+# A hidden item block's item: the Bowser Bomb's picture, and an item's own name where MP3 goes by its place in the list.
+[[patches.hook]]
+func = "func_800DDE3C_shared_board_000F1A5C"
+before_vram = 0x800DDFFC
+text = "{ extern int32_t mpu_hidden_said; if ((int32_t)ctx->r2 == 84 && mpu_hidden_said != 0) ctx->r4 = (gpr)(mpu_hidden_said + 28 - 0x197C); }"
+
+[[patches.hook]]
+func = "MBMain_0011069C"
+before_vram = 0x800FE010
+text = "{ extern int32_t mpu_hidden_said; int32_t i = (int32_t)ctx->r17 - 0x3F04; if (mpu_hidden_said != 0 && i >= 0 && i < 7 && MEM_W(i * 4, (gpr)mpu_hidden_said) != 0) ctx->r4 = MEM_W(i * 4, (gpr)mpu_hidden_said); }"
+
+[[patches.hook]]
+func = "MBMain_0011069C"
+before_vram = 0x800FE070
+text = "{ extern int32_t mpu_hidden_said; int32_t i = (int32_t)ctx->r17 - 0x3F04; if (mpu_hidden_said != 0 && i >= 0 && i < 7 && MEM_W(i * 4, (gpr)mpu_hidden_said) != 0) ctx->r5 = MEM_W(i * 4, (gpr)mpu_hidden_said); }"
 
 # The item minigames' five items, just chosen on their rules' screen: the Bowser Bomb in one's place (game/ultimate_roms.cpp).
 [[patches.hook]]
@@ -2061,3 +2085,45 @@ text = "{ void mpu_chance_chr(uint8_t*, gpr*); mpu_chance_chr(rdram, &ctx->r2); 
 func = "func_8003302C_main"
 before_vram = 0x8003302C
 text = "{ void mpu_chance_chr(uint8_t*, gpr*); mpu_chance_chr(rdram, &ctx->r5); }"
+
+# Winner's Wheel (overlay 0x3B): the wheel is always bright, and six dark covers, copies of one model turned about the
+# wheel's middle, lie on its panels, the lit one's hidden (func_801095E4_winners_wheel). In the frames between two of the
+# game's, as the light moved on, a cover turned across the wheel from another's panel: two or three panels lit, others
+# dark twice over. Each cover is its own (a0 at 0x8010976C; lib/mario-party-engine/src/model_ids.cpp, mp_model_stays).
+[[patches.hook]]
+func = "func_801095E4_winners_wheel"
+before_vram = 0x80109768
+text = "{ void mp_model_stays(uint8_t*, int32_t); mp_model_stays(rdram, (int16_t)ctx->r4); }"
+
+# Bobbing Bow-loons (overlay 0x3D): behind the right tower's window stands a black plate (file 0x5E0004, the towers'
+# object's third model, func_80105B64_bobbing_bow_loons), and the left tower, whose window 4:3 doesn't show, had none, so
+# a wide picture showed the brick wall through it. A copy of the plate stands behind that window as well.
+[[patches.hook]]
+func = "func_80105B64_bobbing_bow_loons"
+before_vram = 0x80105CF0
+text = "{ ctx->r4 = MEM_H(4, MEM_W(0x40, ctx->r16)); Hu3DModelLink(rdram, ctx); gpr mpu_plate = (gpr)(int16_t)ctx->r2; ctx->r4 = mpu_plate; ctx->r5 = (gpr)(int32_t)0xC4214000; ctx->r6 = 0x43390000; ctx->r7 = 0; Hu3DModelPosSet(rdram, ctx); ctx->r4 = mpu_plate; ctx->r5 = 0x3F800000; ctx->r6 = 0x3FCCCCCD; ctx->r7 = 0x3F800000; Hu3DModelScaleSet(rdram, ctx); }"
+
+
+# The cameras' list, longer while a minigame of MP1 runs: its own cameras are longer, and what it reads of them itself is
+# found by where it would be in them (ultimate_vm.cpp, theirs1). s3 is nought right after.
+[[patches.instruction]]
+func = "Hu3DCamInit"
+vram = 0x80012264
+value = 0x02602021 # addu a0, s3, zero (it was addiu a0, zero, 0xD20)
+
+[[patches.hook]]
+func = "Hu3DCamInit"
+before_vram = 0x80012260
+text = "{ int mpu_vm_cameras(uint8_t*); ctx->r19 = mpu_vm_cameras(rdram); }"
+
+[[patches.hook]]
+func = "Hu3DCamInit"
+before_vram = 0x80012268
+text = "{ void mpu_vm_cameras_at(uint32_t); mpu_vm_cameras_at((uint32_t)ctx->r2); }"
+
+
+# Where the picture about to be drawn is, for the list that says so again (patches/ultimate_vm.c, sPictureList).
+[[patches.hook]]
+func = "func_8000EBEC_main"
+before_vram = 0x8000ED4C
+text = "{ void mpu_picture_now(uint8_t*, uint32_t); mpu_picture_now(rdram, (uint32_t)ctx->r17); }"

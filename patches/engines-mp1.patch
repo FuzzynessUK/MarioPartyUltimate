@@ -1,17 +1,47 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index d60419a..0890153 100644
+index d60419a..68ff337 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -170,6 +170,8 @@ target_compile_options(RecompiledFuncs PRIVATE
+@@ -93,8 +93,13 @@ endif()
+ # are built on, with its patches/ applied, if tools/build_n64recomp.sh hasn't already. The desktop build takes them too:
+ # the code the patched N64Recomp writes uses the patched recomp.h (RECOMP_TAIL_CALL), and the web support in them is
+ # behind __EMSCRIPTEN__.
++# MP_READY: a copy of a tree that was built already (the Linux build of the one built on Windows): its libraries are
++# patched and RecompiledPatches/ is made, the very same code on both.
++option(MP_READY "The libraries are patched and RecompiledPatches is made" OFF)
++if (NOT MP_READY)
+ include(${CMAKE_SOURCE_DIR}/lib/N64Recomp-browser/patches/apply.cmake)
+ n64recomp_browser_apply_patches(${CMAKE_SOURCE_DIR}/lib)
++endif()
+ 
+ # The engine draws a frame in several RSP tasks (one a camera, the board's sprites and text in a later one), which RT64
+ # interpolates as one game frame with RT64_GAME_FRAME_WORKLOADS, on with Emscripten and here on the desktop too: each
+@@ -170,6 +175,12 @@ target_compile_options(RecompiledFuncs PRIVATE
      -Wno-unused-variable
      -Wno-implicit-function-declaration
  )
 +# Mario Party Ultimate's helper: whose character the game read last (include/mpu_player_watch.h).
-+target_compile_options(RecompiledFuncs PRIVATE /FImpu_player_watch.h)
++if (MSVC)
++    target_compile_options(RecompiledFuncs PRIVATE /FImpu_player_watch.h)
++else()
++    target_compile_options(RecompiledFuncs PRIVATE "-include${CMAKE_SOURCE_DIR}/include/mpu_player_watch.h")
++endif()
  # The microcode's vector unit (librecomp's rsp_vu_impl.hpp) uses SSE4.1 on x86-64, as the program does.
  if (CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64|AMD64")
      target_compile_options(RecompiledFuncs PRIVATE -march=nehalem)
-@@ -259,8 +261,11 @@ if (MP_PATCHES)
+@@ -222,6 +233,7 @@ if (MP_PATCHES)
+         ${CMAKE_SOURCE_DIR}/RecompiledPatches/patches_bin.c
+     )
+ 
++    if (NOT MP_READY)
+     # make is incremental, so this runs every build and relinks only when a patch source changed.
+     add_custom_target(PatchesBin
+         COMMAND ${CMAKE_COMMAND} -E env CC=${PATCHES_C_COMPILER} LD=${PATCHES_LD} make
+@@ -256,11 +268,15 @@ if (MP_PATCHES)
+             ${CMAKE_SOURCE_DIR}/RecompiledPatches/patches_bin.c ${CMAKE_SOURCE_DIR}/RecompiledPatches/patches_bin.h
+         DEPENDS ${CMAKE_SOURCE_DIR}/patches/patches.bin
+     )
++    endif() # MP_READY
  endif()
  
  add_executable(MarioPartyRecompiled)
@@ -40,10 +70,10 @@ index b75b29b..fb54363 100644
      void register_overlays();
 diff --git a/include/mpu_faces.h b/include/mpu_faces.h
 new file mode 100644
-index 0000000..0a16edc
+index 0000000..611a2cd
 --- /dev/null
 +++ b/include/mpu_faces.h
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,307 @@
 +// Mario Party Ultimate: Waluigi's and Daisy's small pictures in MP1: the MP2 helper's engines/mp2/include/mpu_faces.h
 +// for MP1's files (the sprite files are the same): the panels' faces (10/0x37 on), the portraits (10/0x183 on) and the
 +// small heads (10/0x10C on), by character. As DataRead hands Luigi's or Peach's over for a player who is really Waluigi
@@ -194,8 +224,8 @@ index 0000000..0a16edc
 +    // Whose picture MP1's file is: 0 Luigi's, 1 Peach's, -1 neither's.
 +    inline int whose(uint32_t file) {
 +        switch (file) {
-+            case 0x0A0038: case 0x0A0184: case 0x0A010D: case 0x0A00A0: case 0x00006F: return 0;
-+            case 0x0A0039: case 0x0A0185: case 0x0A010E: case 0x0A00A1: case 0x000070: return 1;
++            case 0x0A0038: case 0x0A0184: case 0x0A010D: case 0x0A00A0: case 0x00006F: case 0x300031: return 0; // (the last: Bobsled Run's bar)
++            case 0x0A0039: case 0x0A0185: case 0x0A010E: case 0x0A00A1: case 0x000070: case 0x300032: return 1;
 +        }
 +        return -1;
 +    }
@@ -260,6 +290,38 @@ index 0000000..0a16edc
 +        return b;
 +    }
 +
++    // The heads on Bobsled Run's bar (16x16, side-on, cut off at the neck, no line round them): Waluigi's drawn here in
++    // that style, Daisy's is Peach's (`old`) with Daisy's hair, stones and eyes.
++    inline Pic bobsled_head(const Pic& old, bool waluigi) {
++        auto rgb = [](uint32_t c) { return (uint16_t)(((c >> 19) & 31) << 11 | ((c >> 11) & 31) << 6 | ((c >> 3) & 31) << 1 | 1); };
++        if (old.w != 16 || old.h != 16) return {};
++        Pic out = old;
++        if (!waluigi) {
++            static const uint32_t hair[8][2] = { { 0x201800, 0x281008 }, { 0x403000, 0x401808 }, { 0x685000, 0x602808 }, { 0x907000, 0x883C10 },
++                { 0xA88000, 0xA85010 }, { 0xC89800, 0xC86818 }, { 0xE0C810, 0xE08830 }, { 0xF8F800, 0xF0A850 } };
++            static const uint32_t stones[3][2] = { { 0xF84088, 0xF03030 }, { 0x4848F8, 0x209888 }, { 0xA0A0F8, 0x98E8D8 } };
++            for (int i = 0; i < 256; i++) {
++                const uint16_t c = old.p[i];
++                if (!(c & 1)) continue;
++                for (auto& q : stones) if (c == rgb(q[0])) out.p[i] = rgb(q[1]);
++                if (i >= 4 * 16) for (auto& q : hair) if (c == rgb(q[0])) out.p[i] = rgb(q[1]); // (above is the crown)
++            }
++            return out;
++        }
++        static const char drawn[] =
++            ".......ABB......" "......ABCDD....." ".....ABBCWWD...." "....AABCCWYW...."
++            "....ABBCCDYDCA.." "...ABBBCCCCCBBA." "..KABBBBBAAAA..." ".KKKAAAASWKS...."
++            ".KHKsSSSSWKSNN.." "KHKKsTSsSSSNNNNM" ".KKsSTSSSSSMNNNM" "..K.sSSSKKSSMMM."
++            "....sSSKSSKKKK.." ".....sSTSSSSS.K." "......sSTTSSs..." ".....AAsSsss....";
++        static const std::pair<char, uint32_t> paint[] = { { 'A', 0x200838 }, { 'B', 0x481878 }, { 'C', 0x6828A8 }, { 'D', 0x9048D0 }, { 'Y', 0xF8D018 },
++            { 'W', 0xF8F8F8 }, { 'K', 0x181010 }, { 'H', 0x402018 }, { 's', 0xA86040 }, { 'S', 0xE8A878 }, { 'T', 0xF8D0A8 }, { 'N', 0xF088A0 }, { 'M', 0xB85068 } };
++        for (int i = 0; i < 256; i++) {
++            out.p[i] = 0;
++            for (auto& q : paint) if (drawn[i] == q.first) out.p[i] = rgb(q.second);
++        }
++        return out;
++    }
++
 +    // MP1's file redrawn (the same size), or empty.
 +    inline Bytes redrawn(const Load& load, uint32_t file) {
 +        if (portrait(file)) {
@@ -279,6 +341,7 @@ index 0000000..0a16edc
 +            switch ((file & 0xFFFF) - k) {
 +                case 0x38: now = face(load, waluigi); break;
 +                case 0x6F: now = name(load, waluigi); break;
++                case 0x31: now = bobsled_head(old, waluigi); break;
 +                case 0x10D: { // a small head
 +                    Pic head = picture(load(true, 0x13, waluigi ? 0xDF : 0xE1));
 +                    if (head.w == 0) return {};

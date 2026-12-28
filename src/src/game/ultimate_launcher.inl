@@ -107,11 +107,10 @@ namespace launcher {
     void build_roms(Element* root) {
         roms_page = ::page(root);
         roms_page->set_display(Display::None);
-        roms_page->set_gap(20, Unit::Dp);
-        heading(title_ctx, roms_page, "GAME ROMS");
-        build_cards(title_ctx, flex(roms_page, FlexDirection::Row, 16, NavigationType::Horizontal), shown, choose_there);
-        roms_line = title_ctx.create_element<Label>(roms_page, "", LabelStyle::Small);
-        roms_add = title_ctx.create_element<Button>(roms_page, "Restart Now", ButtonStyle::Primary);
+        Element* in = option_box(roms_page, 20);
+        build_cards(title_ctx, flex(in, FlexDirection::Row, 16, NavigationType::Horizontal), shown, choose_there);
+        roms_line = title_ctx.create_element<Label>(in, "", LabelStyle::Small);
+        roms_add = title_ctx.create_element<Button>(in, "Restart Now", ButtonStyle::Primary);
         roms_add->set_width(480, Unit::Dp);
         roms_add->add_pressed_callback([]() { mpu_restart(false); });
         roms_back = title_ctx.create_element<Button>(roms_page, "Back", ButtonStyle::Tertiary);

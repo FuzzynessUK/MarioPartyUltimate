@@ -1054,6 +1054,8 @@ extern "C" void mpu_item_list(uint8_t* rdram) {
     items_in_pool(rdram);
 }
 extern "C" int32_t mpu_bomb_sprite = 0, mpu_bomb_use = 0;
+extern "C" int32_t mpu_hidden_said = 0; // (patches/ultimate_items.c: the words for a hidden block's items, then the bomb's picture)
+extern "C" void mpu_hidden_words(uint8_t* rdram, recomp_context* ctx) { mpu_hidden_said = (int32_t)ctx->r4; }
 extern "C" void mpu_bomb_set(uint8_t* rdram, recomp_context* ctx) {
     mpu_bomb_sprite = (int32_t)ctx->r4;
     mpu_bomb_use = (int32_t)ctx->r5;
@@ -1546,6 +1548,14 @@ bool mpu_lab_option(const char* name, const char* value) {
 // --ultimate-lab-ui-pick n: Ultimate's own screens (ultimate_ui.cpp) choose n by themselves a few seconds after they
 // open (tests: their buttons are the UI's, which the test input doesn't reach); 0 none.
 int mpu_lab_ui_pick() { return lab_ui_pick; }
+// Tests: MPU_LAB_AGAIN=<frame>:<pick>,...: on that game frame the main menu is asked for, and this is picked there.
+bool mpu_lab_again(long frame) {
+    static const char* const all = std::getenv("MPU_LAB_AGAIN");
+    long at = 0;
+    int pick = 0, used = 0;
+    for (const char* t = all; t != nullptr && std::sscanf(t, "%ld:%d%n", &at, &pick, &used) == 2; t += used + (t[used] == ',')) if (at == frame) { lab_ui_pick = pick; return true; }
+    return false;
+}
 // mpu_lab_get(s32 out[16]): 1 if the lab is on: out = game, id, chars[4], cpu[4], results type (-1 none), coins[4],
 // board game (--ultimate-lab-board-game 1/2/3: a board's minigames always drawn from that game's; 0 any), space
 // (--ultimate-lab-space <MP3 space type>: an MP1/MP2 board's blue spaces all that type, e.g. 5 Chance Time; 0 none),
@@ -1670,7 +1680,8 @@ static std::vector<uint8_t> own_part1(uint32_t id, int k) {
             sources[k].push_back(std::move(x));
         }
         std::vector<uint8_t> b = mpu_transplant::made(mp1(f.dir, f.file), sources[k], k == 0);
-        return b.empty() ? b : mpu_transplant::pictured(b);
+        // (Shy Guy Says' are plain all over themselves: with pictures their white flags came out grey, Waluigi's short of a corner)
+        return b.empty() || f.dir == 0x3C ? b : mpu_transplant::pictured(b);
     }
     return {};
 }
@@ -1678,10 +1689,34 @@ static std::vector<uint8_t> own_part1(uint32_t id, int k) {
 // mpu_vm_own_file(id, character, to, game): a file Mario Party's (1) or Mario Party 2's (2) own scenes ask for by Luigi's or Peach's name while the
 // player is Waluigi or Daisy (6, 7), made his or hers: the model on Luigi's bones (mpu_rerig.h), a motion moved to it, a
 // small picture redrawn (mpu_faces1.h). Its size, and the file at `to` unless that is 0; 0: nothing of theirs.
+// (what Daisy carries in MP1: its place, bone 6 of Peach's, is set by the motions that carry. Hers go where Peach's do seen from
+// the body, though her arms hang from elsewhere, and `out` further: Running of the Bulb's bulb went through her)
+static void carried(std::vector<uint8_t>& b, const std::vector<uint8_t>& own, const mpu_rerig::Rig& peach, const mpu_rerig::Rig& daisy, double out) {
+    using namespace mpu_rerig;
+    constexpr int Hook = 6;
+    if (peach.bones.size() <= Hook || daisy.bones.size() != peach.bones.size()) return;
+    const Pose p = pose_at(own, peach.rest, 0), d = pose_at(b, daisy.rest, 0);
+    std::vector<M> tp, td;
+    std::vector<V> ap, ad;
+    world(peach, p, tp, ap);
+    world(daisy, d, td, ad);
+    V off = (ap[Hook] - ap[0]) - (ad[Hook] - ad[0]);
+    off[2] += out;
+    off = off * flipped(td[daisy.bones[Hook].parent]);
+    const uint32_t tracks = mpu_rerig::u16(b, 8), values = mpu_rerig::u32(b, 20);
+    for (uint32_t t = 0; t < tracks; t++) {
+        const uint32_t rec = mpu_rerig::u32(b, 24 + 4 * t);
+        if (rec + 16 > b.size()) break;
+        const uint32_t first = mpu_rerig::u16(b, rec + 12), keys = mpu_rerig::u16(b, rec + 14);
+        const int axis = (int)b[rec + 1] - 0x45;
+        if (b[rec] != 0x17 || mpu_rerig::u16(b, rec + 8) != (0x8000 | Hook) || axis < 0 || axis > 2 || values + 4 * (first + 3 * keys) > b.size()) continue;
+        for (uint32_t j = 0; j < keys; j++) mpu_rerig::setf(b, values + 4 * (first + 3 * j), (float)(mpu_rerig::f32(b, values + 4 * (first + 3 * j)) + off[axis]));
+    }
+}
 extern "C" void mpu_vm_own_file(uint8_t* rdram, recomp_context* ctx) {
     static std::map<uint32_t, std::vector<uint8_t>> all_files[2];
     static mpu_rerig::Carry all_carries[2][8];
-    const bool two = ctx->r7 == 2;
+    const bool two = (ctx->r7 & 0xFF) == 2, as_motion = (ctx->r7 & 0x100) != 0;
     auto& files = all_files[two];
     auto& carries = all_carries[two];
     const uint32_t id = (uint32_t)ctx->r4, to = (uint32_t)ctx->r6, dir = id >> 16, n = id & 0xFFFF;
@@ -1701,12 +1736,28 @@ extern "C" void mpu_vm_own_file(uint8_t* rdram, recomp_context* ctx) {
     const int worn_now = mpu_worn_by(chr, a_model ? id : 0, MEM_W(0, (gpr)(int32_t)0x800CE200), a_model && to != 0);
     const int costume = worn_now >= 1 && worn_now <= 5 && present[2] && (chr < 6 || costumes_made == 30) ? worn_now : 0;
     if (chr < 6 && (two || costume == 0)) return;
-    const bool body = dir == stand, picture = chr < 6 ? false : two ? mpu_faces2::whose(id) == k : (dir == 0 || dir == 10 || dir == 16) &&
+    const bool body = dir == stand, picture = chr < 6 ? false : two ? mpu_faces2::whose(id) == k : (dir == 0 || dir == 10 || dir == 16 || dir == 0x30) &&
         (mpu_faces::portrait(id) ? (id < 0x100082) == (k == 0) : mpu_faces::whose(id) == k);
     if (chr >= 6) {
         static std::map<uint32_t, std::vector<uint8_t>> all_parts[2];
         auto& parts = all_parts[two];
-        const uint32_t key = id | (uint32_t)chr << 28;
+        const uint32_t key = id | (uint32_t)chr << 28 | (as_motion ? 1u << 27 : 0);
+        // A whole Luigi or Peach that a scene takes only the movement of (Mecha-Marathon's page of rules): moved to his or her bones
+        // as the movements in files of their own are. (As a part it was the stand-in's still: his head stood off his neck.)
+        if (as_motion && !parts.count(key)) {
+            const auto stand_file = [two](uint32_t d, uint32_t f) { return fs_file_in(recomp::get_rom(), two ? Mp2Offset + 0x41DD30 : Mp1Offset + 0x31C7E0, d, f); };
+            if (!carries[chr].ok()) mpu_rerig::made(fs_file_in(recomp::get_rom(), 0x557E20, k == 0 ? 8 : 9, k == 0 ? 160 : 0), stand_file(stand, high),
+                fs_file_in(recomp::get_rom(), 0x557E20, k == 0 ? 8 : 7, 0), stand_file(stand, 0), k == 0, k == 0 ? 0.92 : 1.0, carries[chr]);
+            parts[key] = mpu_rerig::moved(stand_file(dir, n), stand_file(stand, high), carries[chr]);
+        }
+        // The same figure on that page itself, standing as its own movement has it: the whole of his or hers made over on it.
+        if (two && !as_motion && dir == 0x35 && (n == 0x23 || n == 0x24) && !parts.count(key)) {
+            const auto stand_file = [](uint32_t d, uint32_t f) { return fs_file_in(recomp::get_rom(), Mp2Offset + 0x41DD30, d, f); };
+            mpu_rerig::Carry carry;
+            std::vector<uint8_t> b = mpu_rerig::made(fs_file_in(recomp::get_rom(), 0x557E20, k == 0 ? 8 : 9, k == 0 ? 160 : 0), stand_file(dir, n),
+                fs_file_in(recomp::get_rom(), 0x557E20, k == 0 ? 8 : 7, 0), stand_file(stand, 0), k == 0, k == 0 ? 0.92 : 1.0, carry);
+            if (!b.empty()) parts[key] = std::move(b);
+        }
         if (!parts.count(key)) parts[key] = two ? own_part(id, k) : own_part1(id, k);
         if (const std::vector<uint8_t>& b = parts[key]; !b.empty()) {
             if (to != 0) for (size_t i = 0; i < b.size(); i++) MEM_B(i, (gpr)(int32_t)to) = (int8_t)b[i];
@@ -1726,7 +1777,8 @@ extern "C" void mpu_vm_own_file(uint8_t* rdram, recomp_context* ctx) {
         return mpu_rerig::made(load(true, k == 0 ? 8 : 9, k == 0 ? 160 : 0), load(false, stand, high), load(true, k == 0 ? 8 : 7, 0),
                                load(false, stand, 0), k == 0, k == 0 ? 0.92 : 1.0, carries[chr]);
     };
-    const uint32_t mine = picture ? id : id | (uint32_t)costume << 24 | (uint32_t)chr << 28, whole = stand << 16 | high | (uint32_t)costume << 24 | (uint32_t)chr << 28;
+    const bool out = !two && chr == 7 && body && (ctx->r7 & 0x200) != 0;
+    const uint32_t mine = picture ? id : id | (uint32_t)costume << 24 | (out ? 1u << 27 : 0) | (uint32_t)chr << 28, whole = stand << 16 | high | (uint32_t)costume << 24 | (uint32_t)chr << 28;
     auto it = files.find(mine);
     if (it == files.end()) {
         std::vector<uint8_t> b;
@@ -1762,6 +1814,7 @@ extern "C" void mpu_vm_own_file(uint8_t* rdram, recomp_context* ctx) {
                     static std::map<uint32_t, double> floors[2];
                     if (st.rig.ok && !floors[two].count(theirs)) floors[two][theirs] = st.lowest(pose_at(load(false, stand, 0), st.rig.rest, 0));
                     if (st.rig.ok) planted(b, load(false, stand, n), st, models[two].at(whole), floors[two][theirs]);
+                    if (st.rig.ok && !two && chr == 7) carried(b, load(false, stand, n), st.rig, models[two].at(whole).rig, out ? 12.0 : 0.0);
                 }
             }
         }

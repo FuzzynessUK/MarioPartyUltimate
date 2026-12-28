@@ -1,31 +1,39 @@
 // Mario Party Ultimate's Minigame Mode with a table of its own (part of ultimate_menu.c): a tournament, on one PC or
-// online, and Free Play online. Everything here goes by the players' pads and the game's own dice, so in a match every
+// online, Free Play online, and Play All Minigames. Everything here goes by the players' pads and the game's own dice, so in a match every
 // copy comes to the same pick and the same points; src/game/ultimate_tour.inl draws what mpu_tour_view is given.
 //
 // A round: someone picks a minigame of the pool (each in turn, the last round's loser or winner, or the dice), it is
 // played (a duel twice, so that all four play), and it gives points: "1st only" one to the winner or the winning side;
-// "placings" 3, 2, 1, 0, a winning side or a duel's winner 2. Players who tie get none.
+// "placings" 3, 2, 1, 0, a winning side or a duel's winner 2. Players who tie get none. No minigame is played twice before
+// all of the pool have been; two players level at the end play a duel for the first place.
 
 s32 mpu_tour_get(s32* out);        // the table's words (below); 1 if there is one
 void mpu_tour_view(const s32* v);  // what the screen shows
 s32 mpu_online_seats(s32* com);
+void mpu_speedrun_send(void); // its time goes to the online leaderboard
+s32 mpu_tour_click(void); // the mouse on the page of a minigame lost: 1 to 3 a button pressed, 4 to 6 pointed at
+void mpu_speedrun_computers(s32* chr, const s32* cpu); // other computers, in other clothes
 u8 rand8(void);
 
 #define TOUR_POOL_WORDS 6
 #define TOUR_COLS 3
 #define TOUR_ROWS 7
-enum { TOUR_OFF, TOUR_PICK, TOUR_PLAY, TOUR_RESULT, TOUR_FINAL, TOUR_SECOND };
+enum { TOUR_OFF, TOUR_PICK, TOUR_PLAY, TOUR_RESULT, TOUR_FINAL, TOUR_SECOND, TOUR_LOST, TOUR_TIE };
 static struct {
-    s32 state, mode;          // mode 1 Free Play, 2 a tournament
+    s32 state, mode;          // mode 1 Free Play, 2 a tournament, 4 Play All Minigames, 5 its speedrun (3 is Duel Mode, played elsewhere)
     s32 rounds, who, points;  // who picks: 0 each in turn, 1 the loser, 2 the winner, 3 the dice; points: 1 placings
     s32 hosts;                // whose pads are the host's (a bit a player): B ends Free Play
     s32 pool[TOUR_POOL_WORDS];
+    s32 left[TOUR_POOL_WORDS]; // Play All's and a tournament's: the ones not played yet
+    s32 decider;              // a tournament's last duel is on: for the first place
     s32 round, picker, cursor, timer, held, half, index;
+    s32 tries;                // the speedrun's: one more each time it is begun again
     s32 score[4], gain[4], place[4];
     s32 chr[4], cpu[4];       // the minigame select's own, for afterwards
 } sTour;
 
-static s32 tour_in_pool(s32 i) { return (sTour.pool[i >> 5] >> (i & 31)) & 1; }
+static const s32* tour_pool(void) { return sTour.mode == 2 ? sTour.left : sTour.pool; } // what can be picked now
+static s32 tour_in_pool(s32 i) { return (tour_pool()[i >> 5] >> (i & 31)) & 1; }
 static s32 tour_size(void) {
     s32 i, n = 0;
     for (i = 0; i < MPU_MINIGAME_COUNT; i++) n += tour_in_pool(i);
@@ -39,12 +47,12 @@ static s32 tour_nth(s32 k) {
 static s32 tour_dice(s32 n) { return n > 0 ? (s32)((u32)((rand8() << 8) | rand8()) % (u32)n) : 0; }
 
 static void tour_show(void) {
-    s32 v[29], i;
+    s32 v[29 + TOUR_POOL_WORDS], i;
     v[0] = sTour.state;
     v[1] = sTour.mode;
     v[2] = sTour.round;
     v[3] = sTour.rounds;
-    v[4] = sTour.picker;
+    v[4] = sTour.mode == 5 ? sTour.tries : sTour.picker;
     v[5] = sTour.cursor;
     v[6] = sTour.who;
     v[7] = sTour.points;
@@ -56,6 +64,7 @@ static void tour_show(void) {
         v[24 + i] = sTour.place[i];
     }
     v[28] = sTour.index;
+    for (i = 0; i < TOUR_POOL_WORDS; i++) v[29 + i] = tour_pool()[i];
     mpu_tour_view(v);
 }
 
@@ -69,11 +78,38 @@ static void tour_draw_sides(void) {
         sSide[k] = t;
     }
 }
+// Play All Minigames: the next of those left, in no order, each once.
+static s32 tour_all(void) { return sTour.mode >= 4; }
+static s32 tour_draw_left(void) {
+    s32 i, n = 0, k;
+    for (i = 0; i < MPU_MINIGAME_COUNT; i++) n += (sTour.left[i >> 5] >> (i & 31)) & 1;
+    k = tour_dice(n);
+    for (i = 0; i < MPU_MINIGAME_COUNT; i++) {
+        if (((sTour.left[i >> 5] >> (i & 31)) & 1) && k-- == 0) break;
+    }
+    if (i == MPU_MINIGAME_COUNT) return -1;
+    sTour.left[i >> 5] &= ~(1u << (i & 31));
+    return i;
+}
+// One person among computers has every duel.
+static void tour_person_first(void) {
+    s32 i, k, people = 0, who = 0;
+    for (i = 0; i < 4; i++) if (!sCpu[i]) people++, who = i;
+    if (people != 1 || sSide[who] < 2) return;
+    for (k = 0; k < 4; k++) if (sSide[k] == 0) break;
+    sSide[k] = sSide[who];
+    sSide[who] = 0;
+}
+static s32 tour_person_out(void) { // a duel has been, and somebody was not in it
+    s32 i;
+    for (i = 0; i < 4; i++) if (!sCpu[i] && group_of(4, i) >= 2) return 1;
+    return 0;
+}
 static void tour_next_picker(void) {
     s32 i, n = 0, pick, of[4];
     sTour.timer = 0;
     sTour.held = 1;
-    if (sTour.mode == 1 || sTour.who == 3) {
+    if (sTour.mode == 1 || tour_all() || sTour.who == 3) {
         sTour.picker = -1;
         return;
     }
@@ -92,11 +128,51 @@ static void tour_next_picker(void) {
     pick = tour_dice(n);
     sTour.picker = of[pick];
 }
+// A tournament's minigame has been: not again before all the others have.
+static void tour_used(s32 index) {
+    s32 i;
+    sTour.left[index >> 5] &= ~(1u << (index & 31));
+    if (tour_size() == 0) for (i = 0; i < TOUR_POOL_WORDS; i++) sTour.left[i] = sTour.pool[i];
+}
+// Two players level in the first place, at the end of a tournament.
+static s32 tour_level(void) {
+    s32 i, best = -1000, n = 0;
+    for (i = 0; i < 4; i++) if (sTour.score[i] > best) best = sTour.score[i];
+    for (i = 0; i < 4; i++) n += sTour.score[i] == best;
+    return n == 2;
+}
+// They play a duel for it: one of the pool's not played yet, else any of the pool's, else one of MP3's.
+static void tour_decider(void) {
+    s32 i, k, n = 0, from, best = -1000, at = 0, rest = 2;
+    for (from = 0; from < 3 && n == 0; from++) {
+        for (i = 0; i < MPU_MINIGAME_COUNT; i++) {
+            const s32* of = from == 0 ? sTour.left : sTour.pool;
+            if (sMpuMinigames[i].type == 4 && (from == 2 ? sMpuMinigames[i].game == 3 : (of[i >> 5] >> (i & 31)) & 1)) n++;
+        }
+        if (n == 0) continue;
+        k = tour_dice(n);
+        for (i = 0; i < MPU_MINIGAME_COUNT; i++) {
+            const s32* of = from == 0 ? sTour.left : sTour.pool;
+            if (sMpuMinigames[i].type == 4 && (from == 2 ? sMpuMinigames[i].game == 3 : (of[i >> 5] >> (i & 31)) & 1) && k-- == 0) break;
+        }
+        sTour.index = i;
+    }
+    for (i = 0; i < 4; i++) if (sTour.score[i] > best) best = sTour.score[i];
+    for (i = 0; i < 4; i++) sSide[i] = sTour.score[i] == best ? at++ : rest++;
+    for (i = 0; i < 4; i++) sTour.gain[i] = 0;
+    sTour.half = 0;
+    sTour.decider = 1;
+    sTour.timer = 0;
+    sTour.state = TOUR_TIE;
+    mpu_lab_log(2, 6400 + sTour.round, sTour.index);
+}
 static void tour_to_pick(void) {
     s32 i;
     sTour.state = TOUR_PICK;
     for (i = 0; i < 4; i++) sTour.gain[i] = 0;
     if (sTour.cursor >= tour_size()) sTour.cursor = 0;
+    if (tour_all()) sTour.index = tour_draw_left();
+    if (sTour.mode == 5) mpu_speedrun_computers(sChr, sCpu); // (new ones for each minigame; Try Again keeps them)
 }
 
 static void start_tour(void) {
@@ -117,14 +193,17 @@ static void start_tour(void) {
     sTour.who = w[2];
     sTour.points = w[3];
     sTour.hosts = w[4];
-    for (i = 0; i < TOUR_POOL_WORDS; i++) sTour.pool[i] = w[5 + i];
+    for (i = 0; i < TOUR_POOL_WORDS; i++) sTour.pool[i] = sTour.left[i] = w[5 + i];
     if (tour_size() == 0) return;
+    if (tour_all()) sTour.rounds = tour_size();
     mpu_board = 0;
     sTour.round = 1;
+    sTour.tries = 0;
     sTour.picker = 0;
     sTour.cursor = 0;
     sTour.index = -1;
     sTour.half = 0;
+    sTour.decider = 0;
     mpu_lab_log(2, 6000 + sTour.mode, sTour.rounds);
     tour_next_picker();
     tour_to_pick();
@@ -207,6 +286,15 @@ static void tour_points(const s32* coins, const s32* order) {
     }
     for (i = 0; i < 4; i++) sTour.score[i] += sTour.gain[i];
 }
+// The speedrun: the person won it. Places are tour_points'; of four with the same (place -1) all have won or none has.
+static s32 tour_won(const s32* coins) {
+    s32 type = sMpuMinigames[sTour.index].type, i, me = 0;
+    for (i = 0; i < 4; i++) if (!sCpu[i]) me = i;
+    if (type == 5) return 1; // (an item minigame has no loser)
+    if (type == 6 || type == 8) return coins[me] > 0; // (alone)
+    if (type == 1 || type == 2 || type == 3 || type == 4) return sTour.place[me] == 0;
+    return coins[me] > 0 && sTour.place[me] <= 0;
+}
 static void tour_played(const s32* coins, const s32* order) {
     mpu_lab_log(2, 6100 + sTour.round, sTour.index);
     sTour.timer = 0;
@@ -216,22 +304,56 @@ static void tour_played(const s32* coins, const s32* order) {
         return;
     }
     tour_points(coins, order);
-    if (sMpuMinigames[sTour.index].type == 4 && sTour.half == 0) {
+    if (sTour.decider) { // (nobody won it: another)
+        if (tour_level()) tour_decider();
+        else sTour.state = TOUR_FINAL;
+        return;
+    }
+    if (sMpuMinigames[sTour.index].type == 4 && sTour.half == 0 && (!tour_all() || tour_person_out())) {
         sTour.state = TOUR_SECOND;
         return;
     }
     sTour.half = 0;
+    if (sTour.mode == 2) tour_used(sTour.index);
+    if (sTour.mode == 5 && !tour_won(coins)) { // lost: it again, or all of it again
+        mpu_lab_log(2, 6300 + sTour.round, sTour.index);
+        sTour.state = TOUR_LOST;
+        sTour.cursor = 0;
+        sTour.held = 1;
+        return;
+    }
+    if (sTour.mode == 5) { // the speedrun goes straight on
+        if (sTour.round >= sTour.rounds) {
+            sTour.state = TOUR_FINAL;
+        } else {
+            sTour.round++;
+            tour_to_pick();
+        }
+        return;
+    }
     sTour.state = TOUR_RESULT;
 }
 static void play(s32 index);
+void HuAudSeqFadeOut(s16 speed);
 static void tour_play(s32 index) {
     s32 i;
     sTour.index = index;
     sTour.state = TOUR_PLAY;
     for (i = 0; i < 4; i++) GwPlayer[i].bonusCoin = 0;
     tour_show();
+    HuAudSeqFadeOut(30); // (as Free Play's: with the rules skipped the menu's song went on into the minigame)
     play(index);
     if (sTour.state == TOUR_PLAY && sPlaying < 0) { // it couldn't start
+        if (tour_all()) { // (the next one, then)
+            sTour.half = 0;
+            sTour.timer = 0;
+            tour_to_pick();
+            return;
+        }
+        if (sTour.decider) {
+            sTour.state = TOUR_FINAL;
+            return;
+        }
         sTour.state = TOUR_PICK;
         sTour.half = 0;
         sTour.timer = 0;
@@ -270,6 +392,21 @@ static void tour_frame(void) {
     sTour.timer++;
     switch (sTour.state) {
         case TOUR_PICK: {
+            if (tour_all()) { // the next one is drawn: its name for a moment, but in the speedrun
+                s32 wait = sTour.mode == 5 ? 0 : 75;
+                if (sTour.index < 0) {
+                    sTour.state = TOUR_FINAL;
+                    sTour.timer = 0;
+                    break;
+                }
+                if (sTour.timer > wait || (sTour.timer > 20 && (tour_pads(0xF, 0) & (A_BUTTON | START_BUTTON)))) {
+                    tour_draw_sides();
+                    tour_person_first();
+                    tour_play(sTour.index);
+                    return;
+                }
+                break;
+            }
             s32 mask = sTour.picker < 0 ? 0xF : 1 << sTour.picker;
             if (sTour.mode == 2 && (sTour.picker < 0 || sCpu[sTour.picker])) {
                 // The dice, or the computer: the cursor goes about, slower and slower.
@@ -305,6 +442,31 @@ static void tour_frame(void) {
             }
             break;
         }
+        case TOUR_LOST: { // the speedrun's: Try Again (the same sides), Start Over, or the main menu
+            s32 mouse = mpu_tour_click();
+            u16 way = tour_pads(0xF, 1) | tour_stick(0xF);
+            if (way & (L_JPAD | U_JPAD)) sTour.cursor = (sTour.cursor + 2) % 3;
+            else if (way & (R_JPAD | D_JPAD)) sTour.cursor = (sTour.cursor + 1) % 3;
+            if (mouse > 0) sTour.cursor = (mouse - 1) % 3;
+            if (!(mouse >= 1 && mouse <= 3) && (sTour.timer <= 20 || !(tour_pads(0xF, 0) & (A_BUTTON | START_BUTTON)))) break;
+            sTour.timer = 0;
+            if (sTour.cursor == 0) {
+                tour_play(sTour.index);
+                return;
+            }
+            if (sTour.cursor == 2) {
+                tour_forget();
+                sScreen = 0;
+                return;
+            }
+            for (i = 0; i < TOUR_POOL_WORDS; i++) sTour.left[i] = sTour.pool[i];
+            for (i = 0; i < 4; i++) sTour.score[i] = 0;
+            sTour.tries++;
+            sTour.round = 1;
+            sTour.cursor = 0;
+            tour_to_pick();
+            break;
+        }
         case TOUR_SECOND: // the other two's duel
             if (sTour.timer > 60) {
                 sTour.half = 1;
@@ -312,9 +474,16 @@ static void tour_frame(void) {
                 return;
             }
             break;
+        case TOUR_TIE: // the duel for the first place
+            if (sTour.timer > 150 || (sTour.timer > 30 && (tour_pads(0xF, 0) & (A_BUTTON | START_BUTTON)))) {
+                tour_play(sTour.index);
+                return;
+            }
+            break;
         case TOUR_RESULT:
         case TOUR_FINAL: {
-            s32 wait = people ? 900 : 90;
+            if (sTour.mode == 5 && sTour.state == TOUR_FINAL && sTour.timer > 30 && (tour_pads(0xF, 0) & B_BUTTON)) mpu_speedrun_send();
+            s32 wait = tour_all() && sTour.state == TOUR_RESULT ? 90 : people ? (tour_all() ? 0x7FFFFFF : 900) : 90;
             if (sTour.timer > wait || (sTour.timer > 30 && (tour_pads(0xF, 0) & (A_BUTTON | START_BUTTON)))) {
                 sTour.timer = 0;
                 if (sTour.state == TOUR_FINAL) {
@@ -324,7 +493,8 @@ static void tour_frame(void) {
                     return;
                 }
                 if (sTour.round >= sTour.rounds) {
-                    sTour.state = TOUR_FINAL;
+                    if (sTour.mode == 2 && tour_level()) tour_decider();
+                    else sTour.state = TOUR_FINAL;
                 } else {
                     sTour.round++;
                     tour_next_picker();

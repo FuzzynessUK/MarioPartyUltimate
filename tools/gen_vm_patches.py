@@ -13,6 +13,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)
 TMP = 'tmp/vmp'
 os.makedirs(TMP, exist_ok=True)
+# Hooks of ours that no patch of theirs has (ultimate_vm.cpp, part_matrix).
+OWN = {'mp1': [
+    '    { 14, 0x800F83EC, [](uint8_t* rdram, recomp_context* ctx) {  ctx->r5 = wide_name(rdram, 0, ctx->r5); } }, // func_800F8378_FaceLift (by hand)',
+    '    { 14, 0x800F841C, [](uint8_t* rdram, recomp_context* ctx) {  ctx->r5 = wide_name(rdram, 1, ctx->r5); } }, // func_800F8378_FaceLift (by hand)',
+    '    { 14, 0x800F844C, [](uint8_t* rdram, recomp_context* ctx) {  ctx->r5 = wide_name(rdram, 2, ctx->r5); } }, // func_800F8378_FaceLift (by hand)',
+    '    { 14, 0x800F847C, [](uint8_t* rdram, recomp_context* ctx) {  ctx->r5 = wide_name(rdram, 3, ctx->r5); } }, // func_800F8378_FaceLift (by hand)',
+    '    { 35, 0x800FC1E4, [](uint8_t* rdram, recomp_context* ctx) {  ctx->r17 = part_matrix(rdram, ctx->r21, ctx->r19); } }, // func_800FC0A0_CraneGame (by hand)',
+    '    { 35, 0x800FD548, [](uint8_t* rdram, recomp_context* ctx) {  ctx->r5 = part_matrix(rdram, ctx->r18, ctx->r17); } }, // func_800FD3D0_CraneGame (by hand)',
+]}
 NATIVE = 0x8F100000
 GAMES = {
     'mp1': dict(files='widescreen crazy_cutter sea_filter water_edge paddle_battle cast_aways instructions background'.split(),
@@ -26,7 +35,7 @@ HOST_SAME = {'mp2_play_widening': 'mp3_play_widening'}
 # What Mario Party 3's own patches do for them (the cameras, the text), or nothing to do with a minigame.
 NOT = {'func_800204C0_210C0', 'func_8002064C_2124C', 'func_8001D658', 'func_8001D7DC', 'func_8005AAC0_5B6C0', 'OvlLoad'}
 # Hooks that are done in another way here (mpu_vm_who.h), or belong to scenes that are not played here.
-NOT_HOOK = re.compile(r'mpu_for_player|mpu_dance_step|mp_board_movement_fast|netplay_|game_cpu_count|func_800F7758|party_ending|mp_wipe|mp_model_slot|mp_hud_hand|mp2_character')
+NOT_HOOK = re.compile(r'mpu_for_player|widescreen_bobsled_racers|mpu_dance_step|mp_board_movement_fast|netplay_|game_cpu_count|func_800F7758|party_ending|mp_wipe|mp_model_slot|mp_hud_hand|mp2_character')
 SCENES_NOT = re.compile(r'Title|MinigameParkSetup|Credits|name_(?!4A)|AdventureMode|BowsersMagma|StaffScene|UnknownRes|MushroomShop|EndingScene|MinigameHouse|PressStart|GameModeOver|BoardTest')
 MAIN_HOOK = re.compile(r'sea_filter|widescreen_')
 MAIN_NOT = re.compile(r'board_shown|island|credits|roulette')
@@ -155,6 +164,7 @@ def one(g):
         if NOT_HOOK.search(t): skipped.append((f, hex(v), 'elsewhere')); continue
         for a, b in HOST_SAME.items(): t = t.replace(a, b)
         ok = True
+        t = t.replace('void mp_hud_bar(', 'void mp_hud_bar_corners(')
         for m in list(re.finditer(r'(?:extern "C" )?((?:void|gpr|float|int|uint32_t|int32_t)\b)[ \*]*(\w+)\(([^()]*(?:uint8_t\*|void)[^()]*)\);', t)):
             t = t.replace(m[0], '', 1)
             if m[2] in where: continue
@@ -164,10 +174,14 @@ def one(g):
         t = re.sub(r'\b(\w+)\(rdram, ', lambda m: f'patch(rdram, 0x{where[m[1]]:08X}, ' if m[1] in where else m[0], t)
         sprites, mine = ('0x800FA1B0', '0x800CDD70') if g == 'mp2' else ('0x800EE330', '0x800CDD70')
         if 'mp_hud' in t: t = re.sub(r', 0xC\b', ', 0x10', t)
+        t = t.replace('mp_hud_bar(', 'mp_hud_bar_corners(') # (MP3's sprites' places are floats)
         t = t.replace(f'(gpr)(int32_t){sprites}', f'(gpr)(int32_t){mine}')
         t = re.sub(r'\(gpr\)\(int32_t\)0x(80[0-3][0-9A-F]{5})\b', lambda m: m[0] if m[1] == mine[2:] else f'HERE(0x{m[1]})', t)
         t = re.sub(r'\(gpr\)\(int32_t\)\(0x(80[0-3][0-9A-F]{5}) \+', r'(HERE(0x\1) +', t)
         t = t.replace('(gpr)(int32_t)at[i]', 'HERE(at[i])')
+        if g == 'mp1' and (o, v) == (35, 0x800FC280): # Crane Game: a part's place as ultimate_vm.cpp's part_matrix has it
+            t, n = re.subn(r'int32_t place = .*? gpr matrix', 'int32_t place = part_place(rdram, ctx->r21, ctx->r19); gpr matrix', t)
+            assert n == 1, 'Crane Game: the hook is not as it was'
         hk.append((o, v, f, t))
     with open(f'src/src/game/vm_patches_{g}.inl', 'w', newline='\n') as w:
         w.write(f'// Made by tools/gen_vm_patches.py from engines/{g}/patches ({", ".join(cfg["files"])}) and its us.toml: not by hand.\n')
@@ -183,6 +197,7 @@ def one(g):
         w.write('static const Patch patches[] = { // overlay, the function, what it is now\n')
         for o, a, b, f in patches: w.write(f'    {{ {o}, 0x{a:08X}, 0x{b:08X} }}, // {f}\n')
         w.write('};\nstatic const Hook hooks[] = { // overlay, before which instruction\n')
+        for t in OWN.get(g, []): w.write(t + '\n')
         for o, v, f, t in hk: w.write(f'    {{ {o}, 0x{v:08X}, [](uint8_t* rdram, recomp_context* ctx) {t if t.startswith("{") else "{ " + t + " }"} }}, // {f}\n')
         w.write('};\n')
         for x in 'widescreen_overlay scene_zoomed scene_unzoomed scene_centre scene_margin scene_split scene_split_cut scene_stacked scene_wider scene_closer'.split():

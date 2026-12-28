@@ -8,14 +8,14 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-void mpu_character_read(uint32_t player);
+void mpu_character_read(uint8_t* rdram, uint32_t player);
 #ifdef __cplusplus
 }
 #endif
 
 static inline uint8_t* mpu_watch_b(uint8_t* rdram, gpr addr) {
     const uint32_t at = (uint32_t)addr - 0x800D110Bu;
-    if (at < 4 * 0x38 && at % 0x38 == 0) mpu_character_read(at / 0x38);
+    if (at < 4 * 0x38 && at % 0x38 == 0) mpu_character_read(rdram, at / 0x38);
     return rdram + RECOMP_RDRAM_OFFSET(addr ^ 3);
 }
 #define MPU_WATCHED(literal) (__builtin_constant_p(literal) && ((literal) == 0x3 || (literal) == 0x110B || (literal) == 0x1143 || (literal) == 0x117B || (literal) == 0x11B3))

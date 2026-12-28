@@ -239,6 +239,14 @@ s32 mpu_sfx2(s32 n, void* params) {
     return params == NULL ? func_80007064_main(MP2_SFX + n) : func_8004AC5C_main(MP2_SFX + n, ((s32*)params)[2] - 1);
 }
 
+// Which one plays MP2's effect n, -1 none (its 0x800153CC). MP3's own function looked for MP2's number among numbers of its
+// own and always said none: Bowser Slots started its reels' loop again each frame, so that only its first, silent moment
+// was played, and heard it at the pause alone.
+s32 mpu_sound_playing(s32 id);
+s32 vm_sound_playing(s16 n) {
+    return n < 0 || n >= MP2_COUNT ? -1 : mpu_sound_playing(MP2_SFX + voiced(n));
+}
+
 // The library's own (a song's volume, by an event to its player), but silent for footage (MPU_LAB_NO_MUSIC).
 s32 mpu_lab_no_music(void);
 

@@ -34,7 +34,7 @@ namespace itempool {
         grid->set_flex_direction(FlexDirection::Row);
         grid->set_flex_wrap(FlexWrap::Wrap);
         grid->set_justify_content(JustifyContent::Center);
-        grid->set_gap(8, Unit::Dp);
+        grid->set_gap(12, Unit::Dp);
         grid->set_width(100, Unit::Percent);
         grid->set_max_width(1500, Unit::Dp);
         grid->set_as_navigation_container(NavigationType::Auto);

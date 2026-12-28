@@ -63,7 +63,7 @@
 # laid out otherwise in MP3, by its twin
 0145b0 s vm_data_read
 0211bc r func_8001F9E4_main
-02451c r func_8001AC8C_main
+02451c s vm_draw_hook
 067354 r HuSprScaleSet
 024198 s vm_empty_model
 024464 r func_8001ABD4_main

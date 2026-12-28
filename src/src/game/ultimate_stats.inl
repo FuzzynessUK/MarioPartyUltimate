@@ -11,19 +11,13 @@ namespace stats_line {
     protected:
         std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
         uint32_t had = mpu_pictures_shown.load();
-        uint32_t gaps[8] = {}; // the longest wait for a picture in each of the last half seconds: "low", so that a short hitch can be read
-        int at = 0;
         void process_event(const Event& e) override {
             if (e.type != EventType::Update) return;
             const auto now = std::chrono::steady_clock::now();
             const double s = std::chrono::duration<double>(now - from).count();
             if (s >= 0.5) {
                 const uint32_t n = mpu_pictures_shown.load(), delay = mp_netplay::rollback_delay();
-                gaps[at++ & 7] = mpu_picture_gap.exchange(0);
-                const uint32_t gap = std::max(1u, *std::max_element(gaps, gaps + 8));
-                const int fps = int((n - had) / s + 0.5), low = std::min(fps, int(1000000.0 / gap + 0.5));
-                std::string t = std::to_string(fps) + " FPS";
-                if (debug_on.load()) t += " (low " + std::to_string(low) + ")"; // (for tests: goes with the release)
+                std::string t = std::to_string(int((n - had) / s + 0.5)) + " FPS";
                 if (delay > 0) t += "  |  Rollback Delay " + std::to_string(delay);
                 label->set_text(t);
                 from = now;

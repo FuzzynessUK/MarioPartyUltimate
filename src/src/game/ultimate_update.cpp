@@ -1,6 +1,7 @@
 // Mario Party Ultimate's updater: the latest release of its GitHub page, put in this program's place.
 //
 // check() asks GitHub for the latest release and compares its number with this program's. get() downloads its Windows zip
+// (on Linux its MPU-<version>-Linux.tar.gz, unpacked by the system's tar, which keeps what may be run)
 // into <program>/update, compares it with the SHA-256 GitHub gives for it, unpacks it with Windows' own tar.exe and puts its
 // files in the place of these: the old ones are renamed first (a running program can be), put back if anything fails,
 // and deleted at the next start. ROMs, saves, settings and mods are never touched. Nothing is sent but the question.
@@ -17,6 +18,7 @@
 #include <thread>
 #include <vector>
 #include "json/json.hpp"
+#include "ultimate_linux.h"
 #ifdef _WIN32
 #include <windows.h>
 #include <winhttp.h>
@@ -29,7 +31,7 @@ namespace fs = std::filesystem;
 
 namespace {
     // <owner>/<name> of the GitHub page with the releases. Empty: there is none yet.
-    constexpr const char* kRepo = "FuzzynessUK/mpu-test-files";
+    constexpr const char* kRepo = "FuzzynessUK/MarioPartyUltimate";
     std::string repo() {
         const char* lab = std::getenv("MPU_LAB_UPDATE_REPO"); // tests
         return lab ? lab : kRepo;
@@ -132,6 +134,30 @@ namespace {
         CloseHandle(pi.hProcess);
         return code == 0;
     }
+    constexpr const char* kProgram = "MarioPartyUltimate.exe";
+    constexpr const char* kPacked = "release.zip";
+    bool ours(const std::string& name) { // a release's file for this system
+        return name.size() > 4 && name.substr(name.size() - 4) == ".zip" && name.find("Linux") == std::string::npos && name.find("macOS") == std::string::npos;
+    }
+#else
+    using mpu_linux::Sha256;
+    fs::path program() { return mpu_linux::program.parent_path(); }
+    bool fetch(const std::string& url, const std::function<bool(const char*, size_t, uint64_t all)>& take) {
+        uint64_t got = 0, whole = 0;
+        const long code = mpu_linux::fetch(url, "MarioPartyUltimate-Updater", nullptr, std::getenv("MPU_LAB_UPDATE_PORT") != nullptr, 30,
+            [&](const char* p, size_t n, uint64_t all) { got += n; whole = all; return take(p, n, all); });
+        if (code != 200) fprintf(stderr, "[update] answer %ld\n", code);
+        return code == 200 && (whole == 0 || got == whole);
+    }
+    bool unpack(const fs::path& packed, const fs::path& to) {
+        return mpu_linux::run({ "tar", "-xzf", packed.string(), "-C", to.string(), "--no-same-owner" }, 300) == 0;
+    }
+    constexpr const char* kProgram = "MarioPartyUltimate";
+    constexpr const char* kPacked = "release.tar.gz";
+    bool ours(const std::string& name) {
+        return name.size() > 7 && name.substr(name.size() - 7) == ".tar.gz" && name.find("Linux") != std::string::npos;
+    }
+#endif
     // The player's own, wherever in the folder: never replaced.
     bool theirs(const fs::path& rel) {
         const std::string top = rel.begin()->string(), name = rel.filename().string(), ext = rel.extension().string();
@@ -146,7 +172,7 @@ namespace {
         std::error_code ec;
         fs::remove_all(work, ec);
         if (!fs::create_directories(work / "new", ec)) return say(mpu_update::Failed, "Couldn't write in the game's folder.");
-        const fs::path zip = work / "release.zip";
+        const fs::path zip = work / kPacked;
         {
             std::ofstream out(zip, std::ios::binary);
             Sha256 hash;
@@ -166,7 +192,7 @@ namespace {
         }
         { std::lock_guard g(lock); said = "Putting " + version + " in place..."; }
         if (!unpack(zip, work / "new")) { fs::remove_all(work, ec); return say(mpu_update::Failed, "The download couldn't be unpacked. Nothing was changed."); }
-        const std::string exe = "MarioPartyUltimate.exe";
+        const std::string exe = kProgram;
         fs::path from = work / "new";
         if (!fs::exists(from / exe, ec)) for (const auto& d : fs::directory_iterator(work / "new", ec)) if (d.is_directory() && fs::exists(d.path() / exe, ec)) from = d.path();
         if (!fs::exists(from / exe, ec)) { fs::remove_all(work, ec); return say(mpu_update::Failed, "The download isn't this game. Nothing was changed."); }
@@ -218,7 +244,7 @@ namespace {
         std::string url, sum;
         if (j.contains("assets") && j["assets"].is_array()) for (const auto& a : j["assets"]) {
             const std::string name = a.value("name", std::string());
-            if (name.size() < 4 || name.substr(name.size() - 4) != ".zip" || name.find("Linux") != std::string::npos || name.find("macOS") != std::string::npos) continue;
+            if (!ours(name)) continue;
             if (!a.contains("digest") || !a["digest"].is_string()) continue;
             const std::string digest = a["digest"];
             if (digest.rfind("sha256:", 0) != 0 || digest.size() != 71) continue;
@@ -230,13 +256,12 @@ namespace {
         { std::lock_guard g(lock); found_url = url; found_sum = sum; found_version = tag; }
         say(mpu_update::Found, "Version " + tag + " is out. You have v" + version_string + ".");
     }
-#endif
 }
 
 namespace mpu_update {
     State state() { return State(now.load()); }
     std::string text() { std::lock_guard g(lock); return said; }
-#ifdef _WIN32
+    std::string page() { return "github.com/" + repo() + "/releases"; }
     bool can() { return !repo().empty(); }
     void check(bool asked) {
         was_asked = asked;
@@ -258,10 +283,4 @@ namespace mpu_update {
             for (int i = 0; i < 20 && fs::exists(work, e); i++) { fs::remove_all(work, e); std::this_thread::sleep_for(std::chrono::seconds(1)); }
         }).detach();
     }
-#else
-    bool can() { return false; }
-    void check(bool) {}
-    void get() {}
-    void clean() {}
-#endif
 }

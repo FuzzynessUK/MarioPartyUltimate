@@ -9,30 +9,30 @@
   color: #ffffff;
   border-radius: 18dp;
   border-width: 4dp;
-  border-bottom-width: 8dp;
+  border-bottom-width: 4dp;
   font-effect: outline( 2dp #1a1248cc ), shadow( 0dp 3dp #1a124899 );
   transition: transform 0.10s cubic-out;
 }
-.mpb-small { border-radius: 10dp; border-width: 3dp; border-bottom-width: 5dp; }
-.mpb-medium { border-radius: 14dp; border-width: 3dp; border-bottom-width: 6dp; }
+.mpb-small { border-radius: 10dp; border-width: 3dp; }
+.mpb-medium { border-radius: 14dp; border-width: 3dp; }
 
-.mpb-primary { decorator: vertical-gradient( #ff7a5c #e02030 ); border-color: #ffffff #ffffff #8e0c1e #ffffff; }
-.mpb-secondary { decorator: vertical-gradient( #5cb4ff #2460e0 ); border-color: #ffffff #ffffff #143488 #ffffff; }
-.mpb-tertiary { decorator: vertical-gradient( #a884ff #6438c8 ); border-color: #ffffff #ffffff #36188a #ffffff; }
-.mpb-success { decorator: vertical-gradient( #7ee060 #1c9a3c ); border-color: #ffffff #ffffff #0c5c22 #ffffff; }
-.mpb-warning { decorator: vertical-gradient( #ffd850 #f09000 ); border-color: #ffffff #ffffff #9a5400 #ffffff; }
-.mpb-danger { decorator: vertical-gradient( #ff6868 #b81430 ); border-color: #ffffff #ffffff #6c0820 #ffffff; }
+.mpb-primary { decorator: vertical-gradient( #ff7a5c #e02030 ); border-color: #ffffff #ffffff #ffffff #ffffff; }
+.mpb-secondary { decorator: vertical-gradient( #5cb4ff #2460e0 ); border-color: #ffffff #ffffff #ffffff #ffffff; }
+.mpb-tertiary { decorator: vertical-gradient( #a884ff #6438c8 ); border-color: #ffffff #ffffff #ffffff #ffffff; }
+.mpb-success { decorator: vertical-gradient( #7ee060 #1c9a3c ); border-color: #ffffff #ffffff #ffffff #ffffff; }
+.mpb-warning { decorator: vertical-gradient( #ffd850 #f09000 ); border-color: #ffffff #ffffff #ffffff #ffffff; }
+.mpb-danger { decorator: vertical-gradient( #ff6868 #b81430 ); border-color: #ffffff #ffffff #ffffff #ffffff; }
 .mpb-basic { border-width: 0dp; }
 
 .mpb:hover, .mpb:focus {
   decorator: vertical-gradient( #fff06a #ffa800 );
-  border-color: #ffffff #ffffff #a85800 #ffffff;
+  border-color: #ffffff #ffffff #ffffff #ffffff;
   font-effect: outline( 2dp #7a3200e0 ), shadow( 0dp 3dp #7a320099 );
   transform: scale(1.045);
 }
 .mpb.mpb-on {
   decorator: vertical-gradient( #fff06a #ffa800 );
-  border-color: #ffffff #ffffff #a85800 #ffffff;
+  border-color: #ffffff #ffffff #ffffff #ffffff;
   font-effect: outline( 2dp #7a3200e0 ), shadow( 0dp 3dp #7a320099 );
   transform: scale(1.045);
 }
@@ -40,16 +40,21 @@
 .mpb:active { decorator: vertical-gradient( #ffc83a #e88400 ); transform: scale(1.045); } /* (never smaller: a press at the edge has to end on the button too) */
 .mpb[disabled] {
   decorator: vertical-gradient( #9aa0b8 #6c7290 );
-  border-color: #c4c8d8 #c4c8d8 #484e68 #c4c8d8;
+  border-color: #c4c8d8;
   color: #dcdfe8;
 }
 
+.mpu-song { justify-content: flex-start; text-align: left; }
+.mpu-song:hover, .mpu-song:focus { color: #ffe95a; font-effect: outline( 2dp #1a1248cc ), shadow( 0dp 3dp #1a124899 ); }
+.mpu-song.mpu-song-on { color: #8dff70; }
+.mpu-songs { color: #ffd850; margin-top: 14dp; width: 1230dp; }
+
 .mpu-root { font-effect: outline( 2dp #1a1248d0 ); color: #ffffff; z-index: 0; }
-.mpu-die { z-index: -1; } /* over the background, behind all else */
+.mpu-moving { z-index: -1; } /* over the background, behind all else */
 .mpu-back-title { decorator: image( "?/mpu_back_title" cover ); }
 .mpu-back-minigames { decorator: image( "?/mpu_back_minigames" cover ); }
 .mpu-back-boards { decorator: image( "?/mpu_back_boards" cover ); }
-.mpu-over .mpu-die { visibility: hidden; }
+.mpu-over .mpu-moving { visibility: hidden; }
 .mpu-title { font-effect: outline( 5dp #1a1248 ), shadow( 0dp 6dp #0c0828a0 ); color: #ffe34a; }
 .mpu-text { font-effect: outline( 2dp #1a1248c0 ); color: #ffffff; }
 
@@ -66,4 +71,8 @@
   from { transform: scale(1.0) translateY(0dp); }
   to { transform: scale(1.02) translateY(-10dp); }
 }
+/* The main menu's buttons: a picture each (tools/art/button_art.py), and over it the one for when it is looked at. */
+.mpu-art .mpu-lit { opacity: 0; }
+.mpu-art:hover .mpu-lit, .mpu-art:focus .mpu-lit { opacity: 1; }
+
 .mpu-logo { animation: 1.8s cubic-in-out infinite alternate mpu-bob; }

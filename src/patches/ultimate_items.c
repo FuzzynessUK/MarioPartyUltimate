@@ -117,11 +117,19 @@ static void name_set(s32 i, s32 key) {
     HuSprPriSet(group, NAME, i * 5 + 0x478E);
     HuSprAttrSet(group, NAME, 0x9000);
 }
+// The panels one under the other (the last five turns' standings): each name above its own panel, or the second of the upper
+// two and the first of the lower two stood on each other between them.
+static s32 names_in_column(void) {
+    s32 i;
+    for (i = 1; i < 4; i++) if (mbStatusData[i].xPos != mbStatusData[0].xPos) return 0;
+    return 1;
+}
 static void name_place(s32 i) {
     s16 group = mbStatusData[i].playerIndex;
+    s32 above = i < 2 || names_in_column();
     HuSprGrp* panel = HuSprGrpData[group];
     HuSprite* back;
-    s32 x = 0, y = (i < 2 ? -NAME_Y : NAME_Y) * 4; // (a member's place in its group is by its own scale)
+    s32 x = 0, y = (above ? -NAME_Y : NAME_Y) * 4; // (a member's place in its group is by its own scale)
     if (panel == NULL || panel->unk_0A <= NAME || sNamePicture[i] == -1) return;
     back = panel->members[0];
     if (back->unk_5C & 0x8000) {
@@ -130,7 +138,7 @@ static void name_place(s32 i) {
     }
     if (panel->unk_08 == 0) { // (its items chosen from: every member at a place of the screen's)
         x += (s32)back->unk_48;
-        y = (i < 2 ? -NAME_Y : NAME_Y) + (s32)back->unk_4C;
+        y = (above ? -NAME_Y : NAME_Y) + (s32)back->unk_4C;
     }
     func_80054904_main(group, NAME, x, y);
     HuSprScaleSet(group, NAME, back->unk_50 * NAME_SCALE, back->unk_54 * NAME_SCALE);
@@ -322,7 +330,7 @@ static void shop_line(char** to, s32 item, s32 dear) {
         { 4, 3, "Cellular Shopper", " 5" }, { 5, 5, "Warp Block", " 5" }, { 6, 4, "Plunder Chest", "10" }, { 7, 3, "Bowser Phone", "10" },
         { 8, 4, "Dueling Glove", "10" }, { 9, 4, "Lucky Lamp", "10" }, { 10, 2, "Golden Mushroom", "10" }, { 11, 6, "Boo Bell", "15" },
         { 12, 4, "Boo Repellant", "10" }, { 13, 4, "Bowser Suit", "10" }, { 14, 5, "Magic Lamp", "20" }, { 19, 6, "Item Bag", "30" },
-        { ITEM_BOWSER_BOMB, 4, "Bowser Bomb", "10" },
+        { ITEM_BOWSER_BOMB, 4, "Bowser Bomb", "30" },
     };
     char* p = *to;
     s32 i, k;
@@ -355,23 +363,55 @@ static void stock_of(s8* to, const s8* own, s32 out) {
         if (k == n) pick[n++] = item;
     }
     for (i = 0; i < n; i++) if (pick[i] < 6) to[at++] = pick[i];
-    for (i = 0; i < n; i++) if (pick[i] >= 6) to[at++] = pick[i];
+    for (i = 0; i < n; i++) if (pick[i] >= 6 && pick[i] != ITEM_BOWSER_BOMB) to[at++] = pick[i];
+    for (i = 0; i < n; i++) if (pick[i] == ITEM_BOWSER_BOMB) to[at++] = pick[i]; // (as dear as the bag)
     to[at++] = 19;
     while (at < 7) to[at++] = -1;
 }
 
-extern u8 D_80101E70_shared_board[6][2]; // what a hidden item block has: the item, and its chance added to the ones before
+extern u8 D_80101E70_shared_board[7][2]; // what a hidden item block has: the item, and its chance added to the ones before (the 7th is spare in MP3)
 extern u16 D_80101C2C_shared_board[2][8]; // what a computer player buys on its way: the item,
 extern s32 D_80101C4C_shared_board[2][8]; // ... and what is said of it
 static const u8 sHidden[6] = { 1, 14, 15, 18, 17, 16 };
 static const u8 sBuys[2][8] = { { 0, 1, 4, 5, 8, 10, 12, 14 }, { 1, 2, 3, 6, 7, 9, 13, 11 } };
 static const s32 sSaid[2][8] = { { 0x3C23, 0x3C24, 0x3C27, 0x3C28, 0x3C2B, 0x3C2D, 0x3C2F, 0x3C31 }, { 0x3C24, 0x3C25, 0x3C26, 0x3C29, 0x3C2A, 0x3C2C, 0x3C2E, 0x3C30 } };
 
+// The words for a hidden item block's items: MP3 has them by their place in its list, so an item that stands there now
+// says its own name (us.toml's hooks); 0 as it is. The last is the bomb's picture.
+s32 mpu_lab_get(s32* out);
+void mpu_hidden_words(const u32* words);
+static u32 sHiddenWords[8];
+static const char* const sNamesOf[ITEMS_RARE + 4] = {
+    "a Mushroom", "a Skeleton Key", "a Poison Mushroom", "a Reverse Mushroom", "a Cellular Shopper", "a Warp Block", "a Plunder Chest", "a Bowser Phone",
+    "a Dueling Glove", "a Lucky Lamp", "a Golden Mushroom", "a Boo Bell", "a Boo Repellant", "a Bowser Suit", "a Magic Lamp", "a Koopa Kard", "a Barter Box",
+    "a Lucky Charm", "a Wacky Watch" };
+static void hidden_block(s32 out) {
+    static const u8 chance[7] = { 67, 75, 80, 85, 90, 95, 100 }; // with the bomb: 5 of the key's 72
+    s32 lab[20], i;
+    const s32 bomb = mpu_items_bomb() && item_in(out, ITEM_BOWSER_BOMB);
+    for (i = 0; i < 6; i++) {
+        s32 item = sHidden[i];
+        if (!item_in(out, item) && item_any(out, -1) >= 0) item = item_any(out, -1);
+        D_80101E70_shared_board[i][0] = item;
+        sHiddenWords[i] = item == sHidden[i] ? 0 : (u32)(item == ITEM_BOWSER_BOMB ? "a Bowser Bomb" : sNamesOf[item]);
+        if (bomb) D_80101E70_shared_board[i][1] = chance[i];
+    }
+    if (bomb) {
+        D_80101E70_shared_board[6][0] = ITEM_BOWSER_BOMB;
+        D_80101E70_shared_board[6][1] = 100;
+        if (mpu_lab_get(lab) && (lab[17] >> 25 & 7) == 4) for (i = 0; i < 6; i++) D_80101E70_shared_board[i][1] = 0; // (Debug Tests: the bomb)
+    }
+    sHiddenWords[6] = (u32)"a Bowser Bomb";
+    sHiddenWords[7] = 0x03000000;
+    mpu_hidden_words(sHiddenWords);
+}
+
 void mpu_items_board(void) { // a board is there (again), with its tables as they are in the ROM
     const s32 out = items_out();
     ShopTables* to;
     s32 s, t, i, k;
     mpu_items_out(out);
+    hidden_block(out);
     if (!out && !mpu_items_bomb()) return;
     to = (ShopTables*)kShops[mpu_board == 0 && GwSystem.current_board_index < 6 ? GwSystem.current_board_index : 0];
     for (s = out ? 0 : 1; s < 2; s++) for (t = 0; t < 5; t++) {
@@ -396,11 +436,6 @@ void mpu_items_board(void) { // a board is there (again), with its tables as the
             to->bag[s][i] = sBag[s][k];
             k = (k + 1) % 10;
         } else if ((n = item_any(out, -1)) >= 0) to->bag[s][i] = n;
-    }
-    for (i = 0; i < 6; i++) {
-        s32 item = sHidden[i];
-        if (!item_in(out, item) && item_any(out, -1) >= 0) item = item_any(out, -1);
-        D_80101E70_shared_board[i][0] = item;
     }
     for (s = 0; s < 2; s++) for (i = 0; i < 8; i++) {
         s32 n, s2 = s;

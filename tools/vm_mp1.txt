@@ -86,6 +86,7 @@
 021b14 s vm_player_face_make
 021cdc s vm_player_face
 023448 r HmfLightMaxSet
+02346c r HmfLightStatSet
 0234b8 r HmfLightColorSet
 023504 r HmfLightDirSet
 02456c r func_8001ACDC_main
@@ -106,7 +107,7 @@
 03b908 r func_800D6CA0_shared_board
 03be84 r func_800D7250_shared_board
 03c060 r func_800D742C_shared_board
-03c14c r func_800D7518_shared_board
+03c14c s vm_way_chosen
 03c218 r func_800D76A0_shared_board
 03c314 s vm_nothing
 03e9b0 i
@@ -183,9 +184,9 @@
 04f5f0 i
 04f628 i
 04f8dc s vm_sprites_init
-04f954 s vm_minus
-04f9f4 s vm_nothing
-04fa90 s vm_nothing
+04f954 i
+04f9f4 i
+04fa90 i
 04febc i
 0500a4 s vm_nothing
 050160 s vm_nothing
@@ -196,8 +197,8 @@
 052f6c s vm_player_model
 052fd4 r func_800F2690_shared_board
 053020 s vm_nothing
-0531e8 s vm_wait_nothing
-0532b4 s vm_wait_nothing
+0531e8 s vm_board_shut
+0532b4 s vm_board_open
 0544e4 r func_800F453C_shared_board
 054654 r func_800F4730_shared_board
 0546b4 r MBStatusColorSet
@@ -323,7 +324,7 @@
 04f7c0 i
 04f800 i
 04f830 i
-04fab8 s vm_nothing
+04fab8 i
 04fd68 i
 04fea0 i
 052dc8 s vm_board_model
@@ -352,7 +353,9 @@
 026018 r func_8001C92C_main
 027c1c r func_8001E65C_main
 028c64 r func_8001F734_main
-41:1001d0 s vm_nothing
+41:1001d0 s vm_ending_flag
+41:0ffe6c s vm_ending_stage
+41:0fff08 s vm_ending_stage_freed
 41:0fff5c s vm_nothing
 039c48 r func_800335BC_main
 0427e4 i
@@ -360,7 +363,7 @@
 04b61c r MBCameraPos2DSet
 04b68c r MBCameraPos3DGet
 04b7f8 r MBBackTPLvlSet
-04f898 s vm_nothing
+04f898 i
 04fb14 i
 04fb50 i
 04fbb4 i
@@ -583,3 +586,14 @@
 08aad0 s vm_sndp_pan
 08ab20 s vm_sndp_mix
 08b160 r alCents2Ratio
+# smoke, steam and sparks: MP1's own small system over the pictures standing in the 3D world (04f954 makes one, 04f9f4 lets one
+# go, 04fa90 its size, 04fab8 its end; each picture its 0214fc)
+021308 i
+021474 i
+0214fc i
+021794 i
+021af4 i
+014614 s vm_data_read_temp
+039084 s vm_pictures
+023728 r HuMemFree
+01e360 r func_800147FC_main

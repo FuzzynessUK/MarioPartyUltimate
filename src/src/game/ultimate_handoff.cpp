@@ -34,6 +34,7 @@
 #include "recompinput/recompinput.h"
 #include "recompinput/players.h"
 
+#include "ultimate_linux.h"
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -61,7 +62,7 @@ namespace {
         GetModuleFileNameW(nullptr, buf, MAX_PATH);
         return fs::path(buf).parent_path();
 #else
-        return fs::current_path();
+        return mpu_linux::program.parent_path();
 #endif
     }
 
@@ -421,7 +422,11 @@ extern "C" void mpu_foreign_minigame(uint8_t* rdram, recomp_context* ctx) {
     const int request_words = (int32_t)MEM_W(0, req) >= 1200 ? 26 + 24 : 26;
     const int result_words = event ? 9 + 29 : 9;
     std::string rom = mpu_rom_path(game);
+#ifdef _WIN32
     fs::path helper = helper_exe(game);
+#else
+    fs::path helper; // (the minigames play in this program: Linux has no helpers for them)
+#endif
     if (rom.empty() || !fs::exists(helper)) {
         fprintf(stderr, "[ultimate] foreign minigame: no %s or no MP%d ROM\n", helper.string().c_str(), game);
         return;
@@ -458,7 +463,9 @@ extern "C" void mpu_foreign_minigame(uint8_t* rdram, recomp_context* ctx) {
     {
         std::ofstream out(dir / "request.tmp", std::ios::trunc);
         out << id;
-        for (int i = 0; i < request_words; i++) {
+        static const char* const asked = std::getenv("MPU_LAB_REQUEST"); // tests: these words instead (a board's ending, to compare with)
+        if (asked != nullptr) out << ' ' << asked;
+        else for (int i = 0; i < request_words; i++) {
             out << ' ' << (int32_t)MEM_W(i * 4, req);
         }
         out << "\n";
@@ -635,7 +642,11 @@ fs::path mpu_mp1_backgrounds(const std::string& rom) {
     if (fs::exists(out, ec)) {
         return out;
     }
+#ifdef _WIN32
     fs::path helper = dir / "MarioPartyUltimate_MP1.exe";
+#else
+    fs::path helper = dir / "MarioPartyUltimate_MP1";
+#endif
     if (rom.empty() || !fs::exists(helper, ec)) {
         return {};
     }
@@ -657,6 +668,10 @@ fs::path mpu_mp1_backgrounds(const std::string& rom) {
     }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+#else
+    fprintf(stderr, "[ultimate] making MP1's board backgrounds (once)\n");
+    if (mpu_linux::run({ helper.string(), "--boot", "--ultimate-dump-backgrounds", out.string(), "--rom=" + rom, "--offscreen" }, 120) < 0)
+        fprintf(stderr, "[ultimate] couldn't start the MP1 helper, or it didn't end\n");
 #endif
     return fs::exists(out, ec) ? out : fs::path();
 }

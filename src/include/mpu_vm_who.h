@@ -24,7 +24,7 @@ namespace who {
     // The next file of a pair's is for this player, and the next voice theirs.
     void for_player(uint8_t* rdram, int slot) {
         if (slot < 0 || slot > 3) return;
-        for (int i = 0; i < 2; i++) mpu_character_read((uint32_t)slot); // (twice: it is sure)
+        for (int i = 0; i < 2; i++) mpu_character_read(rdram, (uint32_t)slot); // (twice: it is sure)
         looked_up(rdram, slot);
         for (mpu_pick::Pair& p : mpu_pick::pairs) {
             p.scan = p.looked_up >= 0 ? 1u << p.looked_up : 0;

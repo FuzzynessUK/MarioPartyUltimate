@@ -172,5 +172,11 @@ static const MpuMinigame sMpuMinigames[] = {
     { 1, 54, 8, "BUMPER BALL MAZE 3", "Bumper Ball Maze 3" },
     { 1, 55, 1, "COIN SHOWER FLOWER", "Coin Shower Flower" },
     { 1, 56, 0, "HAMMER DROP", "Hammer Drop" },
+    { 1, 15, 0, "FACE LIFT", "Face Lift" },
+    { 1, 18, 1, "BOWL OVER", "Bowl Over" },
+    { 1, 30, 2, "BOBSLED RUN", "Bobsled Run" },
+    { 1, 35, 0, "BOMBS AWAY", "Bombs Away" },
+    { 1, 36, 1, "CRANE GAME", "Crane Game" },
+    { 1, 41, 0, "SHY GUY SAYS", "Shy Guy Says" },
 };
 #define MPU_MINIGAME_COUNT (s32)(sizeof(sMpuMinigames) / sizeof(sMpuMinigames[0]))

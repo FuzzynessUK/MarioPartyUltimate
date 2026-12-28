@@ -68,6 +68,7 @@ bool mpu_menu_shown() { return settings::shown(); }           // ultimate_handof
 void mpu_menu_open(bool exit) { if (exit) settings::ask_exit(); else settings::open(settings::Pause); }
 void mpu_menu_close() { settings::close(); }
 void mpu_settings_open(const std::string& tab) { settings::open_tab(tab); }
+void mpu_title_options(int which) { title_options(which); }
 void mpu_settings_lab(int page) {
     if (page == 3) return settings::ask_exit();
     settings::open(page == 0 ? settings::Pause : page == 1 ? settings::Mods : settings::Assign);

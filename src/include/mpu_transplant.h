@@ -477,6 +477,17 @@ namespace mpu_transplant {
                 bounds(o, *now, l1, h1);
                 for (int i = 0; i < 3; i++) if (h1[i] - l1[i] > 1e-3f) { k[i] = (h0[i] - l0[i]) / (h1[i] - l1[i]); to[i] = l0[i] - l1[i] * k[i]; }
             }
+            // Waluigi's crane doll: his trunk narrows where Luigi's widens into the hips, and the thighs began in the air.
+            const bool seated = waluigi && was.name == "karada" && std::any_of(t.names.begin(), t.names.end(), [](const std::string& x) { return x.compare(0, 3, "ng0") == 0; });
+            float seat[2] = { 0, 0 }; // where he begins to widen, and his middle
+            if (seated) {
+                V3 lo, hi;
+                bounds(s, was, lo, hi);
+                for (int c = 0; c < 2; c++) for (int a = 0; a < 3; a++) {
+                    const int axis = c == 0 ? 1 : 2;
+                    seat[c] += w.move.a[axis][a] * (lo[a] + hi[a]) / 2 + (a == 0 ? w.move.b[axis] : 0);
+                }
+            }
             New n{ w, {} };
             std::vector<int> vertex(o.v.size(), -1);
             for (int i = 0; i < now->count; i++) {
@@ -489,6 +500,12 @@ namespace mpu_transplant {
                         for (int a = 0; a < 3; a++) {
                             p[a] = w.move.a[a][0] * y.p[0] + w.move.a[a][1] * y.p[1] + w.move.a[a][2] * y.p[2] + w.move.b[a];
                             d[a] = w.move.a[a][0] * y.n[0] + w.move.a[a][1] * y.n[1] + w.move.a[a][2] * y.n[2];
+                        }
+                        if (seated && p[1] < seat[0]) { // out to the thighs
+                            const float down = std::min(1.0f, (seat[0] - p[1]) / 60);
+                            p[0] *= 1 + 0.35f * down;
+                            p[2] += (p[2] > seat[1] ? 34.0f : 8.0f) * down;
+                            p[1] -= 16 * down;
                         }
                         const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
                         y.p = p;

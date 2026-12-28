@@ -69,7 +69,7 @@ namespace {
 
     uint32_t base = 0;     // the window's address, 0 until it is there
     int game = -1;         // 0 MP1, 1 MP2
-    bool log_on = false, trace = false;
+    bool log_on = getenv("MPU_VM_LOG") != nullptr, trace = false;
 
     struct Redirect { uint32_t fn = 0, how = 0; };
     std::vector<Redirect> redirects; // by (address - K0) / 4
@@ -95,9 +95,9 @@ namespace {
     uint32_t win(uint32_t a) { return a - K0 + base; }
     bool in_window(uint32_t a) { return base && a - base < WindowSize; }
     // A read of the window: a player's character looked up (mpu_whose.cpp).
-    void whose_read(uint32_t a) {
+    void whose_read(uint8_t* rdram, uint32_t a) {
         const uint32_t size = game == 0 ? 0x30 : 0x34, off = a - win(game == 0 ? 0x800F32B4u : 0x800FD2C4u);
-        if (off < 4 * size && off % size == 0) mpu_character_read(off / size);
+        if (off < 4 * size && off % size == 0) mpu_character_read(rdram, off / size);
     }
     bool is_scaled(uint32_t a) {
         const uint32_t w = (a - K0) >> 2;
@@ -154,6 +154,7 @@ namespace {
         { 0x800FDC6C, 0x800D2094, 4 },
     };
     const Alias Mp1Alias[] = { // (the same places in MP1, by its twins of MP2's functions, tmp/cos/alias1.py)
+        { 0x800F524C, 0x800D5410, 4 }, { 0x800F5028, 0x800D51FC, 4 }, // the lights' strength: Teetering Towers, Bobsled Run
         { 0x800C2F04, 0x80097560, 0x60 }, { 0x800C3000, 0x80097660, 2 }, { 0x800C3110, 0x800A0550, 4 }, { 0x800EC700, 0x800C9530, 0x400 },
         { 0x800ECB10, 0x800C993C, 4 }, { 0x800ED0C8, 0x800CC0A8, 1 }, { 0x800ED554, 0x800CCF58, 4 }, { 0x800ED5E6, 0x800CD1B0, 2 },
         { 0x800ED60C, 0x800CD1DC, 4 }, { 0x800ED618, 0x800CD1E0, 0xA0 }, { 0x800ED728, 0x800CD2F6, 2 }, { 0x800EE32E, 0x800CDD6A, 2 },
@@ -183,10 +184,11 @@ namespace {
     struct Record { uint32_t at, size, kind; }; // (nothing between them: they are compared as bytes)
     std::vector<Record> records;
     constexpr uint32_t Materials = 0x9E000000u, MaterialsSize = 0x8000u; // handles: a material's list has other sizes in MP3
+    uint32_t cameras_at = 0, cameras_asked = 0; // MP1's six cameras of 0x4F8 bytes have their room in MP3's memory (us.toml, Hu3DCamInit)
     void find_records(uint8_t* rdram) {
         records_old = false;
         records.clear();
-        if (const uint32_t cams = rd32(rdram, 0x800A0550u); cams - K0 < 0x800000u) records.push_back({ cams, 4u * (game == 0 ? 0x27C : 0x2B8), Cameras });
+        if (const uint32_t cams = rd32(rdram, 0x800A0550u); cams - K0 < 0x800000u) records.push_back({ cams, game != 0 ? 4u * 0x2B8 : cams == cameras_at ? 6u * 0x4F8 : 0x4F8u, Cameras });
         if (const uint32_t moves = rd32(rdram, 0x800CCF58u); game == 1 && moves - K0 < 0x800000u) records.push_back({ moves, 128 * 24, Motions });
         if (const uint32_t pictures = rd32(rdram, 0x800D1FCCu); pictures - K0 < 0x800000u) records.push_back({ pictures, 128u * (game == 0 ? 0x30 : 0x34), Pictures });
         if (const uint32_t palettes = rd32(rdram, 0x800CD2F8u); game == 0 && palettes - K0 < 0x800000u) records.push_back({ palettes, 128 * 0x2C, Palettes });
@@ -279,8 +281,8 @@ namespace {
             return f < 0x18 ? a : a + 4;
         }
         default: { // the cameras
-            const uint32_t f = o % 0x27C, m = r.at + o / 0x27C * 0x230;
-            return f >= 0x88 && f < 0xD8 ? none : m + (f < 0x4C ? f + 0x10 : f < 0x4E ? f - 0x4C : f < 0x50 ? f - 0x4A : f < 0x58 ? f - 0x48 : f < 0x88 ? f + 8 : f - 0x48);
+            const uint32_t f = o % 0x4F8, m = r.at + o / 0x4F8 * 0x230;
+            return (f >= 0x88 && f < 0xD8) || f >= 0x278 ? none : m + (f < 0x4C ? f + 0x10 : f < 0x4E ? f - 0x4C : f < 0x50 ? f - 0x4A : f < 0x58 ? f - 0x48 : f < 0x88 ? f + 8 : f - 0x48);
         }
         }
     }
@@ -316,8 +318,8 @@ namespace {
         const Record& r = records[lo - 1];
         if (from - r.at >= r.size) return a;
         // (A model's own drawing is handed where the camera's two matrices are: MP3's place already. Crane Game's light was
-        // aimed by what lies 8 bytes before.)
-        if (const uint32_t m = from - rd32(rdram, 0x800D0444u); r.kind == Cameras && (m == 0 || m == 0x40)) return a;
+        // aimed by what lies 8 bytes before. All of the two: what reads them goes through them bit by bit.)
+        if (const uint32_t m = from - rd32(rdram, 0x800D0444u); r.kind == Cameras && m < 0x80) return a;
         const uint32_t o = a - r.at;
         if (game == 0) return theirs1(r, a, o);
         switch (r.kind) {
@@ -412,6 +414,14 @@ namespace {
             }
             wr32(rdram, win(0x800F32A0u), base + 0x2F0000u);
         }
+        // And its list of cameras for MP1's scenes: the results' box turns to where the first one is. (A minigame has the list itself.) (Not at 0x2F0040: whose character was asked for last is there.)
+        if (const uint32_t first = rd32(rdram, 0x800A0550u); game == 0 && !mini && first - K0 < 0x800000u) {
+            for (uint32_t q = 0; q < 0x24; q += 4) {
+                const float f = f_of(rd32(rdram, first + 0x10 + q));
+                wr32(rdram, base + 0x2F0080u + q, std::isfinite(f) ? u_of(q < 0x18 ? f * world : f) : 0);
+            }
+            wr32(rdram, win(0x800C3110u), base + 0x2F0080u);
+        }
         if (game == 1 && cam - K0 < 0x800000u) { // (MP2's 0x800FD2A8, the same from 0xC on)
             for (uint32_t q = 0; q < 0x24; q += 4) wr32(rdram, base + 0x2F000Cu + q, rd32(rdram, cam + 0x10 + q));
             wr32(rdram, win(0x800FD2A8u), base + 0x2F0000u);
@@ -471,6 +481,7 @@ namespace {
     void run(uint8_t* rdram, recomp_context* ctx, uint32_t pc);
 
     uint32_t scene_overlay = 0; // the one in the window
+    int32_t called_s0 = 0; // (mpu_vm_s0)
     namespace pictures {
         constexpr uint32_t Natives = 0x8F100000u; // where the patches' code has the functions it calls of the main program
         uint32_t hook(uint8_t* rdram, recomp_context* ctx, uint32_t n);
@@ -617,7 +628,7 @@ namespace {
                 fclose(f);
             }
         }
-        if (static int sleeps = 0; peek && (r.fn == 0x8004F010u || r.fn == 0x8004F074u || r.fn == 0x80012408u) && ++sleeps % 30 == 0) {
+        if (static int sleeps = 0; peek && (r.fn == 0x8004F010u || r.fn == 0x8004F074u || r.fn == 0x80012408u) && ++sleeps % (getenv("MPU_PEEK_EVERY") ? atoi(getenv("MPU_PEEK_EVERY")) : 30) == 0) {
             for (const char* at = peek; *at;) {
                 char* end = nullptr;
                 const uint32_t v = (uint32_t)strtoul(at, &end, 16);
@@ -690,7 +701,8 @@ namespace {
     // Whose controller an event of theirs on a board reads (mpu_online_pad_read): their lists of what is held and pressed.
     void board_pad(uint8_t* rdram, uint32_t a) {
         static const uint32_t lists[2][3] = { { 0x800F5460u, 0x800F338Cu, 0x800EDEB4u }, { 0x8010163Cu, 0x800FD410u, 0x800F9D24u } };
-        static const uint32_t more[2][2] = { { 0x800F2CE2u, 0x800F33CCu }, { 0x800F6098u, 0x800FD434u } };
+        static const uint32_t more[2][6] = { { 0x800F2CE2u, 0x800F33CCu, 0x800F544Cu, 0x800F3396u, 0x800EC6EAu, 0x800F2CF0u },
+                                             { 0x800F6098u, 0x800FD434u, 0x80101504u, 0x800FC9E0u, 0x800F6098u, 0x800FD434u } };
         if (!in_window(a)) return;
         a = a - base + K0;
         for (uint32_t list : lists[game]) if (a - list < 8) return mpu_online_pad_read(rdram, (a - list) / 2);
@@ -883,12 +895,15 @@ namespace {
                 } else bad(rdram, ctx, at, i);
                 break;
             }
-            case 0x20: { const uint32_t a = LADDR; const int32_t v = MEM_B(0, G(a)); if (game >= 0) whose_read(a); W32(rt, v); break; }
-            case 0x21: { const uint32_t a = LADDR; const int32_t v = narrow == Floats ? (int16_t)rdf(rdram, a) : narrow ? (MEM_BU(0, G(a)) == 0xFF ? -1 : MEM_BU(0, G(a))) : MEM_H(0, G(a)); W32(rt, v); break; }
+            case 0x20: { const uint32_t a = LADDR; const int32_t v = MEM_B(0, G(a)); if (game >= 0) whose_read(rdram, a); W32(rt, v); break; }
+            case 0x21: { const uint32_t a = LADDR; const int32_t v = narrow == Floats ? (int16_t)rdf(rdram, a) : narrow ? (MEM_BU(0, G(a)) == 0xFF ? -1 : MEM_BU(0, G(a))) : MEM_H(0, G(a)); W32(rt, v);
+                // MP1's smoke asks its pictures' file whether they are grey (1 palette): MP3 keeps 0 there for those, as they have none
+                if (v == 0 && game == 0 && (at - base + K0 == 0x800218F8u || at - base + K0 == 0x80021648u) && MEM_W(0x10, G(a)) == 0 && (MEM_H(2, G(a)) & 0xFF) < 9) W32(rt, 1);
+                break; }
             case 0x24: {
                 const uint32_t a = LADDR;
                 uint32_t v = MEM_BU(0, G(a));
-                whose_read(a);
+                whose_read(rdram, a);
                 // Whose character was asked for last, as it really is (patches: vm_insert's names).
                 if (game == 0 && a - win(0x800F32B4u) < 4 * 0x30 && (a - win(0x800F32B4u)) % 0x30 == 0) {
                     asked(rdram, base, MEM_BU(0, G(Mp3Players + (a - win(0x800F32B4u)) / 0x30 * 0x38 + 3)));
@@ -909,7 +924,7 @@ namespace {
                 if (!mini) board_pad(rdram, (uint32_t)r[rs] + imm);
                 const uint32_t a = LADDR, v = narrow == Floats ? (uint16_t)(int16_t)rdf(rdram, a) : narrow ? (MEM_BU(0, G(a)) == 0xFF ? 0xFFFF : MEM_BU(0, G(a))) : MEM_HU(0, G(a));
                 // MP2's maker of a player's model (0x8000C6FC, the player in s3): it doesn't ask whose, the caller did.
-                if (game == 1 && at >= win(0x8000C6FCu) && at < win(0x8000C740u)) mpu_character_read(r[19] & 3), asked(rdram, base, MEM_BU((r[19] & 3) * 0x38 + 3, G(Mp3Players)));
+                if (game == 1 && at >= win(0x8000C6FCu) && at < win(0x8000C740u)) mpu_character_read(rdram, r[19] & 3), asked(rdram, base, MEM_BU((r[19] & 3) * 0x38 + 3, G(Mp3Players)));
                 W32(rt, v);
                 break;
             }
@@ -944,6 +959,7 @@ namespace {
                 const uint32_t back = (uint32_t)ctx->r31;
                 if (trace) fprintf(stderr, "[ultimate-vm] %08X calls %08X -> %08X (%08X %08X %08X %08X)\n", back - 8 - base + K0, pc - base + K0, via.fn,
                     (uint32_t)ctx->r4, (uint32_t)ctx->r5, (uint32_t)ctx->r6, (uint32_t)ctx->r7);
+                called_s0 = (int32_t)ctx->r16;
                 call_out(rdram, ctx, via);
                 ctx->r31 = (gpr)(int32_t)back;
                 pc = back;
@@ -1010,6 +1026,26 @@ namespace pictures {
 #define MEM_B(off, reg) (*(int8_t*)(rdram + (PLACE(off, reg) ^ 3)))
 #define MEM_BU(off, reg) (*(uint8_t*)(rdram + (PLACE(off, reg) ^ 3)))
 #define HERE(a) ((gpr)(int32_t)real(win(a)))
+    // A player's name as text: Waluigi's or Daisy's, or the one the game has (`his`; ultimate_vm.c, sWideNames).
+    gpr wide_name(uint8_t* rdram, int player, gpr his) {
+        const int chr = MEM_BU(player * 0x38 + 3, (gpr)(int32_t)0x800D1108) & 7;
+        return chr < 6 ? his : (gpr)(int32_t)rd32(rdram, rd32(rdram, base + 0x2F0068u) + (chr - 6) * 4);
+    }
+    // Where a part of a model is among the frame's drawn ones, and the matrix it was just drawn with, for a game that draws the
+    // part again itself (MP1's Crane Game: the crane's shadow on what lies under it, and the captive's glow). MP1 has them by
+    // the part's number, MP3 by a list of each layer's of the frame (as its func_8001B0B4 finds one: 0x60, 0x1D).
+    int32_t part_place(uint8_t* rdram, gpr file, gpr part) {
+        const uint32_t f = (uint32_t)file, at = rd32(rdram, f + 0x60) + (uint32_t)part * 0x68;
+        const uint32_t list = rd32(rdram, 0x800D2070u + (rd32(rdram, f) >> 24) * 4);
+        if (at - K0 >= 0x800000u || list - K0 >= 0x800000u) return -1;
+        return (int16_t)(rd32(rdram, list + (rd32(rdram, at + 0x1C) >> 16 & 0xFF) * 8) & 0xFFFF);
+    }
+    gpr part_matrix(uint8_t* rdram, gpr file, gpr part) {
+        const uint32_t drawn = rd32(rdram, 0x800CC0BCu);
+        const int32_t place = part_place(rdram, file, part);
+        if (place < 0 || drawn - K0 >= 0x800000u) return (gpr)(int32_t)K0;
+        return (gpr)(int32_t)rd32(rdram, drawn + place * 0x58 + 0x44);
+    }
     namespace mp1 {
 #include "vm_patches_mp1.inl"
         const Set set = { words, pointers, bss_end, natives, patches, hooks, at_widescreen_overlay, at_scene_zoomed, at_scene_unzoomed,
@@ -1288,8 +1324,8 @@ extern "C" void mpu_vm_scene_view(uint8_t* rdram, recomp_context* ctx) {
     hash_window(rdram);
     const uint32_t to = (uint32_t)ctx->r4;
     ctx->r2 = 0;
-    if (!mini || !pictures::on) return;
-    if (game == 0 && under_way) { // the stages carried on past their edges, as each camera is set up (engines/mp1/patches/widescreen.c, func_8001D658)
+    if (!mini || !pictures::on || !under_way) return; // (the results after Deep Sea Divers were zoomed as it was)
+    if (game == 0) { // the stages carried on past their edges, as each camera is set up (engines/mp1/patches/widescreen.c, func_8001D658)
         recomp_context c = *ctx;
         pictures::patch(rdram, pictures::mp1::fn_widescreen_stage_copies_placed, &c);
     }
@@ -1315,6 +1351,8 @@ extern "C" recomp_func_t* mpu_vm_function(int32_t address) {
 }
 
 static std::vector<uint8_t> kept[2]; // each game's program while the other's is in the window
+// mpu_vm_s0(): what their code had in register s0 as it called one of ours (a page of rules: the player it is at).
+extern "C" void mpu_vm_s0(uint8_t*, recomp_context* ctx) { ctx->r2 = (gpr)called_s0; }
 // mpu_vm_kept16(game, address): a variable of a game's own program (0 MP1's, 1 MP2's), whichever is in the window: Horror Land's night was
 // read from Mario Party's program after a minigame of its, and the board came back by night for day.
 extern "C" void mpu_vm_kept16(uint8_t* rdram, recomp_context* ctx) {
@@ -1382,6 +1420,7 @@ extern "C" void mpu_vm_open(uint8_t* rdram, recomp_context* ctx) {
         mirrors.back().add = -8;
         add_mirror(0x800F37F0u, 1, 0x800D2008u, 1, false); // which picture's own corners are being made
         add_mirror(0x800ECDE0u, 4, 0x800CBB60u, 4, false); // the pictures standing in the 3D world (the same 0x24 bytes)
+        add_mirror(0x800F3F40u, 4, 0x800D408Cu, 4, false); // the loaded pictures (MP1's smoke asks whether one is see-through)
         const size_t pads1 = mirrors.size();
         for (int p = 0; p < 4; p++) { // the pads: pressed, repeated, held, the ones before, the sticks
             add_mirror(0x800F5460u + p * 2, 2, 0x800D5558u + p * 2, 2, false);
@@ -1392,6 +1431,12 @@ extern "C" void mpu_vm_open(uint8_t* rdram, recomp_context* ctx) {
             add_mirror(0x800F3843u + p, 1, 0x800D20A1u + p, 1, false);
             add_mirror(0x800F2CE2u + p * 2, 2, 0x800D056Au + p * 2, 2, false);
             add_mirror(0x800F33CCu + p * 2, 2, 0x800D1382u + p * 2, 2, false);
+            // The same with the stick as the pad's arrows: held, before, pressed, repeated, and the wait between two (Thwomp's
+            // toll and the results after a game go by them: the toll stayed at 1, START was never seen).
+            static const uint32_t Arrows[][2] = {
+                { 0x800F544Cu, 0x800D5546u }, { 0x800F3396u, 0x800D1350u }, { 0x800EC6EAu, 0x800C9520u }, { 0x800F2CF0u, 0x800D0590u }, { 0x800F32A4u, 0x800D10F8u },
+            };
+            for (const auto& a : Arrows) add_mirror(a[0] + p * 2, 2, a[1] + p * 2, 2, false);
         }
         for (size_t k = pads1; k < mirrors.size(); k++) mirrors[k].pad = true;
     }
@@ -1436,6 +1481,34 @@ extern "C" void mpu_vm_pads_read(uint8_t* rdram, recomp_context* ctx) {
             if (memcmp(now, was[k], 12)) fprintf(stderr, "[voice] f%d v%u state %u play %u snd %d id %d wave %X flags %X pitch %d\n", fr, k, now[0] >> 16, now[0] & 0xFFFF, (int16_t)(now[1] >> 16), (int16_t)now[1], now[2], rd32(rdram, p), (int16_t)(rd32(rdram, p + 0x18) >> 16)), memcpy(was[k], now, 12);
         }
     }
+}
+
+// mpu_letters(groups): the sixteen sprites' groups of a big message's letters, -1 for none.
+extern "C" void mp_hud_letters(uint8_t* rdram, gpr group, int32_t members);
+extern "C" void mpu_letters(uint8_t* rdram, recomp_context* ctx) {
+    for (int k = 0; k < 16; k++) {
+        const int g = MEM_H(k * 2, ctx->r4);
+        if (g < 0) continue;
+        if (const uint32_t at = rd32(rdram, 0x800CDD70u + g * 4); at - K0 < 0x800000u) mp_hud_letters(rdram, (gpr)(int32_t)at, 0x10);
+    }
+}
+
+// mpu_picture_list(list): the four words that point segment 2 at the picture being drawn, kept from the graphics thread.
+static std::atomic<uint32_t> picture_list{ 0 }, picture_now{ 0 };
+extern "C" void mpu_picture_list(uint8_t* rdram, recomp_context* ctx) {
+    picture_list = (uint32_t)ctx->r4;
+    if (picture_now != 0) MEM_W(4, ctx->r4) = (int32_t)picture_now.load();
+}
+extern "C" void mpu_picture_now(uint8_t* rdram, uint32_t at) {
+    picture_now = at;
+    if (const uint32_t list = picture_list; list != 0) MEM_W(4, (gpr)(int32_t)list) = (int32_t)at;
+}
+
+// How much room MP3's cameras get, and where they came to be.
+extern "C" int mpu_vm_cameras(uint8_t* rdram) { return cameras_asked = mini && game == 0 ? 6 * 0x4F8 : 0xD20; }
+extern "C" void mpu_vm_cameras_at(uint32_t at) {
+    cameras_at = cameras_asked > 0xD20 ? at : 0;
+    records_old = true;
 }
 
 // Whether MP1's and MP2's minigames run in here and not in their helper programs: always, unless Debug Tests says
@@ -1487,6 +1560,14 @@ static const Mend mends[] = {
     { 0, 0x1F, 0x80018428, 0x30420003, 0x3042000F },
 };
 static void mend(uint8_t* rdram, uint32_t overlay) {
+    for (const char* p = getenv("MPU_VM_SET"); p && *p;) { // tests: <hex address>=<hex word>,... set in each scene's program as it is loaded
+        char* end = nullptr;
+        const uint32_t at = (uint32_t)strtoul(p, &end, 16);
+        if (*end != '=') break;
+        wr32(rdram, win(at), (uint32_t)strtoul(end + 1, &end, 16));
+        p = *end == ',' ? end + 1 : end;
+        if (*end != ',') break;
+    }
     for (const Mend& m : mends) {
         if (m.game != game || m.overlay != overlay) continue;
         if (rd32(rdram, win(m.at)) == m.was) wr32(rdram, win(m.at), m.now);
@@ -1513,6 +1594,25 @@ extern "C" void mpu_vm_overlay(uint8_t* rdram, recomp_context* ctx) {
     for (const OverlayRedirect& r : overlay_redirects) if (r.overlay == (uint32_t)n) redirects[(r.theirs - K0) >> 2] = r.to;
     if (bss >= OvlBase[game] && bss_end >= bss && bss_end < 0x80400000u) memset(rdram + (win(bss) - K0), 0, bss_end - bss);
     if (mini) mend(rdram, (uint32_t)n);
+    // Mario Party 2's boards open on a white screen, which the players run over and off again: only just off a 4:3 one, so
+    // on a wide one each was left at its edge, and the first two came up in view. The places they start from and run to
+    // (x, y, z) are further out here.
+    if (game == 1 && n == 0x55) {
+        for (const uint32_t set : { 0x8010B7D0u, 0x8010B8D0u }) {
+            for (uint32_t k = 0; k < 5; k++) { // (500, 700, 950, 1200, 1450)
+                float x;
+                uint32_t w = rd32(rdram, win(set + k * 0x18));
+                memcpy(&x, &w, 4);
+                if (x < 500.0f || x > 1450.0f) continue;
+                x += 260.0f;
+                memcpy(&w, &x, 4);
+                wr32(rdram, win(set + k * 0x18), w);
+            }
+        }
+        for (uint32_t a = 0x8010B848u; a < 0x8010B9CCu; a += 4) {
+            if (rd32(rdram, win(a)) == 0x442F0000u && rd32(rdram, win(a + 8)) == 0x80000000u) wr32(rdram, win(a), 0x445C0000u); // 700: 880
+        }
+    }
     if (mini && game == 0) {
         mpu_pick::scene();
         who::names1(rdram, OvlBase[0], OvlBase[0] + (end - start));
@@ -1567,6 +1667,8 @@ extern "C" void mpu_vm_sprite(uint8_t* rdram, uint32_t at) { // (us.toml, func_8
 bool mpu_vm_minigame() {
     return mini;
 }
+// ... which program of theirs is open: the game (1, 2) and its number (mpu_whose.cpp).
+int mpu_vm_program() { return (int)(game + 1) << 8 | (int)(scene_overlay & 0xFF); }
 // ... and it is being played: what comes after it on a board of MP3's still finds `mini` set, till another scene of theirs opens.
 bool mpu_vm_minigame_played() { return mini && under_way; }
 // mpu_vm_lone(on): the minigame about to start is one player's, in their turn on a board (online: golf, as MP3's own are).
@@ -1863,7 +1965,7 @@ extern "C" void mpu_vm_records(uint8_t* rdram, recomp_context* ctx) {
         out << '\n';
     }
 }
-extern "C" void mpu_vm_loading(uint8_t* rdram, recomp_context* ctx) { loading = ctx->r4 != 0 && mini && game == 0; }
+extern "C" void mpu_vm_loading(uint8_t* rdram, recomp_context* ctx) { loading = (ctx->r4 == 2 || (ctx->r4 != 0 && mini)) && game == 0; } // (2: on a board too)
 // Before each model's list: smooth shading on (us.toml, func_800250D4). MP3 only turns it on once a picture.
 extern "C" void mpu_vm_smooth(uint8_t* rdram) {
     if (!mini) return;
@@ -1896,7 +1998,7 @@ extern "C" void mpu_vm_motion_read(uint8_t* rdram, gpr file) {
     }
 }
 extern "C" void mpu_vm_material(uint8_t* rdram, gpr material, gpr picture, gpr* high, gpr* low) {
-    if (!mini || game != 0) return;
+    if (game != 0) return;
     if (loading && !(MEM_BU(9, material) & 0x80)) {
         // (MP1 keeps how far a material is seen through where MP3 keeps how solid it is, and its colours are mixed so)
         if (MEM_BU(9, material) & 1) MEM_B(0xA, material) = (int8_t)(255 - MEM_BU(0xA, material));

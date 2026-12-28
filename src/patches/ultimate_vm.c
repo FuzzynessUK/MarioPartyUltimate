@@ -17,6 +17,7 @@ extern const VmEntry sVmMp1[], sVmMp2[], sVmMp1Mini[]; // at the end
 s32 mpu_vm_open(s32 game, const VmEntry* table, s32 afresh);
 s32 mpu_vm_overlay(s32 n);
 extern s32 mpu_extras; // ultimate_boards.c
+extern s32 mpu_boo_own;
 static void bonus_stars(void);
 static void bowser_scene(void);
 s32 mpu_bowser_waits(s32 set); // ultimate_boards.c
@@ -140,16 +141,36 @@ static s32 sGuestBowser; // it is MP2's Bowser space (its overlay 0x53) that com
 static s32 sGuestOn, sGuestBoard;
 static s32 sMini = -1;  // it is a minigame of theirs, this overlay of it (mpu_vm_minigame)
 static s32 sMiniOn;     // ... and runs
+// MP2's results after a game: its runners go along the rows, flat pictures, and its box is over the numbers. Zoomed with the
+// picture behind them the first ran out of the top.
+s32 mpu_flat_scene(void) {
+    return mpu_vm_on() && !sMiniOn && sScene == (sMp2 ? 0x51 : 0x64);
+}
 static s32 sGuestLast5; // it is the last five turns' that comes (mpu_vm_last5)
+static s32 sGuestBoo; // it is MP1's Boo (its scene 0x65), on a board of MP2's or MP3's (Board Changes: Boo)
 void mpu_vm_guest(s32 game) {
     sGuest = game;
-    sGuestBowser = sGuestLast5 = 0;
+    sGuestBowser = sGuestLast5 = sGuestBoo = 0;
     sMini = -1;
 }
 void mpu_vm_guest_bowser(void) {
-    sGuest = 2;
+    mpu_vm_guest(2);
     sGuestBowser = 1;
-    sGuestLast5 = 0;
+}
+// MP1's Boo where one of MP2's or MP3's is passed: the board is left for his scene as MP1's own event does it (vm_call_scene4),
+// and comes back to the walk. His picture is one of MP1's boards': one like this board.
+s32 mpu_vm_boo_on(void) {
+    return mpu_boo_own && mpu_board < 7;
+}
+void mpu_vm_boo(void) {
+    mpu_vm_guest(1);
+    sGuestBoo = 1;
+    mpu_vm_log(1, 0x65, 0);
+    func_800FF794_shared_board(0x48, SCENE_EVENT, 1, 0);
+}
+static s32 boo_board(void) {
+    static const u8 mp3[6] = { 5, 2, 3, 0, 4, 4 }, mp2[6] = { 3, 2, 0, 7, 0, 6 };
+    return 7 + (sGuestBoard < 1 ? mp3[GwSystem.current_board_index % 6] : mp2[sGuestBoard - 1]);
 }
 // The last five turns, an MP1 or MP2 board's own scene (Koopa Troopa's, 0x3F; MP2's, 0x40) in place of MP3's roulette.
 s32 mpu_vm_last5(void) {
@@ -259,7 +280,8 @@ void vm_sprite_sized1(s16 group, s16 n, s16 camera, f32 x, f32 y, f32 z) {
 // for as long as a call of MP1's or its turn in the sound's thread takes. It is made once and stays, with its memory outside
 // the window, as that thread works on it.
 #define MP1_ROM 0x4000000
-#define MP1_FX_BANK (MP1_ROM + 0x1832AE0) // (the minigames'; the menus' is at 0x1BB8460)
+#define MP1_FX_BANK (MP1_ROM + 0x1832AE0) // (the first of its two sets of sounds, with 81 songs)
+#define MP1_FX_BANK2 (MP1_ROM + 0x1BB8460) // (the second, with 7 songs: second_set)
 #define SNDP_SIZE 0x54
 #define SYN_SNDP (*(void**)(*(u8**)0x800A2884 + 0xC))
 ROLLBACK_STATE_END
@@ -577,12 +599,20 @@ void mpu_vm_sounds_put_right(void) {
     sSndpNow = now;
 }
 ROLLBACK_STATE_BEGIN
-static void mp1_sounds(void) {
+// MP1 has two sets of songs and effects, each numbered from its own start. Its menus, a board's story after the game (0x41)
+// and the results (0x64) are the second's (omOvlGotoEx, 0x800C599E); everything else the first's.
+static s32 sSoundSet;
+static s32 second_set(void) {
+    return !sMiniOn && (sScene == 0x41 || sScene == 0x61 || sScene == 0x63 || sScene == 0x64 || (sScene >= 0x66 && sScene <= 0x68) || sScene == 0x81);
+}
+static void mp1_sounds(s32 set) {
     s32 k;
     for (k = 0; k < 32; k++) if (sSndpTaken[k]) vm_sndp_deallocate(NULL, k); // (the last scene's)
-    sSndpUsed = 0;
+    // (the second's records have a place of their own: what fades out of the one set as the other begins still reads its own)
+    sSndpUsed = set ? sizeof(sSndpMemory) - 0x6000 : 0;
     if (sSndpSounds == 0) func_80077250_main((void*)WIN(0x800CDAA8), sSndpHeap, sizeof(sSndpHeap));
-    VM32(0x800C1888) = MP1_FX_BANK;
+    sSoundSet = set;
+    VM32(0x800C1888) = set ? MP1_FX_BANK2 : MP1_FX_BANK;
     k = mpu_vm_call(0x8000D65C, 0, 0, 0);
     VM16(0x800C5976) = 1;
     mpu_vm_log(32, k, sSndpUsed);
@@ -590,13 +620,37 @@ static void mp1_sounds(void) {
 }
 // The same for a board of MP1's and its scenes, and its player's turn once a frame while one is on (from frame_facts.c, as a sound
 // goes on when the scene that began it is over; a minigame has its own, mini_messages).
+static void windows_hidden(void);
 static void board_sounds(void) {
     if (sMp2) return;
     VM32(0x802F0060) = (u32)sVoices; // (mpu_vm_who.h's records)
-    mp1_sounds();
+    mp1_sounds(0);
+}
+// Its effects fade by an object its program makes as it starts, which a board here never had: the boulder of DK's Jungle
+// Adventure rolled on in the ears for good. The same done here (0x800608EC): each of its thirteen voices, its own volume
+// less a part a frame, then stopped.
+NETPLAY_STATE static f32 sFadeAt[13], sFadeBy[13];
+static void board_fade(s32 held, s32 frames) {
+    if (held < 0 || held >= 13 || mpu_vm_call(0x800115C8 | 1, held, 0, 0) == 0) return;
+    sFadeAt[held] = VM16(0x800F0A08 + held * 2);
+    sFadeBy[held] = frames > 0 ? sFadeAt[held] / frames : sFadeAt[held];
+}
+static void fades_turn(void) {
+    s32 k;
+    for (k = 0; k < 13; k++) {
+        if (sFadeAt[k] <= 0.0f) continue;
+        if (mpu_vm_call(0x800115C8 | 1, k, 0, 0) == 0) sFadeAt[k] = 0.0f; // (over by itself)
+        else if ((sFadeAt[k] -= sFadeBy[k]) > 0.0f) mpu_vm_call(0x800123DC | 1, k, (s32)sFadeAt[k], 0);
+        else {
+            mpu_vm_call(0x800123DC | 1, k, 0, 0);
+            mpu_vm_call(0x800117AC | 1, k, 0, 0);
+            sFadeAt[k] = 0.0f;
+        }
+    }
 }
 static void effects_turn(void) {
     s32 k;
+    fades_turn();
     mpu_vm_call(0x8000EC14, 0, 0, 0);
     sSndpLater = 16667;
     mpu_vm_call(0x8000EC14, 0, 0, 0);
@@ -607,6 +661,11 @@ void mpu_lamp_song_watch(void);
 void mpu_vm_sounds(void) {
     mpu_lamp_song_watch();
     if (sBase != 0 && !sMp2 && !sMiniOn && sSndpSounds != 0 && omovl >= 0x47 && omovl <= 0x53) effects_turn();
+    else if (!sMiniOn && sSndpSounds != 0) { // (what still sounds when its board is left, a machine's hum, had nobody to end it)
+        s32 k;
+        for (k = 0; k < 32; k++) if (sSndpTaken[k]) vm_sndp_deallocate(NULL, k);
+    }
+    if (sBase != 0 && !sMp2) windows_hidden();
 }
 // What the games' own pages of rules settle as a minigame starts. Some 2 vs. 2 games want a place for each player, 0 and 1
 // for the one team, 2 and 3 for the other, which of two is by chance: MP2's (func_80108170) Toad Bandstand, Sky Pilots,
@@ -649,6 +708,9 @@ static void duel_rules(void) {
 static void item_sets(void) {
     s32 i, k;
     duel_rules();
+    // MP1's Bumper Ball Mazes, only ever the first player's there: the scene loads the ball's puffs for nobody else, and
+    // copied what wasn't there (a crash). (sltiu s4, v0, 1 -> li s4, 1)
+    if (!sMp2 && (sMiniGame == 28 || sMiniGame == 37 || sMiniGame == 54) && VM32(0x800F6F04) == 0x2C540001) VM32(0x800F6F04) = 0x24140001;
     if (!sMp2 || sMiniGame < 1 || sMiniGame > 6) return;
     if (sScene == 0x5F || sScene == 0x60) { // (the page of rules, its overlay just loaded)
         for (i = 0; sItemsOut != 0 && i < 4; i++) items_kept((sScene == 0x5F ? 0x80113B50 : 0x801136F0) + i * 10);
@@ -725,6 +787,7 @@ void vm_clear(s32 r, s32 g, s32 b) {
     if (sSand) r = 181, g = 140, b = 99;
     func_8001F38C_main(r, g, b);
 }
+static const char* const sWideNames[2] = { "\x82\x76\x82\x60\x82\x6B\x82\x74\x82\x68\x82\x66\x82\x68", "\x82\x63\x82\x60\x82\x68\x82\x72\x82\x78" }; // WALUIGI and DAISY, in the wide letters MP1 has names in
 static void mini_open(void) {
     s32 k;
     sScene = sMini;
@@ -738,11 +801,12 @@ static void mini_open(void) {
         VM16(0x800ED5DE) = sMiniGame - 1;
         for (k = 0; k < 4; k++) VM16(MP1_PLAYER(k) + 8) = GwPlayer[k].coin, VM16(MP1_PLAYER(k) + 0xA) = 0;
         VM32(0x802F0060) = (u32)sVoices; // (mpu_vm_who.h's records)
+        VM32(0x802F0068) = (u32)sWideNames;
         mpu_vm_own(0x8007590C, 0x8007BDE8, 0, sVmMp1Mini);
         messages_clear();
         mpu_vm_records(1);
         mini_places();
-        mp1_sounds();
+        mp1_sounds(0);
         return;
     }
     VM8(0x800F8C61) = 2; // (the language: English)
@@ -849,7 +913,7 @@ static void guest(void) {
     sGuestOn = 1;
     func_8001766C_main(); // (the board's faces are gone with it)
     sEnding = 0;
-    if (!own) mpu_board = sGuest == 1 ? 7 : 1;
+    if (!own) mpu_board = sGuestBoo ? boo_board() : sGuest == 1 ? 7 : 1;
     sMp2 = sGuest == 2;
     sBase = sMp2 ? mpu_vm_open(2, sVmMp2, !own) : mpu_vm_open(1, sVmMp1, !own);
     if (sBase == 0) return;
@@ -861,7 +925,7 @@ static void guest(void) {
     } else {
         VM16(0x800ED5C2) = mpu_board - 7;
         if (!own) mpu_vm_call(0x8003FCD4, 0, 0, 0);
-        sScene = 1;
+        sScene = sGuestBoo ? 0x65 : 1;
     }
     if (sGuestLast5) sScene = sMp2 ? 0x40 : 0x3F;
     sGuestLast5 = 0;
@@ -884,7 +948,7 @@ static void guest_gone(void) {
         }
     }
     sPlaces[0] = -1;
-    sGuestOn = 0;
+    sGuestOn = sGuestBoo = 0;
 }
 
 // MP2's Bowser space. Multiplying Toads is for MP2's and MP3's boards, and Bowser's walk for MP2's, and MP3's with the black star space (user: neither on MP1's): coins for him instead
@@ -976,6 +1040,12 @@ static void pause_mp1(void) {
     VM8(0x800F3B80) = 1;
     for (;;) HuPrcVSleep();
 }
+// What MP2's scenes begin with (0x80079128): its pause, which is made for them here (start_scene's end), and the object that
+// fades effects, whose work is MP3's own. Without it no effect of a minigame's faded out, and a pause left them playing.
+void func_8004CF30_main(void);
+void vm_scene_begin(void) {
+    if (sMp2 && *(u32*)0x800D6A40 == 0) func_8004CF30_main();
+}
 static Process* sPauseWindow;
 static void pause_watch(void) { // it may be left once the window is there
     for (;;) {
@@ -1020,6 +1090,13 @@ RECOMP_PATCH void func_80045A90_main(void) {
     }
     omDelPrcObj(D_800CE298_main);
 }
+// MP2's results: what waits beyond the right edge (the rows, the detailed page's coins and stars) stood in a wide window's.
+static void results_apart(void) {
+    static const u16 at[] = { 0x78B8, 0x78DC, 0x78F8, 0x7970, 0x79AC, 0x79E8, 0x7AB4, 0x7BAC, 0x7C78 }; // (addiu a2, r0, x)
+    s32 k;
+    for (k = 0; k < 9; k++) if ((VM32(0x80100000 + at[k]) & 0xFFFFFE00) == 0x24060000) VM32(0x80100000 + at[k]) += 64;
+    for (k = 0; k < 4; k++) VM16(0x801086B0 + k * 2) += 48; // (they come 16 a frame)
+}
 void mpu_vm_scene(void) {
     s32 entry;
     if (sGuest) {
@@ -1031,10 +1108,23 @@ void mpu_vm_scene(void) {
             return;
         }
     }
-    if (sGuestOn && sGuestBoard < 1 && sBase != 0) mpu_board = sMp2 ? 1 : 7; // (back from the board)
+    if (sGuestOn && sGuestBoo && mpu_board < 7) { // (back from the board's map)
+        mpu_board = boo_board();
+        sMp2 = 0;
+        sBase = mpu_vm_open(1, sVmMp1, 0);
+        mpu_vm_clock(&frame_refreshes);
+        board_sounds();
+    } else if (sGuestOn && sGuestBoard < 1 && sBase != 0) mpu_board = sMp2 ? 1 : 7; // (back from the board)
     entry = mpu_vm_overlay(sScene);
+    if (!sMp2 && !sMiniOn && second_set() != sSoundSet) mp1_sounds(second_set());
     bonus_stars();
     if (sMp2 && sScene == 0x53) bowser_scene();
+    if (sMp2 && sScene == 0x51) results_apart();
+    if (!sMp2 && !sMiniOn && (sScene == 0x64 || sScene == 0x40)) { // the same of MP1's: the first page waits beside the table
+        static const u16 at[] = { 0x8ED4, 0x8EF4, 0x8F1C };
+        s32 k;
+        for (k = 0; k < 3; k++) if ((VM32(0x800F0000 + at[k]) & 0xFFFF) == 0x140) VM32(0x800F0000 + at[k]) += 64;
+    }
     VM16(sMp2 ? 0x800CD414 : MP1_OVLEVT) = sSceneEvent;
     if (sMiniOn) {
         messages_clear();
@@ -1047,11 +1137,15 @@ void mpu_vm_scene(void) {
         VM32(0x800FD540) = 0xA460008A; // sh r0: the frame, 0x50 there
         VM32(0x800FD548) = 0xA462000E; // sh r2: 0xA there
     }
+    if (sMiniOn && !sMp2 && sScene == 0x6F && VM32(0x800F85EC) == 0x8E2600EC) { // the tab over the rules is as big as the window: where MP3 keeps that (its record begins 0x28 on)
+        VM32(0x800F85EC) = VM32(0x800F8640) = 0x8E2600C4; // lw r6, 0xC4(r17)
+        VM32(0x800F85F4) = VM32(0x800F8648) = 0x8E2700C8; // lw r7, 0xC8(r17)
+    }
     if (sMiniOn && !sMp2) { // each scene of a minigame of MP1's, its page of rules too
         bzero(sOwnSprites, sizeof(sOwnSprites));
-        mp1_lights();
         VM8(0x800C5982) = 0; // (no scene change on its way: its own main loop clears this)
     }
+    if (!sMp2) mp1_lights(); // (its boards then set their own; its endings and minigames do not)
     ((void (*)(void))entry)();
     if (sMiniOn) omPrcSetStatBit(omAddPrcObj(mini_messages, 0x100, 0x2000, 0), 0xA0); // (it draws while the game is paused too)
     sPaused = 0;
@@ -1102,7 +1196,7 @@ void mpu_vm_reset(void) {
     HuAudFXStop(-1);
     sSetup = sEnding = sScene2 = sSceneEvent = sLeft = sEventRet = 0;
     sEventSpace = -1;
-    sGuest = sGuestOn = 0;
+    sGuest = sGuestOn = sGuestBoo = 0;
     sPlaces[0] = -1;
     sFresh = 1;
 }
@@ -1174,7 +1268,7 @@ void mpu_vm_panels(void) { // every frame
     }
 }
 void vm_status_move(s32 how) {
-    if (sScene == 0x3F) MBStatusDispMoveSet(how);
+    if (sScene == 0x3F || (!sMp2 && !sMiniOn && (sScene == 0x64 || sScene == 0x40))) MBStatusDispMoveSet(how); // and MP1's results
 }
 s32 vm_zero(void) {
     return 0;
@@ -1259,8 +1353,29 @@ static void clear_depth(Gfx** pos, s32 a, s32 b) {
     for (i = 0; i < ARRAY_COUNT(words); i++) *to++ = words[i];
     *pos = (Gfx*)to;
 }
+// Where the picture being drawn is: segment 2 as each starts, but MP3's models have their own there, and what is drawn
+// after them would take one of those for it. A list of that one command, kept as each picture starts (us.toml,
+// func_8000EBEC_main), sets it again.
+static u32 sPictureList[4] = { 0xDB060008, 0, 0xDF000000, 0 };
+void mpu_picture_list(u32* list); // (ultimate_vm.cpp)
+// Face Lift copies the picture of the four faces, which goes smaller and smaller around the winner's.
+static void (*sFaceCopy)(Gfx**, s32, s32);
+static void face_copy(Gfx** pos, s32 a, s32 b) {
+    u32* to = (u32*)*pos;
+    to[0] = 0xDE000000;
+    to[1] = (u32)sPictureList;
+    *pos = (Gfx*)(to + 2);
+    sFaceCopy(pos, a, b);
+}
 s16 vm_draw_hook(s32 a, u32 fn, u8 flags) {
-    return func_8001AC8C_main(a, fn - (u32)sBase == 0x10920C ? clear_depth : (void (*)(Gfx**, s32, s32))fn, flags);
+    void (*call)(Gfx**, s32, s32) = (void (*)(Gfx**, s32, s32))fn;
+    if (fn - (u32)sBase == 0x10920C) call = clear_depth;
+    if (sMiniOn && !sMp2 && sScene == 0x0E && fn - (u32)sBase == 0xFACB8) {
+        mpu_picture_list(sPictureList);
+        sFaceCopy = call;
+        call = face_copy;
+    }
+    return func_8001AC8C_main(a, call, flags);
 }
 // Whether a picture starts from the plain colour (a scene that draws over the last one says no).
 extern u8 D_800CD280_main;
@@ -1386,6 +1501,40 @@ RECOMP_PATCH s32 WipeCreateOut(s32 type, s32 time) {
 }
 void* func_800635F4_main(s32 file);
 void func_800636D8_main(Gfx** gfx, f32 scale, f32 alpha);
+// The shine on a model that has one (MP2's gold Bob-omb in Mystery Land's ending). MP3 draws it in the light's colour and where the
+// light is; MP1 (0x80032C98) and MP2 (0x80037C7C) in the material's own, seen from straight ahead.
+RECOMP_PATCH void func_8002C0EC_main(void* form, s16 part) {
+    const u8* light = *(u8**)0x800CB8A8 + *(s16*)0x800CC0B4 * 0x10;
+    const f32* eye = *(f32**)0x800D10F4 + 4;
+    Hilite* shine = *(Hilite**)0x800CE20C;
+    const u32 flags = *(u32*)(*(u8**)((u8*)form + 0x60) + part * 0x68 + 0x50);
+    const s32 theirs = sBase != 0;
+    u32 colour = theirs ? 0xFFFFFFFF : (*(u32*)light & 0xFFFFFF00) | 0xFF; // (white: the statue's own)
+    u32** at = (u32**)0x800D1FF4;
+    u32* g = *at;
+    Mtx seen;
+    *g++ = 0xDE000000, *g++ = 0x800A1118;
+    guLookAtHilite(&seen, (LookAt*)((u8*)shine + 0x40), shine, eye[0], eye[1], eye[2], eye[3], eye[4], eye[5], eye[6], eye[7], eye[8],
+        theirs ? 0.0f : (s8)light[8], theirs ? 0.0f : (s8)light[9], theirs ? 115.0f : (s8)light[10], 0.0f, 0.0f, 115.0f, 32, 32);
+    *g++ = 0xDC08000A, *g++ = (u32)shine + 0x40;
+    *g++ = 0xDC08030A, *g++ = (u32)shine + 0x50;
+    *g++ = 0xFA000000, *g++ = colour;
+    *g++ = 0xFB000000, *g++ = 0x40404080;
+    *g++ = 0xFD900000, *g++ = ((u32*)0x800A114C)[flags >> 25 & 3];
+    *g++ = 0xF5900000, *g++ = 0x07014050;
+    *g++ = 0xE6000000, *g++ = 0;
+    *g++ = 0xF3000000, *g++ = 0x070FF400;
+    *g++ = 0xE7000000, *g++ = 0;
+    *g++ = 0xF5800400, *g++ = 0x00014050;
+    *g++ = 0xF2000000, *g++ = 0x0007C07C;
+    *g++ = 0xF2000000 | (shine->h.x1 & 0xFFF) << 12 | (shine->h.y1 & 0xFFF);
+    *g++ = ((shine->h.x1 + 0x7C) & 0xFFF) << 12 | ((shine->h.y1 + 0x7C) & 0xFFF); // (tile 0, as MP3 has it)
+    *g++ = 0xE200001C, *g++ = flags & 0x10000 ? 0x00504B50 : 0x00504F50;
+    *at = g;
+    *(s32*)0x800D0440 = 0;
+    *(s32*)0x800CE2F0 = 0, *(s32*)0x800CE2F4 = -1;
+    *(s32*)0x800D1FD0 = 0, *(s32*)0x800D1FD4 = -1;
+}
 RECOMP_PATCH s32 func_80065D80_main(Gfx** gfx) { // 0xC opens ...
     f32 half = WIPE_LENGTH * 0.5f;
     if (WIPE_LENGTH == 0.0f) return 0;
@@ -1436,6 +1585,7 @@ static void spaces(void) {
 // The board is set up (ultimate_boards.c MB1_Create): its overlay's own setup makes its scenery and gives its events, and
 // starts the turn (MBStart). 0 when there is none.
 static s32 mp2_board(s32 event);
+void MBMoveMasuSet(s16 playerNo, s16 link, s16 idx);
 s32 mpu_vm_board(s32 event) {
     s32 fresh = sFresh, k;
     s8 at[4][4];
@@ -1459,11 +1609,18 @@ s32 mpu_vm_board(s32 event) {
         sSetup = 2;
         VM16(MP1_OVLEVT) = 1;
         ((void (*)(void))entry)();
-        for (k = 0; k < 4; k++) {
+        // (where they all begin: Peach's, Yoshi's, Wario's, Luigi's and Eternal Star's isn't the first path. A loaded party's
+        // players, and a test's, stand where they were.)
+        s32 begins = GwSystem.current_turn <= 1;
+        for (k = 0; k < 4; k++) begins = begins && at[k][0] == 0 && at[k][1] == 0;
+        if (begins) {
+            for (k = 0; k < 4; k++) MBMoveMasuSet(k, GwPlayer[k].clink, 0);
+        } else for (k = 0; k < 4; k++) {
             GwPlayer[k].clink = at[k][0]; GwPlayer[k].cidx = at[k][1];
             GwPlayer[k].nlink = at[k][2]; GwPlayer[k].nidx = at[k][3];
         }
-        mpu_vm_call(0x800597DC, 0xF, 0, 0); // no Boo of its own: MP3's stands there (ultimate_boards.c)
+        mpu_vm_log(40, GwPlayer[0].clink, GwPlayer[0].cidx);
+        if (!mpu_boo_own) mpu_vm_call(0x800597DC, 0xF, 0, 0); // no Boo of its own: MP3's stands there (ultimate_boards.c)
         mpu_load_board_made();
     }
     mpu_event_test_word(0); // (tests: who stands on Rainbow's tower)
@@ -1492,6 +1649,12 @@ static s32 chance_time(u32 fn) {
     return fn - (u32)sBase == sChance[mpu_board - 7] - 0x80000000;
 }
 
+// Boo's of MP2's boards (not Big Boo's of Horror Land's night), when MP1's comes in his place.
+static s32 mp2_boo(u32 fn) {
+    static const u32 sBoo[] = { 0x8010BA48, 0x8010A1B0, 0x8010FDE0, 0x8010A724, 0x8010A56C, 0x8010ABC0 };
+    return sMp2 && mpu_vm_boo_on() && mpu_board >= 1 && fn - (u32)sBase == sBoo[mpu_board - 1] - 0x80000000;
+}
+
 static void mp2_before(void);
 static void mp2_after(void);
 s32 mpu_vm_event(s16 space, s16 act, s32 run) {
@@ -1512,7 +1675,9 @@ s32 mpu_vm_event(s16 space, s16 act, s32 run) {
                 if (!run) continue;
                 mpu_vm_log(4, space, act);
                 D_80105288_shared_board = 0;
-                if (e[1] == 1) {
+                if (act == 1 && mp2_boo(fn)) {
+                    mpu_vm_boo();
+                } else if (e[1] == 1) {
                     ((void (*)(void))fn)();
                 } else {
                     HuPrcChildLink(HuPrcCurrentGet(), omAddPrcObj((process_func)fn, 0x4800, 0, 0));
@@ -1543,6 +1708,15 @@ static void done_at_once(void) {
 void* vm_wait_nothing(void) {
     return omAddPrcObj((process_func)done_at_once, 0x1002, 0, 0);
 }
+// The board's picture drawn open from the left and shut again (Luigi's gates change over between two rounds, when it is shut).
+void* func_800F292C_shared_board(void);
+void* func_800F29EC_shared_board(void);
+void* vm_board_open(void) {
+    return func_800F29EC_shared_board();
+}
+void* vm_board_shut(void) {
+    return func_800F292C_shared_board();
+}
 // The View Map of a board's event. MP3's stays open while mbCameraBtnF is on, which its own events turn on for it; MP2 has no
 // such thing, and the map went as it came.
 extern s16 mbCameraBtnF, mbItemBtnF;
@@ -1559,13 +1733,40 @@ void vm_map_scroll(s32 pad) {
     mbCameraBtnF = camera;
     mbItemBtnF = item;
 }
+// A junction of MP2's own code (Space Land's middle, 0x8010E828; the locked gates; some of Horror and Bowser Land's): the
+// buttons' help beside the arrows (each board's own 0x80103BC4 and 0x80103C94) is MP3's, which turns on MP3's words for R and Z and is put away while a map shows.
+void MB1_BranchHelpStart(void);
+void MB1_BranchHelpEnd(void);
+void vm_help_start(void) {
+    MB1_BranchHelpStart();
+}
+void vm_help_end(void) {
+    MB1_BranchHelpEnd();
+}
+// The arrows at a crossroad of a board of MP1's (its 0x8003C14C, which waits for the choice): R and Z show the map meanwhile, as at MP3's.
+s32 func_800D7518_shared_board(void* arrows);
+s32 vm_way_chosen(void* arrows) {
+    s32 way;
+    mbCameraBtnF = 1;
+    way = func_800D7518_shared_board(arrows);
+    mbCameraBtnF = 0;
+    return way;
+}
 // "See Map" in a scene of a board of MP1's (its func_8004F28C: the scene, and its event that asks again): the board comes up
 // for its map alone (event 3, as MP3's own MB1_BoardReload: func_800FF0F8's map), then that scene again.
 void vm_see_map(s32 scene, s16 event) {
     mpu_vm_log(31, scene, event);
     sScene = scene;
     sSceneEvent = event;
+    if (sGuestBoo) {
+        mpu_board = sGuestBoard;
+        omOvlCallEx(sGuestBoard < 1 ? D_80101B40_shared_board[GwSystem.current_board_index] : 0x48, 3, 0x192);
+        return;
+    }
     omOvlCallEx(omovl, 3, 0x92);
+}
+s32 mpu_vm_boo_map(void) { // whether the board is up for his scene's map
+    return sGuestOn && sGuestBoo && mpu_board < 7;
 }
 // The faces and signs on the whole map (Z). MP2's numbers for them aren't MP3's: its 6 is Toad at the star (MP3's
 // Waluigi), its 11 Baby Bowser (MP3's star, the one that glows), and Bowser Land's 13 and 14 are past MP3's list. The
@@ -1590,27 +1791,40 @@ static s32 file(s32 id) {
 }
 // A file of Luigi's or Peach's while the player last asked about is Waluigi or Daisy: theirs, or NULL.
 s32 mpu_vm_own_file(s32 id, s32 chr, void* to, s32 game);
+#define BULB (sMiniOn && !sMp2 && sMiniGame == 46 ? 0x200 : 0) // Running of the Bulb: Daisy holds it further from her
 void* HuMemMemoryAllocPerm(s32);
 s32 mpu_vm_who(s32 id);
+static s32 sAsMotion;     // 0x100: the file is asked for its movement alone (vm_motion_file)
 static s32 sWhose;        // the last file's: 6, 7, or 0 for the one it is of
 static u8 sWho[256];      // a minigame's models: whose each is, the same way
+// MP1's results: the large faces' movements, a file a frame, are the first's (Luigi's 0x34-0x53, Peach's 0x82-0xBB) and the
+// last's (0x54-0x81, 0xBC-0xF2). With both Waluigi and Luigi in the game the one asked about last was shown. His character, or
+// -1: another file (the first frame of all is a standing face too, any player's).
+static s32 face_whose(s32 id) {
+    s32 n = id & 0xFFFF, last;
+    if (sMp2 || sMiniOn || (sScene != 0x64 && sScene != 0x40) || id >> 16 != 0x10 || n <= 0x34 || n > 0xF2 || n == 0x82) return -1;
+    last = (n >= 0x54 && n < 0x82) || n >= 0xBC;
+    return GwPlayer[VM16(0x800ED154 + (last ? 3 : 0) * 2) & 3].chr;
+}
 static void* own_file(s32 id) {
     s32 k, size;
     void* p;
     if (sMiniOn) {
         sWhose = mpu_vm_who(id);
-        size = sWhose != 0 ? mpu_vm_own_file(id, sWhose, NULL, 1 + sMp2) : 0;
-        if (sWhose != 0) mpu_vm_log(27, id, size);
+        size = sWhose != 0 ? mpu_vm_own_file(id, sWhose, NULL, (1 + sMp2) | sAsMotion | BULB) : 0;
+        mpu_vm_log(27, id, sWhose != 0 ? size : -1);
         if (size == 0) return NULL;
         p = HuMemMemoryAllocPerm(size);
-        if (p) mpu_vm_own_file(id, sWhose, p, 1 + sMp2);
+        if (p) mpu_vm_own_file(id, sWhose, p, (1 + sMp2) | sAsMotion | BULB);
         else mpu_vm_log(25, id, size);
         return p;
     }
+    s32 face = face_whose(id);
     for (k = 6; k < 8; k++) {
-        if ((VM32(0x802F0044 + (k - 6) * 4) != k && id != (sMp2 ? 0x440002 : 0x130004)) || (size = mpu_vm_own_file(id, k, NULL, 1 + sMp2)) == 0) continue;
+        if (face >= 0 ? face != k : (VM32(0x802F0044 + (k - 6) * 4) != k && id != (sMp2 ? 0x440002 : 0x130004))) continue;
+        if ((size = mpu_vm_own_file(id, k, NULL, (1 + sMp2) | BULB)) == 0) continue;
         p = HuMemMemoryAllocPerm(size);
-        if (p) mpu_vm_own_file(id, k, p, 1 + sMp2);
+        if (p) mpu_vm_own_file(id, k, p, (1 + sMp2) | BULB);
         else mpu_vm_log(25, id, size); // (no room for it)
         return p;
     }
@@ -1648,6 +1862,7 @@ void* mpu_vm_own_data(u32 id) {
     if (!(id & OWN) || (id & 0x80000000)) return NULL;
     if (id >> 24 & 7) chr = (id >> 24 & 7) - 1;
     id &= 0x00FFFFFF;
+    game |= BULB;
     size = mpu_vm_own_file(id, chr, NULL, game);
     p = HuMemMemoryAllocPerm(size);
     if (p != NULL) mpu_vm_own_file(id, chr, p, game);
@@ -1745,6 +1960,7 @@ static void cohort(void) {
     omDelPrcObj(NULL);
     for (;;) HuPrcVSleep();
 }
+void mpu_vm_loading(s32 on);
 Object* vm_model_create(u8 model, u32* motions) {
     static u32 list[24];
     s32* t = (s32*)(sBase + ((sMp2 ? 0x800CB160 : 0x800C4350) & 0x7FFFFF) + model * 16);
@@ -1787,9 +2003,14 @@ Object* vm_model_create(u8 model, u32* motions) {
     }
     mpu_vm_log(6, model, t[0]);
     {
-        Object* o = MBModelFileCreate(file(t[0]), file(t[1]), *(f32*)&t[2], *(f32*)&t[3], list[0] ? list : NULL);
+        // (the cards by Peach's seeds, one for each of MP1's characters: Waluigi's and Daisy's are redrawn)
+        const s32 card = !sMp2 && model >= 0x1D && model <= 0x22 ? twin(model - 0x1D) : 0;
+        Object* o;
+        mpu_vm_loading(!sMp2 && t[0] == 0x000A00CD ? 2 : 0); // (the star on the bow of Luigi's ship: MP1 lights it cream)
+        o = MBModelFileCreate(card > 5 ? theirs(t[0], card) : file(t[0]), file(t[1]), *(f32*)&t[2], *(f32*)&t[3], list[0] ? list : NULL);
+        mpu_vm_loading(0);
         if (o != NULL) o->unk8 = model;
-        character_model(o, !sMp2 && model == 6); // (Bowser fades like the players)
+        character_model(o, !sMp2 && (model == 6 || model == 0x6D)); // (Bowser and the Boo who steals fade like the players)
         if (!sMp2 && sScene == 0x62 && model == 0x78 && o != NULL) omAddPrcObj(cohort, 0x1000, 0, 0)->user_data = o;
         return o;
     }
@@ -1813,15 +2034,27 @@ Object* vm_model_copy(Object* from) {
 // A window hidden and shown whole (MP1's 0x80071598 and 0x8007166C: every picture it is made of).
 #define GROUP(w) (((u8**)0x800CDD70)[*(s16*)(sWindows + (w) * 0x27C + 0x6C)])
 static u32 sHid[40];
+static s16 sHidIn[40]; // (its sprites' group and one, while it is hidden)
 void vm_win_hide(s16 w) {
     u8* g = GROUP(w);
     s32 k, n = *(u16*)(g + 0xA);
-    sHid[w] = 0;
+    if (sHidIn[w] != *(s16*)(sWindows + w * 0x27C + 0x6C) + 1) sHid[w] = 0;
+    sHidIn[w] = *(s16*)(sWindows + w * 0x27C + 0x6C) + 1;
     for (k = 0; k < n && k < 32; k++) {
         u8* m = ((u8**)(g + 0x10))[k];
         if (m == NULL || (*(s32*)(m + 0x5C) & 0x8000)) continue;
         HuSprAttrSet(*(s16*)(sWindows + w * 0x27C + 0x6C), k, 0x8000);
         sHid[w] |= 1u << k;
+    }
+}
+// The buttons in a hidden window's words are pictures MP3 makes as it gets to them, after the window was hidden: START and
+// A stood alone under the results while they were still told. (every frame)
+static void windows_hidden(void) {
+    s32 w;
+    for (w = 0; w < 40; w++) {
+        if (sHidIn[w] == 0) continue;
+        if (*(s16*)(sWindows + w * 0x27C + 0x6C) + 1 == sHidIn[w] && GROUP(w) != NULL) vm_win_hide(w); // (it may have gone with its scene)
+        else sHidIn[w] = 0;
     }
 }
 void vm_win_pri(s16 w, s16 pri) {
@@ -1834,10 +2067,12 @@ void vm_win_pri(s16 w, s16 pri) {
 // (groups at 0x14, pictures at 0x34; MP3's at 0x20 and 0x40).
 s16 big_letters(void*, const char*, u8, s16, s16) asm("func_8003A308_main");
 void func_80037258_main();
+void mpu_letters(s16* groups); // (ultimate_vm.cpp: a progress bar behind them does not stretch them)
 s16 vm_letters(u8* m, const char* text, u8 kind, s16 x, s16 y) {
     static s32 own[0x100 / 4];
     s32 k;
     s16 r = big_letters(own, text, kind, x, y);
+    mpu_letters((s16*)((u8*)own + 0x20));
     for (k = 0; k < 16; k++) {
         ((s16*)(m + 0x14))[k] = ((s16*)((u8*)own + 0x20))[k];
         ((s16*)(m + 0x34))[k] = ((s16*)((u8*)own + 0x40))[k];
@@ -1849,6 +2084,7 @@ s16 vm_letters2(u8* m, const char* text, u8 kind, s16 x, s16 y) {
     static s32 own[0x100 / 4];
     s32 k;
     s16 r = big_letters(own, text, kind, x, y);
+    mpu_letters((s16*)((u8*)own + 0x20));
     for (k = 0; k < 16; k++) {
         ((s16*)(m + 0x20))[k] = ((s16*)((u8*)own + 0x20))[k];
         ((s16*)(m + 0x40))[k] = ((s16*)((u8*)own + 0x40))[k];
@@ -1872,7 +2108,16 @@ s16 vm_anim_read(HmfData* to, s32 id, char* name) {
 }
 // Chance Time writes its names out: it asks for the first one's character, then the second's.
 static const char sWALUIGI[] = "WALUIGI", sDAISY[] = "DAISY";
+s32 mpu_vm_s0(void); // (ultimate_vm.cpp)
 void vm_win_insert2(s16 win, u32 what, s16 k) {
+    s32 at = mpu_vm_s0();
+    if (!sPaused && sMiniOn && (sScene == 0x5F || sScene == 0x60) && what >= 0x1BA && what < 0x1C0 && at >= 0 && at < 4 && GwPlayer[at].chr > 5) {
+        what = (u32)(GwPlayer[at].chr == 6 ? sWALUIGI : sDAISY); // (a page of rules names the player its s0 is at)
+    }
+    if (!sPaused && what >= 0x1BA && what < 0x1C0) { // (those texts are a character's number, which MP3 has no text by)
+        static const char* const plain[6] = { "MARIO", "LUIGI", "PEACH", "YOSHI", "WARIO", "DK" };
+        what = (u32)plain[what - 0x1BA];
+    }
     if (sPaused && what >= 0x1BA && what < 0x1C0) { // the pause's names, player by player: who each really is
         static const char* const names[8] = { "\x05MARIO\x08", "\x05LUIGI\x08", "\x05PEACH\x08", "\x05YOSHI\x08", "\x05WARIO\x08", "\x05" "DK\x08", "\x05WALUIGI\x08", "\x05" "DAISY\x08" };
         s32 n, chr = what - 0x1BA;
@@ -1918,7 +2163,7 @@ void vm_win_show(s16 w) {
     for (k = 0; k < 32; k++) {
         if (sHid[w] & (1u << k)) HuSprAttrReset(*(s16*)(sWindows + w * 0x27C + 0x6C), k, 0x8000);
     }
-    sHid[w] = 0;
+    sHid[w] = sHidIn[w] = 0;
 }
 // (MP2's 0x8007A7FC: a view's edges and back, from the view at +0x30. Balloon Burst draws it a frame before it is made.)
 void func_8004BCE4_main(void* view);
@@ -2000,7 +2245,6 @@ static f32 plain_scale(void) {
     return sMp2 || sMiniOn || sScene == 1 ? 1.0f : MBBackMdlScaleGet();
 }
 // (its materials are drawn as MP1 draws them while they are of its own files)
-void mpu_vm_loading(s32 on);
 void mpu_vm_model_read(s32 id, s32 model);
 // MP1's files of pictures for its models (read by its func_80039084). A file with one palette is of grey pictures: MP1 draws
 // them as 4 bits a pixel or 8 by the file's own number of bits (its 0x19), MP3 by the top bit of the byte before it (set:
@@ -2041,6 +2285,29 @@ static void shadow_list(s32 model) {
     list[2] = 0xDE010000;
     list[3] = lists[0];
     lists[0] = (u32)list;
+}
+// Coffin Congestion's coffins (three parts, 80 corners) can fade, and what can is drawn see-through all the time, which writes
+// no depth: the red inside, drawn after the front, showed through it at its corner. They write it, whenever their lists are made.
+static void coffin_depth(s16 model) {
+    const u8* form = *(u8**)(*(u8**)0x800D03F8 + model * 0xC0 + 0x64);
+    u32** lists;
+    s32 part, k;
+    if (!sMiniOn || !sMp2 || sMiniGame != 3 || form == NULL || *(u16*)(form + 0x10) != 3 || *(u16*)(form + 0x18) != 80) return;
+    lists = *(u32***)(form + 0x3C);
+    for (part = 0; part < 3 && lists != NULL && lists[part] != NULL; part++) {
+        for (k = 0; k < 120 && (lists[part][k] >> 24) != 0xDF; k += 2) {
+            if (lists[part][k] == 0xE200001C && lists[part][k + 1] == 0x005049D8) lists[part][k + 1] |= 0x20;
+        }
+    }
+}
+void func_8001FA68_main(s16 model);
+void vm_model_fades(s16 model) { // MP2's 0x8002D124
+    func_8001FA68_main(model);
+    coffin_depth(model);
+}
+void vm_model_seen2(s16 model, u8 seen) { // MP2's 0x8002D0A0
+    func_8001F9E4_main(model, seen);
+    coffin_depth(model);
 }
 s32 vm_form_file(s32 id, s32 how) {
     void* own = own_file(id);
@@ -2125,7 +2392,10 @@ s16 vm_model_layer(s16 model) {
 // MP1's own "file into a model's motion list" (its 0x8001755C): the file's number converted.
 s16 func_8000B13C_main(s32);
 s16 vm_motion_file(s32 id) {
-    void* own = own_file(id);
+    void* own;
+    sAsMotion = 0x100;
+    own = own_file(id);
+    sAsMotion = 0;
     if (own) return Hu3DModelCreate(own, 0x1D);
     return func_8000B13C_main(file(id));
 }
@@ -2302,13 +2572,16 @@ static u32 text(u32 id, s32 room) {
 static s32 window(s32 x, s32 y, s32 w, s32 h, s32 portrait) {
     y = BELOW_PANELS(y);
     s32 win = func_80061188_main(portrait, x, y, w, h, 0);
+    if (!sMp2) VM32(0x800ED4B0) = (s32)sWindows + 0x28; // (a scene writes the rows' height and left edge of its tables into them)
     func_8005BCA4_main(win, 0, 0);
     func_8005BA90_main(win, x, y);
     func_8005FFA8_main(win);
     return win;
 }
 s32 vm_win_create(s16 x, s16 y, s16 w, s16 h) {
-    return window(x, y, w, h, -1);
+    s32 win = window(x, y, w, h, -1);
+    if (win >= 0 && win < 40) sHidIn[win] = 0;
+    return win;
 }
 // Its talk window with a face (0x800C6050, 28 bytes each: two files, then sizes and places): MP3 has the same with its
 // own seven, one of which is his for as long as it takes.
@@ -2352,6 +2625,22 @@ static u32 more_in(u32 what) {
     words[n] = 0;
     return (u32)words;
 }
+// A word that is a colour and nothing else (the lottery's seeds that are gone go black): MP1 has that colour till the next
+// one comes, MP3's windows leave the next two colours out after it, and the seeds still there were black as well. Written
+// into the text itself.
+static u8 sInk[5];
+static s16 sInkWin = -1;
+static u32 inked(u32 what) {
+    static u8 words[0x400];
+    const u8* from = (const u8*)what;
+    s32 n = 0;
+    for (; *from && n < 0x3FF; from++) {
+        const u8 ink = *from >= 0x11 && *from <= 0x15 ? sInk[*from - 0x11] : 0;
+        words[n++] = ink ? ink : *from;
+    }
+    words[n] = 0;
+    return (u32)words;
+}
 void vm_string(s16 win, u32 what, s16 x, s16 y) {
     mpu_vm_log(8, win, what);
     if (sMp2) { // (its bubbles are light: black words; each window keeps its own, the Bowser roulette has seven at once)
@@ -2367,12 +2656,34 @@ void vm_string(s16 win, u32 what, s16 x, s16 y) {
         func_8005B43C_main(win, there ? (s32)to : (s32)from, x, y);
         return;
     }
+    if ((sScene == 0x64 || sScene == 0x40) && !sMiniOn && win >= 0) { // the results' table: its rows' height, MP1's place for it
+        u8* w = sWindows + win * 0x27C;
+        if (w[0x30] == 0x12) w[0x28] = 0x12;
+    }
     what = text(what, 0);
     if (sMoreWin == win && what >= 0x80000000) what = more_in(what);
+    if (sInkWin == win && what >= 0x80000000) what = inked(what);
+    sInkWin = -1;
+    // Each window keeps its own words here too: a window that is there without being typed reads them later, and the table of
+    // the detailed results had the last window's (what Toad says) in every cell.
+    if (what >= 0x80000000 && win >= 0) {
+        static u8 words[24][0x400];
+        u8* to = words[win % 24];
+        const u8* from = (const u8*)what;
+        s32 i;
+        for (i = 0; i < 0x3FF && from[i]; i++) to[i] = from[i];
+        to[i] = 0;
+        what = (u32)to;
+    }
     func_8005B43C_main(win, what, x, y);
 }
 // (Its names of characters go by their numbers, where Waluigi is Luigi and Daisy is Peach: whom it asked for last.)
+s32 mpu_vm_s0(void); // (ultimate_vm.cpp)
 void vm_insert(s16 win, u32 what, s8 k) {
+    s32 at = mpu_vm_s0();
+    if (sMiniOn && !sMp2 && sScene == 0x6F && what >= 0x2C && what < 0x32 && at >= 0 && at < 4 && GwPlayer[at].chr > 5) {
+        what = (u32)(GwPlayer[at].chr == 6 ? sWaluigi : sDaisy); // (its page of rules names the player its s0 is at)
+    }
     if (what >= 0x80000000) {
         const char* t = (const char*)what;
         s32 stand = t[0] == 'L' && t[1] == 'u' ? 1 : t[0] == 'P' && t[1] == 'e' ? 2 : -1;
@@ -2384,6 +2695,13 @@ void vm_insert(s16 win, u32 what, s8 k) {
         }
         if (chr == 6 && t[0] == 'L' && t[1] == 'u' && t[4] == 'i') what = (u32)sWaluigi;
         if (chr == 7 && t[0] == 'P' && t[1] == 'e' && t[4] == 'h') what = (u32)sDaisy;
+    }
+    if (k >= 0 && k < 5 && !sMp2 && what >= 0x80000000 && ((const u8*)what)[0] - 1u < 8 && ((const u8*)what)[1] == 0) {
+        s32 i;
+        if (sInkWin != win) for (i = 0; i < 5; i++) sInk[i] = 0;
+        sInkWin = win;
+        sInk[k] = ((const u8*)what)[0];
+        return;
     }
     if (k >= 5 && !sMp2) {
         s32 i;
@@ -2406,6 +2724,7 @@ void vm_insert(s16 win, u32 what, s8 k) {
 // Both games' effects are their own, from their own banks: MP2's by MP3's player (ultimate_sounds.c), MP1's by its own one, which
 // runs in the window (mp1_sounds). What a scene keeps of one is that player's own number.
 s32 mpu_sfx2(s32 n, void* params);
+s32 vm_sound_playing(s16 n); // (ultimate_sounds.c)
 void func_80007C80_main(s32, s32);
 #define OWN(f, a, b) mpu_vm_call((f) | 1, a, b, 0) /* the game's own function, where the table has another for it */
 // Whose the next voice is: 6 Waluigi's, 7 Daisy's, 0x11 and 0x12 Luigi's and Peach's own, 0 not known (ultimate_vm.cpp; a
@@ -2440,15 +2759,66 @@ s32 vm_sound_stand(s16 n, u8 chr) {
     }
     return vm_sound_char(n, chr);
 }
-s32 vm_sound_player(s16 n, s16 player) {
-    return vm_sound_char(n, GwPlayer[(player < 0 ? GwSystem.current_player_index : player) & 3].chr);
+// MP2's effect n of a character's, in a player's own voice of those it may have (its 0x8007975C): several cheer at once.
+static s32 sound_char_of(s16 n, u8 chr, s32 place) {
+    s32 params[14] = { 0x200, 0, place + 1 };
+    says(chr);
+    return mpu_sfx2(n + (chr == 6 ? 1 : chr == 7 ? 2 : chr), params);
 }
+s32 vm_sound_player(s16 n, s16 player) {
+    const s32 who = (player < 0 ? GwSystem.current_player_index : player) & 3;
+    return sMp2 ? sound_char_of(n, GwPlayer[who].chr, who) : vm_sound_char(n, GwPlayer[who].chr);
+}
+void vm_sound_level(s16 held, s16 v);
+// A victory's cry, at its moment of the motion (MP2's 0x800732B0, the same with its level and with its player): which one and
+// when is in MP2's own table by the character's files and the motion's file. MP3's of the same has MP3's cries.
+ROLLBACK_STATE static u8 sCheers[8], sCheerPlace; // (the last asked of each: one asked again begins anew)
+static void cheer_run(void) {
+    const u32 w = (u32)HuPrcCurrentGet()->user_data;
+    const s32 chr = w & 7, player = (s32)(w >> 4 & 7) - 1, level = (s32)(w >> 8 & 0xFF) - 1;
+    s32 wait = w >> 16 & 0x7F, held;
+    for (; wait > 0; wait--) {
+        HuPrcVSleep();
+        if (sCheers[chr] != w >> 24) omDelPrcObj(NULL);
+    }
+    held = sound_char_of(w >> 23 & 1 ? 0x10A : 0x103, chr, player >= 0 ? player : sCheerPlace++ & 3);
+    if (held >= 0 && level >= 0) vm_sound_level(held, level);
+    omDelPrcObj(NULL);
+}
+omObjData* func_80045F1C_main(u32 key, s16 level, s16 player);
+omObjData* vm_cheer_of(u32 key, s16 level, s16 player) {
+    s32 chr, file, k, own = 0, other = 0, wait;
+    Process* proc;
+    for (chr = 0; chr < 6 && VM8(0x800CD214 + chr) != (key >> 16 & 0xFF); chr++) {}
+    for (file = 0; file < 13 && VM8(0x800CD180 + file) != (key & 0xFF); file++) {}
+    if (chr == 6) return func_80045F1C_main(key, level, player); // (files of MP3's)
+    if (file == 13 || (wait = VM8(VM32(0x800CD1FC + chr * 4) + file)) == 0xFF) return NULL;
+    if (player >= 0 && player < 4) chr = GwPlayer[player].chr;
+    else if (chr == 1 || chr == 2) { // (as vm_sound_stand)
+        for (k = 0; k < 4; k++) {
+            own |= GwPlayer[k].chr == chr;
+            other |= GwPlayer[k].chr == chr + 5;
+        }
+        if (other && (!own || VM32(0x802F0040 + chr * 4) == chr + 5)) chr += 5;
+    }
+    proc = omAddPrcObj(cheer_run, 0x100, 0x800, 0);
+    sCheers[chr]++;
+    proc->user_data = (void*)((u32)sCheers[chr] << 24 | (file == 11) << 23 | ((wait + 1) >> 1 & 0x7F) << 16 | ((level < 0 ? 0 : level + 1) & 0xFF) << 8
+        | (player >= 0 && player < 4 ? player + 1 : 0) << 4 | chr);
+    return NULL;
+}
+omObjData* vm_cheer(u32 key) { return vm_cheer_of(key, -1, -1); }
+omObjData* vm_cheer_level(u32 key, s16 level) { return vm_cheer_of(key, level, -1); }
 void vm_sound_stop(s16 held) {
     if (sMp2) HuAudFXStop(held); // (-1: all of them)
     else OWN(0x8006071C, held, 0);
 }
 // What an event does to a sound that plays, by the other game's own function: 7 its level, 8 its pitch, 9 it fades out.
 static void engine_sound_set(s32 kind, s16 held, s32 v) {
+    if (!sMp2 && kind == 9 && !sMiniOn) {
+        board_fade(held, v);
+        return;
+    }
     if (!sMp2) {
         OWN(kind == 7 ? 0x8006035C : kind == 8 ? 0x80060440 : 0x80060BC8, held, v);
         return;
@@ -2521,9 +2891,40 @@ void vm_scatter(s16 model, f32 small, f32 far, s32 way) {
     }
 }
 
+// The stage of MP1's endings: five sprites over the map, part of its picture (overlay 0x41's 0x800FFE6C, 0x800FFF08).
+void mpu_picture_group(s32 group);
+void vm_ending_stage(s32* group) {
+    s32 i;
+    for (i = 0; i < 5; i++) HuSprAttrReset((s16)*group, i, 0x8000);
+    mpu_picture_group((s16)*group);
+}
+void vm_ending_stage_freed(s32* group, s32* pictures) {
+    s32 i;
+    mpu_picture_group(-1);
+    HuSprGrpKill((s16)*group);
+    for (i = 0; i < 5; i++) HuSprKill((s16)pictures[i]);
+}
+// Wario's flag waves there (its 0x801001D0, 0x800FFF5C): the cloth's corners, each frame, from the ones it was made with.
+void vm_ending_flag(s16 model, f32 time) {
+    const u8* form = *(u8**)(*(u32*)0x800D03F8 + model * 0xC0 + 0x64);
+    const s16* from;
+    s16* to;
+    s32 i;
+    if (form == NULL) return;
+    from = *(s16**)(form + 0x40);
+    to = *(s16**)(form + 0x44 + *(u8*)0x800D2008 * 4);
+    if (to == NULL || to == from) return;
+    for (i = 0; i < *(s16*)(form + 0x18); i++, from += 8, to += 8) {
+        const f32 x = from[0] + 910.0f;
+        if (from[0] > -600) continue; // (the pole; the cloth is from -910 on)
+        to[2] = (s16)(from[2] + (x / 190.0f * 60.0f + 30.0f) * (sindf(x * 1084.0f / (190.0f + x) - time * 360.0f) - sindf(-time * 360.0f)));
+    }
+}
+
 void vm_sound_fade_all(s16 frames) { // MP2's 0x80079614, MP1's 0x80060398
     func_8004AB0C_main(frames);
-    if (!sMp2) OWN(0x80060398, frames, 0);
+    if (!sMp2 && !sMiniOn) for (s32 k = 0; k < 13; k++) board_fade(k, frames);
+    else if (!sMp2) OWN(0x80060398, frames, 0);
 }
 // One whose place depends on a second number, as the player's (MP2's 0x8007975C and 0x80079798, MP1's 0x80060540).
 s32 vm_sound_for(s16 n, s16 who) {
@@ -2545,7 +2946,7 @@ void mpu_lamp_song_end(s32 over); // ultimate_title.c
 s32 vm_song(s16 n) {
     mpu_vm_log(12, n, 0);
     if (n == 43) mpu_lamp_song_end(0); // (a star is his)
-    return n > 0 ? HuAudSeqPlay(mpu_song(1, n)) : -1;
+    return n > 0 ? HuAudSeqPlay(mpu_song(1, sSoundSet && !sMiniOn ? 81 + n : n)) : -1;
 }
 s32 mpu_jingle(s32) asm("func_8004A950_main"); // (the music stops at once)
 void vm_song_stop(void) {
@@ -2674,6 +3075,9 @@ s32 mpu_vm_word2(s32 n) { // (asked as the board comes back, when a minigame of 
 void mpu_vm_word2_set(s32 n, s32 v) {
     VM16(MP2_WORDS + n * 2) = v;
 }
+s32 mpu_vm_word1(s32 n) {
+    return mpu_vm_kept16(0, 0x800ED154 + n * 2);
+}
 void mpu_vm_word1_set(s32 n, s32 v) { // (Mario Party's boards')
     VM16(0x800ED154 + n * 2) = v;
 }
@@ -2785,7 +3189,7 @@ s32 mpu_vm_bowser_make(void) {
 s32 mpu_vm_door(s16 gate, s32 what) {
     static const struct { s16 space[2]; u32 ask, open, close, map; } doors[6] = {
         { { 169, 170 }, 0x801081CC, 0x80106574, 0x80106618, 0x80103A64 },
-        { { -1, -1 }, 0, 0, 0, 0 },
+        { { 119, 121 }, 0x801069E8, 0x801065BC, 0x80106660, 0x80103A64 },
         { { 3, 20 }, 0x80107068, 0x80106898, 0x8010693C, 0x80103DB0 },
         { { 4, 1 }, 0x80106C70, 0x8010665C, 0x80106700, 0x80103A64 },
         { { 107, 110 }, 0x80106C60, 0x80106608, 0x801066AC, 0x80103A64 },
@@ -2806,7 +3210,7 @@ s32 mpu_vm_door(s16 gate, s32 what) {
         mpu_vm_call(0x80067170, -1, 1, 0);
         for (;;) {
             mpu_vm_call(0x800560A4, 20, 19, 0);
-            a = mpu_vm_call(doors[b].ask, 0, 0, 0);
+            a = mpu_vm_call(doors[b].ask, n, 0, 0);
             mpu_board_log(36, a, n);
             mpu_vm_call(0x80056144, 0, 0, 0);
             mpu_vm_call(0x80056168, 0, 0, 0);
@@ -2834,6 +3238,9 @@ void MBStatusItemRotSet(s32, s32, f32);
 void MBStatusItemPosSet(s32, s32, s32, s32);
 void MBStatusItemOfsApply(s32, s32, f32, f32);
 void func_800F6848_shared_board(s32, s32, f32*, f32*);
+extern const s16 mpu_bomb_way[4][2]; // (ultimate_boards.c)
+f32 mpu_bomb_end(s32 player, s32 y);
+static f32 sFlyFrom[2], sFlyOff[2];
 void vm_item_rot(s32 player, f32 v) {
     MBStatusItemRotSet(player, slot(player), v);
 }
@@ -2842,9 +3249,17 @@ void vm_item_tp(s32 player, s32 v) {
 }
 void vm_item_pos(s32 player, f32* x, f32* y) {
     func_800F6848_shared_board(player, slot(player), x, y);
+    sFlyFrom[0] = *x, sFlyFrom[1] = *y;
+    sFlyOff[0] = mpu_bomb_end(player & 3, 0) - (*x + mpu_bomb_way[player & 3][0]);
+    sFlyOff[1] = mpu_bomb_end(player & 3, 1) - (*y + mpu_bomb_way[player & 3][1]);
 }
+// The Bowser Bomb's way to Baby Bowser is so much from MP2's one place for an item. MP3's three are elsewhere: led to
+// the same end, right above him (it stopped beside him, the more so on a wide screen).
 void vm_item_pos_set(s32 player, s32 x, s32 y) {
-    MBStatusItemPosSet(player, slot(player), x, y);
+    f32 t = (x - sFlyFrom[0]) / mpu_bomb_way[player & 3][0];
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    MBStatusItemPosSet(player, slot(player), x + sFlyOff[0] * t, y + sFlyOff[1] * t);
 }
 void vm_item_ofs(s32 player, f32 x, f32 y) {
     MBStatusItemOfsApply(player, slot(player), x, y);

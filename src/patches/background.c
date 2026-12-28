@@ -111,6 +111,7 @@ void widescreen_board_picture(f32 zoom, f32 line);
 f32 widescreen_their_picture(f32* line);
 void widescreen_picture_place(f32* at);
 f32 mpu_picture_line(void); // ultimate_vm.c
+s32 mpu_flat_scene(void); // ultimate_vm.c: nothing 3D of the scene's stands on its picture
 extern s32 omovl;
 // patches/netplay.c: online play's noise mask follows the loader (loader 0, a board's).
 void netplay_loader_started(s32 loader);
@@ -535,6 +536,26 @@ static void draw_tile(Gfx** gfx, s32 j, s32 i, s32 faded) {
 }
 
 // How much a picture of one screen is zoomed to fill a wide window, and the line it is zoomed about; 1 for a board's map.
+static f32 picture_fit(f32* line);
+
+// A sprite group that is part of the picture (Mario Party 1's endings: the stage as five sprites over the map), zoomed as
+// it is; -1 for none.
+void recomp_hud_sprite_zoom(void* sprite, f32 zoom);
+#define SPRITE_GROUPS ((u8**) 0x800CDD70)
+static s16 picture_group = -1;
+static void picture_group_zoom(f32 zoom) {
+    u8* group = picture_group < 0 ? NULL : SPRITE_GROUPS[picture_group];
+    s32 i;
+    if (group == NULL) return;
+    for (i = 0; i < 5; i++) {
+        if (((void**) (group + 0x10))[i] != NULL) recomp_hud_sprite_zoom(((void**) (group + 0x10))[i], zoom);
+    }
+}
+void mpu_picture_group(s32 group) {
+    picture_group_zoom(1.0f);
+    picture_group = group;
+}
+
 static f32 picture_fit(f32* line) {
     s32 width = D_80101248_shared_board->unk8 * TILE_WIDTH;
     f32 aspect = mp_play_aspect_ratio(); // (in a match everyone's: the numbers over the players go with it, game memory)
@@ -556,7 +577,7 @@ static f32 picture_fit(f32* line) {
 // As a picture is loaded: the whole map (Z) places its stars, Boos and the players' lines on it before it is first drawn.
 void board_picture_loaded(void) {
     f32 line, zoom = picture_fit(&line);
-    if (omovl >= 0x71 && omovl <= 0x74) zoom = 1.0f;
+    if ((omovl >= 0x71 && omovl <= 0x74) || mpu_flat_scene()) zoom = 1.0f;
     widescreen_board_picture(zoom, line);
 }
 
@@ -583,7 +604,8 @@ RECOMP_PATCH void func_800E86CC_shared_board_000FC2EC(Gfx** game_gfx, s32 arg1, 
     func_800E7018_shared_board_000FAC38();
 
     // @recomp In a list of the tiles' own, black behind them, to the window's edges.
-    gfx = board_back_begin(game_gfx);
+    // Tiles drawn see-through (the endings') blend over the frame before's picture, as the console never clears it.
+    gfx = D_8010124C_shared_board < 0xFF ? board_back_begin_blended(game_gfx) : board_back_begin(game_gfx);
     gSPDisplayList((*gfx)++, D_80101270_shared_board);
     gDPSetEnvColor((*gfx)++, 0xFF, 0xFF, 0xFF, D_8010124C_shared_board);
     if (D_8010124C_shared_board < 0xFF) {
@@ -616,7 +638,8 @@ RECOMP_PATCH void func_800E86CC_shared_board_000FC2EC(Gfx** game_gfx, s32 arg1, 
             bg_scale *= zoom_factor;
         }
         if (omovl >= 0x71 && omovl <= 0x74) picture = 1.0f; // (a minigame's results: their rows fill the height as it is)
-        widescreen_board_picture(picture, line); // (the 3D is zoomed as much: patches/widescreen.c)
+        picture_group_zoom(picture);
+        widescreen_board_picture(mpu_flat_scene() ? 1.0f : picture, line); // (the 3D is zoomed as much: patches/widescreen.c)
         board_back_view(gfx, bg_left, bg_top, bg_scale, (D_80102DC0_shared_board & 0x10) != 0, bg_width);
     }
     for (i = 0; i < ROWS; i++) {

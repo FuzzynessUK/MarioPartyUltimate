@@ -113,6 +113,7 @@ void mpu_vm_fresh2(void);
 s32 mpu_vm_word2(s32 n);
 void mpu_vm_word2_set(s32 n, s32 v);
 void mpu_vm_word1_set(s32 n, s32 v);
+s32 mpu_vm_word1(s32 n);
 
 static s32 board(void) {
     if (mpu_board < 0) {
@@ -343,13 +344,17 @@ RECOMP_PATCH void func_800EC92C_shared_board(s16 arg0, s32 arg1, u32 arg2, u32 a
 // MP2's space file for an MP2 board (FA250.c's body otherwise).
 // Mario Party's mushroom spaces: MP3's item spaces, or (the Party page's option, p[17] in ultimate_menu.c) its own: the
 // block has a mushroom, another roll at once, or a poisonous one, the next turn lost.
-s32 mpu_mushrooms;               // 1: MP1's own, 2: item shops, 3: minigame spaces, for who lands there
+s32 mpu_mushrooms;               // 0: item spaces, 1: MP1's own, 2: item shops, 3: minigame spaces, for who lands there, 4: a mushroom, good or bad, as an item
+void MBDlgResultWinExec(u32);
+s32 mpu_wheel_alone(void);        // ultimate_menu.c
 s32 mpu_mushrooms_word;          // ... with whose Chance Time comes (4 | 8: 0 any game's), what MP1's boards get besides: 16 no added shop, 32 | 64 how many added item spaces
 static u8 sMushroomSpaces[32];   // bit per space
 static u8 sPoisoned;             // bit per player: loses the next turn
 static u8 sTurnLost;             // ... which is this one
+s32 mpu_boo_own; // every board has MP1's Boo, as MP1 plays him (Board Changes: Boo)
 void mpu_mushrooms_set(s32 on) {
-    mpu_mushrooms = on & 3;
+    mpu_boo_own = on >> 31 & 1;
+    mpu_mushrooms = on >> 30 & 1 ? 4 : on & 3;
     mpu_mushrooms_word = on;
     sPoisoned = 0;
     sTurnLost = 0;
@@ -464,14 +469,14 @@ RECOMP_PATCH void func_800EBDAC_shared_board(void) {
         for (n = 0, j = 0; j < gTotalSpaces; j++) {
             s32 type = MBMasuGet(j)->space_type;
             if (is_mp1()) {
-                if (type == 6 && (sOnePlayerAll > 0 || mpu_mushrooms == 1 || mpu_mushrooms == 2) && is_mini_space(j)) type = 10;
+                if (type == 6 && (sOnePlayerAll > 0 || mpu_mushrooms == 1 || mpu_mushrooms == 2 || mpu_mushrooms == 4) && is_mini_space(j)) type = 10;
                 else if (type == 6 && mpu_mushrooms == 3 && is_mushroom_space(j)) type = 10;
             } else if (type == 8 || type == 11) {
                 type = 3; // (never drawn there: the numbers are MP1's added spaces')
             } else if (type == 6 && is_mini_space(j)) {
                 type = 11;
             } else if (type == 6 && is_mushroom_space(j)) {
-                type = 8;
+                type = mpu_mushrooms == 1 || mpu_mushrooms == 4 ? 8 : mpu_mushrooms == 3 ? 11 : 6; // (as they are used: the party's option)
             }
             if (j == sShopSpace) type = 8; // (another it doesn't use)
             if (j == sFakeSpace && board() == 0) type = 14;
@@ -755,6 +760,27 @@ static void mp2_chain_end(void) {
     mpu_board_log(3, at, 0);
 }
 
+// Luigi's Engine Room: the red gates are up (MP1's word is 1 as a game begins, and goes up by one as they change over).
+#define LUIGI_CROSSROAD 103 // (its red gates to the left and the right, a blue one ahead: MP1's func_800F7F78)
+static s16 sWords[4]; // (the board events' words, below)
+static s32 luigi_red(void) {
+    return (mpu_vm_on() ? mpu_vm_word1(2) : sWords[0]) & 1;
+}
+// Where a gate of Luigi's sends who comes to it now: the path, -1 on along his own, -2 there is no gate there.
+static s16 luigi_way(s16 space) {
+    s32 red;
+    if (board() != MP1_LUIGI) return -2;
+    red = luigi_red();
+    switch (space) {
+        case 107: return red ? -1 : 1;
+        case 104: return red ? 6 : 2;
+        case 106: return red ? -1 : 3;
+        case 111: return red ? 15 : 14;
+        case LUIGI_CROSSROAD: return red ? 7 : -1;
+    }
+    return -2;
+}
+
 // A junction: the arrows MP2 shows there, then on along the chain chosen (a computer player picks at random).
 static void mp2_junction(void) {
     const Mp2Junction* j = paths()->juncs;
@@ -766,6 +792,12 @@ static void mp2_junction(void) {
     for (; j->space >= 0 && j->space != at; j++) {}
     if (j->space < 0) {
         mpu_board_log(4, at, 0);
+        omDelPrcObj(NULL);
+        return;
+    }
+    if (luigi_way(at) >= 0) { // (both gates shut: straight on, and nobody is asked)
+        mpu_board_log(2, at, luigi_way(at));
+        MBMoveNextMasuSet(-1, luigi_way(at), 0);
         omDelPrcObj(NULL);
         return;
     }
@@ -977,8 +1009,9 @@ static s32 own_star(void) {
 }
 static void own_star_place(s16* star, s16* guide) {
     if (board() == MP1_YOSHI) {
-        *star = sWords[0] ? 76 : 74;
-        *guide = sWords[0] ? 59 : 58;
+        s32 swapped = mpu_vm_on() ? mpu_vm_word1(5) : sWords[0]; // (Toad and Bowser have changed islands)
+        *star = swapped ? 74 : 76; // (MP1's 0x800F7E24: on 74 Bowser waits until they have)
+        *guide = swapped ? 58 : 59;
     } else {
         *star = 60;
         *guide = 4;
@@ -1211,7 +1244,7 @@ static void star_of_seven(void) {
 // Mario Party's Boos (the board events that open its scene 0x65): MP3's Boo in their place, who asks for coins like
 // MP2's and MP3's (MP1's steals coins for nothing): { board, the space passed, where Boo stands }.
 static const s16 sMp1Boos[][3] = {
-    { MP1_DK, 129, 0x62 }, { MP1_DK, 10, 0x62 }, { MP1_YOSHI, 73, 0x3E }, { MP1_WARIO, 106, 0x55 }, { MP1_LUIGI, 105, 0x51 },
+    { MP1_DK, 129, 0x6F }, { MP1_DK, 10, 0x62 }, { MP1_YOSHI, 73, 0x3E }, { MP1_WARIO, 106, 0x55 }, { MP1_LUIGI, 105, 0x51 },
     { MP1_MARIO, 59, 1 }, { MP1_MAGMA, 68, 0x40 }, { MP1_ETERNAL, 86, 0 }, { -1, -1, -1 },
 };
 void MB1Ev_Teresa(void);
@@ -1220,7 +1253,7 @@ extern s16 D_8011D39C_ChillyWaters[];    // where Chilly Waters' Boo stands
 extern s16 D_8011D354_ChillyWaters[][2]; // ... and on the whole map
 extern Object* D_8011FB08_ChillyWaters;  // Boo, copied for the event
 
-static Object* sBooStanding; // at his place, but for his event
+static Object* sBooStanding[2]; // at his places, but for his event
 static s32 boo_at(s16 space) {
     s32 i;
     for (i = 0; sMp1Boos[i][0] >= 0; i++) {
@@ -1232,18 +1265,21 @@ static s32 boo_at(s16 space) {
 // Boo of the board: at his place on MP1's, out of sight on the others (MP2's own events have theirs; the Boo Bell's
 // scene copies this model).
 static void boo_create(void) {
-    s32 boo = boo_at(-1);
+    s32 boo = boo_at(-1), i;
     D_8011D39C_ChillyWaters[0] = boo >= 0 ? sMp1Boos[boo][2] : 0;
     D_8011D354_ChillyWaters[0][0] = D_8011D354_ChillyWaters[0][1] = -200;
     MB1_TeresaGuideCreateAll();
     D_8011FB08_ChillyWaters->coords.y = -20000.0f; // (hidden: the event's copies are made from it)
-    sBooStanding = NULL;
-    if (boo >= 0) {
-        sBooStanding = MBModelLinkCreate(D_8011FB08_ChillyWaters);
-        sBooStanding->coords = MBMasuGet(sMp1Boos[boo][2])->coords;
-        sBooStanding->coords.y += 10.0f;
-        sBooStanding->flags |= 2;
-        func_800D9A40_shared_board(sBooStanding);
+    sBooStanding[0] = sBooStanding[1] = NULL;
+    for (i = 0; boo >= 0 && !mpu_boo_own && i < 2 && sMp1Boos[boo + i][0] == board(); i++) { // (DK's has two; MP1's own the board itself makes)
+        // (his own model, not a copy of the event's: that one can fade, and what can isn't drawn behind a dice block)
+        Object* it = i == 0 ? MBModelCreate(0xA, NULL) : MBModelLinkCreate(sBooStanding[0]);
+        if (it == NULL) break;
+        it->velocity.x = 15.0f;
+        it->coords = MBMasuGet(sMp1Boos[boo + i][2])->coords;
+        it->flags |= 2;
+        it->scale.x = it->scale.y = it->scale.z = 0.5f; // (Mario Party's Boo is about a player's size)
+        sBooStanding[i] = it;
     }
 }
 
@@ -1261,13 +1297,27 @@ static void koopa_create(void) {
     MBMotionSet(koopa, -1, 2);
 }
 
+// Boo's event on each of MP3's boards, when MP1's comes in his place (Board Changes: Boo).
+s32 mpu_vm_boo_on(void);
+void mpu_vm_boo(void);
+static s32 mp3_boo(void (*fn)(void)) {
+    static const u32 sBoo[6] = { 0, 0x8010D9E4, 0x8010DF54, 0x8010DA1C, 0x8010D428, 0x8010F20C };
+    const s32 b = GwSystem.current_board_index;
+    if (board() != 0 || b < 0 || b > 5 || !mpu_vm_boo_on()) return 0;
+    return b == 0 ? fn == MB1Ev_Teresa : (u32)fn == sBoo[b];
+}
+
 static void event_pass(void) {
     if (GwSystem.current_player_index >= 4) return;
-    if (boo_at(MBMasuCurGet()) >= 0) {
+    if (boo_at(MBMasuCurGet()) >= 0 && !mpu_boo_own) {
         mpu_board_log(16, MBMasuCurGet(), 200);
-        if (sBooStanding != NULL) MBModelDispOff(sBooStanding);
+        Object* here = sBooStanding[boo_at(MBMasuCurGet()) - boo_at(-1)];
+        // (0x4000: the event's Boo stands there too and as big, us.toml's hook; without it he's on the player's next space)
+        D_8011D39C_ChillyWaters[0] = 0x4000 | sMp1Boos[boo_at(MBMasuCurGet())][2];
+        if (here != NULL) MBModelDispOff(here);
         MB1Ev_Teresa();
-        if (sBooStanding != NULL) func_800D9A40_shared_board(sBooStanding);
+        D_8011D39C_ChillyWaters[0] &= 0xFFF;
+        if (here != NULL) MBModelDispOn(here);
         return;
     }
     if (foreign_event(MBMasuCurGet(), 1)) D_80105288_shared_board |= 2;
@@ -1277,7 +1327,9 @@ static void event_pass(void) {
 // board 3, rolls again if halfWordBytes[3] says so: board 3 for that moment.
 static s16 sTypeKept = -1; // the landed space's own type, while it is a happening one for the event
 static s16 sDoorOpen;
+static s16 sRollAgain; // a mushroom's second roll comes: Debug Tests' event leaves who rolls where they are
 void mpu_boards_reset(void) { // as mpu_vm_reset
+    sRollAgain = 0;
     sFakeSpace = -1;
     sBowserWaits = 0;
     sDoorOpen = -1;
@@ -1305,49 +1357,221 @@ static void landing_over(void) {
     sTypeKept = -1;
 }
 
-static void mushroom_event(void) {
-    s32 cur = GwSystem.current_player_index;
-    s32 poison = rand8() & 1;
-    s16 group, picture;
-    void* file;
-    s32 i;
-
-    HuPrcSleep(8);
-    group = HuSprGrpCreate(1, 5);
-    file = DataRead(D_8010197C_shared_board[poison ? 2 : 0]); // MP3's mushroom and poison mushroom items' pictures
-    picture = func_80055810_main(file);
-    DataClose(file);
-    func_80055024_main(group, 0, picture, 0);
-    HuSprPriSet(group, 0, 0xA);
-    func_800550F4_main(group, 0, 0);
-    HuSprAttrSet(group, 0, 0x180C);
-    func_80054904_main(group, 0, 0xA0, 0x5A);
-    func_80055458_main(group, 0, 0);
-    HuAudFXPlay(0x10);
-    for (i = 0; i < 10; i++) {
-        func_80055458_main(group, 0, i * 25);
+// MP1's mushroom block (its 0x80041A38, 0x80040D9C, 0x8003F400, 0x800413B0, 0x8003FEFC and 0x8003FA5C): it grows over the
+// player's head as it turns, floats there while its faces change from the one mushroom to the other, is hit with a jump,
+// bursts, and the mushroom that was in it (a poisonous one in three) swings in its place. MP1's own model and pictures, in
+// MP3's measures (a tenth of MP1's, as MP3's own dice); its sounds are MP1's on its boards, MP3's dice's on the others.
+#define BLOCK_FILE(id) ((id) + 0x02000000) // (MP1_FILES, ultimate_vm.c)
+#define BLOCK_SIZE 0.1f
+#define BLOCK_OVER 25.0f
+s16 Hu3DModelCreate(u8* data, u32 how);
+void Hu3DModelPosSet(s16 model, f32 x, f32 y, f32 z);
+void Hu3DModelRotSet(s16 model, f32 x, f32 y, f32 z);
+void Hu3DModelScaleSet(s16 model, f32 x, f32 y, f32 z);
+void func_8001ACDC_main(s16 model);
+void func_8001C2FC_main(s16 model, s32 a, s32 b);
+s32 func_8001C954_main(s16 model);
+void func_8001D558_main(s16 model, f32 small, f32 far, s32 way);
+void func_80033430_main(s16 anim);
+s32 mpu_block_faces(void* form, void* faces, s32 at, char* name) asm("HmfAnimCreate");
+s32 vm_sound(s16 n);
+s32 vm_sound_player(s16 n, s16 player);
+void vm_sound_stop(s16 held);
+Process* func_800E210C_shared_board(s32 kind, s32 y, s32 on);
+void MBHelpWinKill(Process* window);
+void MBPlayerMotionWait(s32 player);
+void func_800F2388_shared_board(s32 player, s16 motion, s16 at, s16 frames, u16 how);
+static struct {
+    s16 model, faces, group, picture, hum;
+    void* data;
+    s32 state;    // 0 it grows, 1 floats, 2 bursts, 3 gone
+    s32 count;    // half the wave's angle
+    f32 wave, turn, small, far;
+    f32 swing, swing_at; // the mushroom's
+    s32 player;
+} sBlock;
+static s32 block_sound(s16 mp1, s16 mp3) {
+    return is_mp1() ? vm_sound(mp1) : HuAudFXPlay(mp3);
+}
+static void block_gone(void) {
+    if (sBlock.model < 0) return;
+    func_8001ACDC_main(sBlock.model);
+    func_80033430_main(sBlock.faces);
+    DataClose(sBlock.data);
+    sBlock.model = -1;
+    sBlock.state = 3;
+}
+static void block_step(void) {
+    const Vec* at = &GwPlayer[sBlock.player].player_obj->coords;
+    f32 size = BLOCK_SIZE, y = at->y + BLOCK_OVER;
+    if (sBlock.model >= 0) {
+        if (sBlock.state == 0) {
+            size += BLOCK_SIZE * sBlock.wave * sindf(sBlock.count * 2);
+            sBlock.turn += 22.5f;
+            sBlock.count = (sBlock.count + 25) % 180;
+            sBlock.wave -= 0.05f;
+            if (sBlock.wave <= 0.001f) {
+                size = BLOCK_SIZE;
+                sBlock.count = 0;
+                sBlock.state = 1;
+                sBlock.hum = block_sound(0x4F, 0x100);
+            }
+        } else if (sBlock.state == 1) {
+            y += 10.0f * BLOCK_SIZE * sindf(sBlock.count * 2);
+            sBlock.count = (sBlock.count + 5) % 180;
+        }
+        if (sBlock.state < 2) {
+            Hu3DModelPosSet(sBlock.model, at->x, y, at->z);
+            Hu3DModelRotSet(sBlock.model, 0.0f, sBlock.turn, 0.0f);
+            Hu3DModelScaleSet(sBlock.model, size, size, size);
+        } else {
+            *(f32*)0x800A0A7C = sBlock.wave; // (how far its pieces have turned)
+            func_8001C2FC_main(sBlock.model, 0x22000, 0x20000);
+            func_8001D558_main(sBlock.model, sBlock.small, sBlock.far, 2);
+            sBlock.wave += 39.0f;
+            sBlock.small += 0.05f;
+            sBlock.far += (10.0f - sBlock.far) / 30.0f;
+            if (sBlock.small > 1.0f) block_gone();
+        }
+    }
+    if (sBlock.group >= 0) {
+        Vec over = *at;
+        f32 on[2];
+        const f32 scale = 1.0f + sBlock.swing * sindf(sBlock.swing_at);
+        if (sBlock.swing > 0.0f && (sBlock.swing_at += 20.0f) >= 360.0f) {
+            sBlock.swing_at -= 360.0f;
+            sBlock.swing -= 0.05f;
+            if (sBlock.swing < 0.001f) sBlock.swing = 0.0f;
+        }
+        over.y += BLOCK_OVER;
+        MBCamera3Dto2D(&over, on);
+        if (on[1] < 28.0f) on[1] = 28.0f; // (whole, at the board's upper edge too)
+        HuSprScaleSet(sBlock.group, 0, scale, scale);
+        func_80054904_main(sBlock.group, 0, on[0], on[1]);
+    }
+}
+static void block_process(void) {
+    while (1) {
+        block_step();
         HuPrcVSleep();
     }
-    func_80055458_main(group, 0, 0x100);
-    HuPrcSleep(10);
+}
+static Process* block_make(s32 player) {
+    sBlock.player = player;
+    sBlock.group = -1;
+    sBlock.model = Hu3DModelCreate(DataRead(BLOCK_FILE(0xA0002)), 0x6A9);
+    func_8001C8A8_main(sBlock.model, 1);
+    Hu3DModelScaleSet(sBlock.model, 0.0f, 0.0f, 0.0f);
+    func_8001C2FC_main(sBlock.model, 0x20000, 0x20000);
+    sBlock.data = DataRead(BLOCK_FILE(0xA000A));
+    sBlock.faces = mpu_block_faces(*(void**)(*(u32*)0x800D03F8 + sBlock.model * 0xC0 + 0x64), sBlock.data, 0, "starxi_DEF");
+    func_8001C448_main(sBlock.model);
+    func_8001C954_main(sBlock.model);
+    sBlock.state = 0;
+    sBlock.count = 0x87;
+    sBlock.wave = 1.0f;
+    sBlock.turn = -90.0f;
+    sBlock.small = 0.0f;
+    sBlock.far = 1.0f;
+    sBlock.hum = -1;
+    block_step();
+    block_sound(0x6A, 0x10E);
+    return omAddPrcObj(block_process, 0x1000, 0, 0);
+}
+static void block_hit(s32 poison) {
+    void* file = DataRead(BLOCK_FILE(poison ? 0xA000D : 0xA000C));
+    sBlock.state = 2;
+    if (sBlock.hum >= 0) {
+        if (is_mp1()) vm_sound_stop(sBlock.hum);
+        else HuAudFXStop(sBlock.hum);
+        sBlock.hum = -1;
+    }
+    sBlock.wave = 0.0f;
+    sBlock.swing = 1.0f;
+    sBlock.swing_at = 270.0f;
+    sBlock.picture = func_80055810_main(file);
+    DataClose(file);
+    sBlock.group = HuSprGrpCreate(1, 5);
+    func_80055024_main(sBlock.group, 0, sBlock.picture, 0);
+    HuSprPriSet(sBlock.group, 0, 0x4000);
+    HuSprAttrSet(sBlock.group, 0, 0x1000);
+    func_800550F4_main(sBlock.group, 0, 1);
+    HuSprScaleSet(sBlock.group, 0, 0.0f, 0.0f);
+    if (poison) MBPlayerVibrate(sBlock.player, 6);
+    block_sound(poison ? 0x100 : 0xFF, 0x103);
+}
+static void block_over(Process* process) {
+    omDelPrcObj(process);
+    block_gone();
+    if (sBlock.group >= 0) {
+        HuSprGrpKill(sBlock.group);
+        HuSprKill(sBlock.picture);
+        sBlock.group = -1;
+    }
+}
+static void block_voice(s32 good) {
+    const s32 cur = GwSystem.current_player_index;
+    if (is_mp1()) vm_sound_player(good ? 0x451 : 0x44A, cur);
+    else func_8004ACE0_main(good ? 0x274 : 0x262, cur);
+}
+static void mushroom_event(void) {
+    s32 cur = GwSystem.current_player_index;
+    s32 poison = rand8() % 3 == 0;
+    Process *block, *help;
+
+    if (mpu_mushrooms == 4 && MBItemFindEmpty(cur) == -1) {
+        HuPrcSleep(8);
+        MBDlgResultWinExec(0x3C00); // (no room: MP3's words at an item space)
+        landing_over();
+        omDelPrcObj(NULL);
+    }
+    HuPrcSleep(30);
+    help = func_800E210C_shared_board(2, 0xA0, 1);
+    block = block_make(cur);
+    HuPrcSleep(20);
+    while (!(GwPlayer[cur].stat & PLAYER_IS_CPU) && !(D_800D5558_main[GwPlayer[cur].pad] & 0x8000)) HuPrcVSleep();
+    MBPlayerMotionSet(cur, 2, 0);
+    GwPlayer[cur].player_obj->velocity.y = 20.0f * BLOCK_SIZE;
+    GwPlayer[cur].player_obj->velocity.z = -3.0f * BLOCK_SIZE;
+    HuPrcSleep(5);
+    block_hit(poison);
+    func_800F2388_shared_board(cur, -1, 0, 10, 2);
+    HuPrcSleep(21);
+    MBHelpWinKill(help);
     mpu_board_log(22, cur, poison);
-    if (poison) {
-        MBPlayerVibrate(-1, 3);
-        MBDlgWinInsertCreate(-1, (s32)"\x0b" "A \x03\x0f" "Poisonous Mushroom\x16\x19\xc2\nYou lose your next turn\x85\xff", 0, 0, 0, 0, 0);
+    if (mpu_mushrooms == 4) { // to keep: MP3's item of the same name
+        GwPlayer[cur].itemNo[MBItemFindEmpty(cur)] = poison ? 2 : 0;
+        if (!poison) {
+            func_800F2388_shared_board(-1, 5, 0, 6, 0);
+            HuPrcSleep(12);
+            block_voice(1);
+        }
+        MBDlgWinInsertCreate(-1, (s32)(poison ? "\x0b" "You got a \x03\x0f" "Poison Mushroom\x16\x19\xc2\xff" : "\x0b" "You got a \x06\x0f" "Mushroom\x16\x19\xc2\xff"), 0, 0, 0, 0, 0);
+    } else if (poison) {
+        MBDlgWinInsertCreate(-1, (s32)"\x0b" "You picked a \x03\x0f" "Poisonous Mushroom\x16\x19\xc2\xff", 0, 0, 0, 0, 0);
         sPoisoned |= 1 << cur;
     } else {
-        MBPlayerMotionSet(-1, 5, 0);
-        func_8004ACE0_main(0x274, cur);
-        MBDlgWinInsertCreate(-1, (s32)"\x0b" "A \x06\x0f" "Mushroom\x16\x19\xc2\nYou can roll again\xc2\xff", 0, 0, 0, 0, 0);
+        func_800F2388_shared_board(-1, 5, 0, 6, 0);
+        HuPrcSleep(12);
+        block_voice(1);
+        MBPlayerMotionWait(-1);
     }
-    func_800EC9DC_shared_board();
-    MBDlgWinClose();
-    MBDlgWinKill();
+    if (poison || mpu_mushrooms == 4) {
+        func_800EC9DC_shared_board();
+        MBDlgWinClose();
+        MBDlgWinKill();
+    }
+    if (poison && mpu_mushrooms != 4) {
+        func_800F2388_shared_board(-1, 3, 0, 6, 0);
+        HuPrcSleep(9);
+        block_voice(0);
+    }
+    block_over(block);
+    if (poison && mpu_mushrooms != 4) HuPrcSleep(40);
     MBPlayerMotionSet(-1, -1, 2);
-    HuSprGrpKill(group);
-    HuSprKill(picture);
     landing_over();
-    if (!poison) {
+    if (!poison && mpu_mushrooms != 4) {
+        sRollAgain = 1;
         sBoardWas = GwSystem.current_board_index;
         sWordWas = GwSystem.boardData.halfWordBytes[3];
         GwSystem.current_board_index = 3;
@@ -1379,6 +1603,24 @@ static void minigame_event(void) {
     mpu_wheel_all = 0;
     D_80101170_shared_board[3] = items;
     landing_over();
+    if (MBPlayerComCheck(-1) != 0 && GwSystem.show_com_minigames != 0 && mpu_wheel_alone()) { // a computer alone in it, and those are hidden: as MP3 does its own
+        static const u8 chance[4] = { 40, 60, 80, 90 };
+        s32 won = MBRandCheck100(chance[GwPlayer[cur].cpu_difficulty & 3]) ? 10 : -5;
+        if (GwPlayer[cur].coin + won < 0) won = -GwPlayer[cur].coin;
+        mpu_board_log(24, cur, 1000 + won);
+        WipeCreateOut(9, 0x10);
+        HuPrcSleep(0x11 + 5);
+        WipeCreateIn(9, 0x10);
+        HuPrcSleep(0x11);
+        if (won != 0) {
+            MBCoinChangeCreate(cur, won);
+            MBCoinTakeCreate(cur, won);
+            MBPlayerMotionSet(-1, won > 0 ? 5 : 4, 0);
+            HuPrcSleep(50);
+            MBPlayerMotionSet(-1, -1, 2);
+        }
+        omDelPrcObj(NULL);
+    }
     mpu_wheel_all_groups(cur);
     mpu_board_log(24, cur, GwSystem.minigame_index);
     mbGameMode = 7;
@@ -1433,12 +1675,12 @@ RECOMP_PATCH void MBPlayerMasuColorSet(s16 playerNo, s16 spaceType) {
             return;
         }
         if (spaceType == 6 && ((is_mini_space(at) && (sOnePlayerAll > 0 || (sOnePlayerAll == 0 && !is_mp1()))) ||
-                               (is_mp1() && mpu_mushrooms == 3 && is_mushroom_space(at)))) {
+                               (mpu_mushrooms == 3 && is_mushroom_space(at)))) {
             landing_is(minigame_event);
             sTypeKept = 6;
             MBMasuTypeSet(at, 4);
-        } else if (spaceType == 6 && (mpu_mushrooms || !is_mp1()) && is_mushroom_space(at)) {
-            landing_is(is_mp1() && mpu_mushrooms == 2 ? shop_event : mushroom_event);
+        } else if (spaceType == 6 && mpu_mushrooms && is_mushroom_space(at)) {
+            landing_is(mpu_mushrooms == 2 ? shop_event : mushroom_event);
             sTypeKept = 6;
             MBMasuTypeSet(at, 4);
         }
@@ -1484,6 +1726,7 @@ static const struct { s8 board; s16 event; s16 at[3]; } sTestOthers[] = {
     { 1, 61, { -1 } }, { 1, 53, { -1 } }, { 1, 174, { -1 } }, { 1, 176, { -1 } }, { 1, 178, { -1 } },
     { 2, 9, { 12, 14, 60 } }, { 2, 25, { 24, 43, 46 } }, { 3, 1, { 101, 8, 91 } }, { 3, 13, { 101, 8, 91 } },
     { 4, 95, { 62, 66, 58 } }, { 4, 10, { 12, 98, 65 } }, { 4, 30, { 40, 36, 33 } },
+    { MP1_DK, 47, { 51, 34, 22 } }, // (the boulder)
     { 6, 900, { 38, 31, 55 } }, { 6, 901, { 62, 6, 88 } }, { 6, 902, { 62, 10, 31 } }, { 6, 903, { 42, 47, 24 } }, { 6, 904, { 42, 18, 29 } },
 };
 static const u8 sTrack[3][3] = { { 56, 58, 63 }, { 70, 74, 78 }, { 88, 93, 97 } }; // (by where the train stands)
@@ -1566,6 +1809,10 @@ static s32 event_test(s32 playerNo) {
     s32 lab[20], want, tries;
     s16 l, i;
     sEventTest = 0;
+    if (sRollAgain) {
+        sRollAgain = 0;
+        return 0;
+    }
     if (board() == 0 && playerNo < 4 && mpu_lab_get(lab) && (lab[18] == 998 || lab[18] == 999)) { // MP3's boards: the star's place, or the false one's
         if (lab[18] == 998 && sFakeSpace < 0) { // (nobody has multiplied them yet: one at another of the star's places)
             const s16 (*stars)[2] = paths()->stars;
@@ -1609,6 +1856,12 @@ static s32 event_test(s32 playerNo) {
     if (board() == 3 && want / 10000 == 3) { // Big Boo's dearer offer: the coins for it, and stars for him to take
         s32 k;
         if (GwPlayer[playerNo].coin < 200) GwPlayer[playerNo].coin = 200;
+        for (k = 0; k < 4; k++) {
+            if (k != playerNo && GwPlayer[k].star < 1) GwPlayer[k].star = 1;
+        }
+    }
+    if (board() == 8 && want == 22) { // Peach's seeds: a star for each of the others, for the plant to take
+        s32 k;
         for (k = 0; k < 4; k++) {
             if (k != playerNo && GwPlayer[k].star < 1) GwPlayer[k].star = 1;
         }
@@ -1744,13 +1997,7 @@ static void luigi_round(void) {
 // Where a path of Luigi's ends at a door, the door says which way on (the four events at MP1's func_800F8138).
 static void luigi_door(void) {
     GW_PLAYER* p = MBPlayerGet(GwSystem.current_player_index);
-    s32 red = sWords[0] & 1, to = -1;
-    switch (MBMasuCurGet()) {
-        case 107: to = red ? -1 : 1; break;
-        case 104: to = red ? 6 : 2; break;
-        case 106: to = red ? -1 : 3; break;
-        case 111: to = red ? 15 : 14; break;
-    }
+    s32 to = luigi_way(MBMasuCurGet());
     if (to >= 0) {
         p->nlink = to;
         p->nidx = 0;
@@ -1818,15 +2065,22 @@ static s32 chain_place(s16 space, s16* link, s16* idx) {
 }
 
 // The next place on the paths; a junction's way at random. 0 where there is none.
+static s32 locked_gate(s16 space, void* fn);
 static s32 sFirstWay; // (tests: always a junction's first way)
 static s32 path_next(s16* link, s16* idx) {
     const s16 (*e)[4] = paths()->ends;
     const Mp2Junction* j = paths()->juncs;
-    s16 at = MBMasuLinkMasuIdGet(*link, *idx);
+    s16 at = MBMasuLinkMasuIdGet(*link, *idx), gate = luigi_way(at);
     s32 k;
+    if (gate >= 0) {
+        *link = gate;
+        *idx = 0;
+        return 1;
+    }
     for (; j->space >= 0; j++) {
         if (j->space == at) {
             k = sFirstWay ? 0 : rand8() % j->n;
+            if (GwSystem.current_player_index == 4 && j->n > 1 && locked_gate(at, mp2_junction)) k = 1 + rand8() % (j->n - 1); // (Bowser has no Skeleton Key)
             *link = j->chain[k];
             *idx = j->idx[k];
             return 1;
@@ -1948,6 +2202,12 @@ static s32 own_make(void) {
 static void panels_wait(void) {
     while (func_800F5278_shared_board() != 0) HuPrcVSleep();
 }
+const s16 mpu_bomb_way[4][2] = { { 56, 35 }, { -104, 35 }, { 56, -133 }, { -104, -133 } }; // from each panel, in MP2
+// Where it ends, right above him in the middle of the screen: an item's place is told from its panel's (56, 19).
+f32 mpu_bomb_end(s32 player, s32 y) {
+    const f32* panel = (const f32*)(0x801057E0 + player * 0x6C);
+    return y ? 76.0f - (panel[5] + 19.0f) : 160.0f - (panel[4] + 56.0f);
+}
 static void own_comes(s32 holder, s32 slot) {
     GW_PLAYER* b = &GwPlayer[4];
     Vec dir;
@@ -1955,7 +2215,6 @@ static void own_comes(s32 holder, s32 slot) {
     HuPrcChildLink(HuPrcCurrentGet(), MBCameraZoomMotStart(1.3f));
     HuPrcChildWait();
     if (holder >= 0) { // the bomb goes from its owner's panel to Baby Bowser
-        static const s16 way[4][2] = { { 56, 35 }, { -104, 35 }, { 56, -133 }, { -104, -133 } };
         f32 x, y;
         MBStatusDispMoveSet(0x19);
         panels_wait();
@@ -1968,7 +2227,7 @@ static void own_comes(s32 holder, s32 slot) {
         mpu_sfx2(0x375, NULL);
         func_800F6848_shared_board(holder, slot, &x, &y);
         for (i = 1; i <= 30; i++) {
-            MBStatusItemPosSet(holder, slot, x + way[holder][0] * i / 30, y + way[holder][1] * i / 30);
+            MBStatusItemPosSet(holder, slot, x + (mpu_bomb_end(holder, 0) - x) * i / 30, y + (mpu_bomb_end(holder, 1) - y) * i / 30);
             HuPrcVSleep();
         }
         HuPrcSleep(20);
@@ -2093,6 +2352,17 @@ static void bomb_victims(s16 link, s16 idx) {
         } while (n == 2 && k == 2);
     }
 }
+// MP3 has a player's dice 25 over the feet, which is inside Bowser: over his head while he throws them.
+extern f32 D_80105708_shared_board;
+#define BOWSER_DICE 60.0f
+static s8 sBowserDice;
+static void bowser_dice(void) {
+    while (sBowserDice) {
+        D_80105708_shared_board = BOWSER_DICE;
+        HuPrcVSleep();
+    }
+    omDelPrcObj(NULL);
+}
 static s32 bowser_turn(s32 holder, s32 slot) {
     static const u8 pace[] = { 5, 10, 15 };
     GW_PLAYER* b = &GwPlayer[BOWSER];
@@ -2135,6 +2405,8 @@ static s32 bowser_turn(s32 holder, s32 slot) {
     bowser_scene(10, holder, slot);
 
     HuPrcChildLink(HuPrcCurrentGet(), MBCameraZoomMotStart(1.3f));
+    sBowserDice = 1;
+    omAddPrcObj(bowser_dice, 0x1002, 0, 0);
     dice = func_800DD6C4_shared_board(BOWSER);
     HuPrcChildWait();
     HuPrcSleep(1);
@@ -2181,6 +2453,8 @@ static s32 bowser_turn(s32 holder, s32 slot) {
         MBKSuitMotionSet(0, 2);
     }
     mbWalkNum = 0;
+    sBowserDice = 0;
+    D_80105708_shared_board = 25.0f;
     sFirstWay = 0;
     MBKSuitMotionSet(-1, 2);
     HuPrcSleep(8);
@@ -2429,6 +2703,7 @@ static s32 new_spaces(s32 events) {
 }
 
 // MP2's space types as MP3's, its stars and Toad's spots, and its path events.
+static const s16 sTrays[6][3] = { { 151, 150 }, { 101, 103 }, { 133, 132 }, { 124, 123 }, { 90, 91 }, { 118, 121, 119 } }; // (the banks' coins)
 static void mp2_spaces(void) {
     const Mp2BoardPaths* b = paths();
     s32 i, j, n = 0, k = 0;
@@ -2532,18 +2807,13 @@ static void mp2_spaces(void) {
         sEvents[k].space_index = b->banks[i][0];
         sEvents[k].event_list = sBankList;
         k++;
-        if (i < 2) {
-            D_8011D3A0_ChillyWaters[i] = b->banks[i][1];  // coin pile at the bank's spot
-        }
     }
     for (i = 0; b->shops[i][0] >= 0 && k < MAX_EVENTS; i++) {
         sEvents[k].space_index = b->shops[i][0];
         sEvents[k].event_list = sShopList;
         k++;
     }
-    if (b->banks[0][0] >= 0 && b->banks[1][0] < 0) {
-        D_8011D3A0_ChillyWaters[1] = b->banks[0][1];
-    }
+    if (!is_mp1()) for (i = 0; i < 2; i++) D_8011D3A0_ChillyWaters[i] = sTrays[board() - 1][i];
     for (i = 0; b->events != NULL && b->events[i][0] >= 0 && k < MAX_EVENTS; i++) {
         sEvents[k].space_index = b->events[i][0];
         sEvents[k].event_list = b->events[i][1] == 3 ? sLandList : sPassList;
@@ -2628,6 +2898,46 @@ RECOMP_PATCH void MB1_StarGuideCreate(s16 n) {
     if (board() > 0) MBModelDispOff(o);
 }
 
+// The coins on the tray beside each bank, one for every ten in it (at most five): MP2's own spaces for them, Bowser
+// Land's third bank's too, which MP3's boards have no pile for.
+extern Object* mb1_BankCoinMdl[10];
+extern Object* mb1_BankCoinBaseMdl;
+extern Vec D_8011D3A4_ChillyWaters[5];
+extern Vec D_8011D3E0_ChillyWaters[];
+void MB1_BankCoinCreate(s16 n);
+void MB1_BankCoinHide(void);
+static Object* sTray3[5];
+RECOMP_PATCH void MB1_BankCoinHide(void) {
+    s32 count = (GwSystem.bank_coins + 9) / 10, i;
+    for (i = 0; i < 10; i++) {
+        if (i % 5 < count) MBModelDispOn(mb1_BankCoinMdl[i]); else MBModelDispOff(mb1_BankCoinMdl[i]);
+    }
+    if (board() != 6) return;
+    for (i = 0; i < 5; i++) {
+        if (sTray3[i] == NULL) continue;
+        if (i < count) MBModelDispOn(sTray3[i]); else MBModelDispOff(sTray3[i]);
+    }
+}
+RECOMP_PATCH void MB1_BankCoinCreateAll(void) {
+    s32 i;
+    mb1_BankCoinBaseMdl = NULL;
+    for (i = 0; i < 10; i++) {
+        mb1_BankCoinMdl[i] = NULL;
+        MB1_BankCoinCreate(i);
+    }
+    for (i = 0; i < 5; i++) {
+        Object* coin;
+        sTray3[i] = NULL;
+        if (board() != 6 || (coin = MBModelLinkCreate(mb1_BankCoinBaseMdl)) == NULL) continue;
+        sTray3[i] = coin;
+        coin->flags |= 2;
+        HuVecAdd(&MBMasuGet(sTrays[5][2])->coords, &D_8011D3A4_ChillyWaters[i], &coin->coords);
+        coin->omObj1->rot.x = D_8011D3E0_ChillyWaters[i].x;
+        coin->omObj1->rot.z = D_8011D3E0_ChillyWaters[i].z;
+    }
+    MB1_BankCoinHide();
+}
+
 RECOMP_PATCH void MB1_ObjectSetup(void) {
     Vec sp10;
     SpaceData* space;
@@ -2638,14 +2948,13 @@ RECOMP_PATCH void MB1_ObjectSetup(void) {
     HmfLightColorSet(1, 0xFF, 0xFF, 0xFF);
     HmfLightColorSet(2, 0xC8, 0xC8, 0xC8);
     MBObjectSetup(3, 0x23A, 5, 0);
+    { // (Debug Tests' event: the bank has coins from the start)
+        s32 lab[20];
+        if (mpu_lab_get(lab) && lab[18] != 0 && GwSystem.current_turn <= 1 && GwSystem.bank_coins == 0) GwSystem.bank_coins = 35;
+    }
     if (board() > 0) {
         mp2_spaces();
-        if (!is_mp1()) {  // MP3's coin piles, which MP2's banks don't have: made for the Koopa Card's scene, out of sight
-            extern Object* mb1_BankCoinMdl[10];
-            s32 k;
-            MB1_BankCoinCreateAll();
-            for (k = 0; k < 10; k++) mb1_BankCoinMdl[k]->coords.y = -20000.0f;
-        }
+        if (!is_mp1()) MB1_BankCoinCreateAll(); // the coins on the tray painted beside each bank: MP2 has them too (Pirate Land's 0x801066CC)
         MBMasuBlockTblExtSet(sBlockExt);
         MBMasuBlockTblSet(sBlockTbl);
     } else {
@@ -2735,12 +3044,13 @@ RECOMP_PATCH void MB1_ObjectSetup(void) {
 
 void MBMapScrollExec(s32);
 s32 WipeStatGet(void);
+s32 mpu_vm_boo_map(void);
 // The board for its map alone ("See Map" in a scene of MP1's: ultimate_vm.c vm_see_map), then back.
 RECOMP_PATCH void MB1_BoardReload(void) {
     Hu3DCamInit(1);
     MB1_ObjectSetup();
-    if (board() > 0 && is_mp1() && mpu_vm_board(3)) {
-        eternal_stars();
+    if (board() > 0 && mpu_vm_board(3)) {
+        if (is_mp1()) eternal_stars();
     } else {
         MBStart(1);
     }
@@ -2748,10 +3058,12 @@ RECOMP_PATCH void MB1_BoardReload(void) {
 }
 // (what MBStart(1) starts)
 RECOMP_PATCH void func_800FF0F8_shared_board_00112D18(void) {
+    const s32 boo = mpu_vm_boo_map();
     HuPrcVSleep();
-    if (board() > 0) while (WipeStatGet() != 0) HuPrcVSleep();
+    if (board() == 0 && boo) WipeCreateIn(0xFF, 0x10);
+    if (board() > 0 || boo) while (WipeStatGet() != 0) HuPrcVSleep();
     MBMapScrollExec(GwPlayer[GwSystem.current_player_index].pad);
-    if (board() > 0) {
+    if (board() > 0 || boo) {
         WipeCreateOut(0xFF, 0x10);
         while (WipeStatGet() != 0) HuPrcVSleep();
     }
@@ -2841,7 +3153,7 @@ RECOMP_PATCH s16 MBMasuCurGet(void) {
 // A locked gate on the way: MP2's own code asks for the Skeleton Key there, and without one goes past (a plain junction's
 // arrows let everybody through).
 static s32 locked_gate(s16 space, void* fn) {
-    static const u8 gates[6][2] = { { 169, 170 }, { 255, 255 }, { 3, 20 }, { 1, 4 }, { 107, 110 }, { 132, 148 } };
+    static const u8 gates[6][2] = { { 169, 170 }, { 119, 121 }, { 3, 20 }, { 1, 4 }, { 107, 110 }, { 132, 148 } };
     return fn == mp2_junction && board() >= 1 && board() <= 6 && (space == gates[board() - 1][0] || space == gates[board() - 1][1]);
 }
 
@@ -2893,10 +3205,15 @@ static s32 back_ways(s16 link, s16 idx, s16 from, BackWay* w) {
     s16 at = path_at(link, idx), l, i;
     s32 n = 0, k;
     n = way_add(w, n, link, idx - 1, at, from, 0);
+    for (l = 103; idx == 0 && board() == MP1_LUIGI && l <= 111; l++) { // (Luigi's gates, as they are now)
+        if (luigi_way(l) == link) n = way_add_end(w, n, l, -1, at, from);
+    }
     for (; (*e)[0] >= 0; e++) {
+        if (luigi_way((*e)[0]) != -2) continue;
         if ((*e)[1] == link && (*e)[2] == idx) n = way_add_end(w, n, (*e)[0], (*e)[3], at, from);
     }
     for (j = paths()->juncs; j->space >= 0; j++) {
+        if (luigi_way(j->space) >= 0) continue;
         for (k = 0; k < j->n; k++) {
             if (j->chain[k] == link && j->idx[k] == idx) n = way_add_end(w, n, j->space, -1, at, from);
         }
@@ -2922,6 +3239,7 @@ static s32 way_leads(BackWay way, s16 from) {
 }
 static const Mp2Junction* crossroad(s16 space) {
     const Mp2Junction* j = paths()->juncs;
+    if (luigi_way(space) >= 0) return NULL; // (shut on both sides)
     for (; j->space >= 0; j++) if (j->space == space) return j;
     return NULL;
 }
@@ -2929,7 +3247,7 @@ static s32 path_only(s16 space) { // a path's end or a crossroad: what is there 
     const s16 (*e)[4] = paths()->ends;
     s32 i;
     for (; (*e)[0] >= 0; e++) if ((*e)[0] == space) return 1;
-    for (i = 0; board() == MP1_LUIGI && i < 4; i++) if (sDoors[i] == space) return 1;
+    if (luigi_way(space) != -2) return 1;
     for (i = 0; board() == MP1_DK && i < 6; i++) if (sThwomps[i] == space) return 1;
     return crossroad(space) != NULL;
 }
@@ -3207,7 +3525,7 @@ static void fake_event(void) {
             HuPrcVSleep();
         }
         HuPrcSleep(10);
-        bowser_says(SPEAKER_BABY, "\x0bWah hah hah\xc2 Fooled you\xc2\nThere\\s no \x07Star\x19 here\x82 but\nthanks for the \x03" "20 Coins\xc2\x19\xff", 0, 0);
+        bowser_says(SPEAKER_BABY, "\x0b\x1a\x1a\x1a\x1aWah hah hah\xc2 Fooled you\xc2\n\x1a\x1a\x1a\x1aThere\\s no \x07Star\x19 here\x82 but\n\x1a\x1a\x1a\x1athanks for the \x03" "20 Coins\xc2\x19\xff", 0, 0);
         for (i = 12; i >= 0; i--) {
             baby->scale.x = baby->scale.y = baby->scale.z = i / 12.0f;
             HuPrcVSleep();
@@ -3455,7 +3773,7 @@ static s32 masu_event_call(s16 arg0, s16 arg1) {
             }
         }
     }
-    if (!day_done && mpu_vm_on() && !(arg1 == 1 && boo_at(arg0) >= 0) && mpu_vm_event(arg0, arg1, 0)) {
+    if (!day_done && mpu_vm_on() && !(arg1 == 1 && boo_at(arg0) >= 0 && !mpu_boo_own) && mpu_vm_event(arg0, arg1, 0)) {
         event_list_entry* e;
         s32 own = 0;
         for (e = entry; e != NULL && e->activation_type != 0; e++) own |= e->activation_type == arg1 && !was_foreign(e->event_fn) && !locked_gate(arg0, e->event_fn) && (arg1 != 1 || e->event_fn != MB1Ev_StarMasu);
@@ -3469,7 +3787,9 @@ static s32 masu_event_call(s16 arg0, s16 arg1) {
         while (entry->activation_type != 0) {
             if (entry->activation_type == arg1 && !(day_done && entry->event_fn == horror_round)) {
                 D_80105288_shared_board = 0;
-                switch (entry->execution_type) {
+                if (arg1 == 1 && mp3_boo(entry->event_fn)) {
+                    mpu_vm_boo();
+                } else switch (entry->execution_type) {
                     case 1:
                         entry->event_fn();
                         break;

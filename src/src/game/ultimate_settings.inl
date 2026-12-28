@@ -23,6 +23,8 @@ namespace settings {
     Element* pages[PageCount] = {};
     Element* tab_row = nullptr;
     Button* tabs[PageCount] = {};
+    Button* title_tabs[2] = {}; // Game ROMs, Menu Music: over the title, from its Options
+    bool from_options = false;
     Button* first[PageCount] = {};
     Button* leave_b = nullptr;
     int now = Pause, came_from = -1, asked_from = Pause; // came_from: the page it was opened at (its Back closes)
@@ -544,7 +546,7 @@ namespace settings {
         if (waiting) return;
         if (now == Assign) { ra::stop(); show(Controls); }
         else if (now == Ask) ask_over();
-        else if (now == Pause || now == came_from) close();
+        else if (now == Pause || now == came_from || (from_options && now >= Controls && now <= Sound)) close();
         else show(Pause);
     }
     // Everything in it: the keys that go back, and what is looked at every frame.
@@ -559,7 +561,9 @@ namespace settings {
                 Skin skin;
                 if (a == MenuAction::Back || a == MenuAction::Toggle) back();
                 else if ((a == MenuAction::TabLeft || a == MenuAction::TabRight) && now >= Controls && now <= Sound) {
-                    show(Controls + (now - Controls + (a == MenuAction::TabLeft ? 2 : 1)) % 3);
+                    const int to = now + (a == MenuAction::TabLeft ? -1 : 1);
+                    if (from_options && (to < Controls || to > Sound)) { close(); mpu_title_options(to < Controls ? 1 : 0); }
+                    else show(Controls + (to - Controls + 3) % 3);
                 }
             } else if (e.type == EventType::Update) {
                 Skin skin;
@@ -630,6 +634,11 @@ namespace settings {
         r->queue_update();
         tab_row = box(root, FlexDirection::Row, 10, NavigationType::Horizontal);
         static const char* const names[] = { "", "Controls", "Graphics", "Sound" };
+        for (int k = 0; k < 2; k++) {
+            title_tabs[k] = ctx.create_element<Button>(tab_row, k ? "Menu Music" : "Game ROMs", ButtonStyle::Secondary);
+            title_tabs[k]->set_width(230, Unit::Dp);
+            title_tabs[k]->add_pressed_callback([k]() { if (!waiting) { close(); mpu_title_options(k); } });
+        }
         for (int k = Controls; k <= Sound; k++) {
             tabs[k] = ctx.create_element<Button>(tab_row, names[k], ButtonStyle::Secondary);
             tabs[k]->set_width(230, Unit::Dp);
@@ -667,6 +676,8 @@ namespace settings {
         if (ctx == ContextId::null()) make();
         const bool title = title_ctx != ContextId::null() && is_context_shown(title_ctx), playing = ultramodern::is_game_started() && !title;
         came_from = which;
+        from_options = title && which >= Controls && which <= Sound;
+        for (Button* b : title_tabs) b->set_display(from_options ? Display::Flex : Display::None);
         ctx.open();
         back_of(root, playing ? -1 : 0); // (over a game: the game, darkened)
         root->set_background_color(playing ? Color{ 18, 10, 66, 226 } : Color{ 40, 24, 120, 255 });

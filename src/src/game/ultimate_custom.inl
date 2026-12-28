@@ -54,12 +54,14 @@ namespace custom {
         show_page(16);
     }
     void refresh_after();
+    bool from_room = false; // opened from the online room, where Done goes back to
+    void back_to_room();
     void build(Element* root) {
         list_page = page(root);
         list_page->set_display(Display::None);
         list_page->set_height(100, Unit::Percent);
         heading(title_ctx, list_page, "CUSTOM MINIGAMES");
-        Element* top = flex(list_page, FlexDirection::Row, 8, NavigationType::Horizontal);
+        Element* top = flex(list_page, FlexDirection::Row, 12, NavigationType::Horizontal);
         top->set_flex_shrink(0);
         for (int k = 0; k < kKinds; k++) {
             tabs[k] = title_ctx.create_element<Button>(top, "", ButtonStyle::Tertiary, ButtonSize::Medium);
@@ -77,7 +79,7 @@ namespace custom {
         grid->set_flex_direction(FlexDirection::Row);
         grid->set_flex_wrap(FlexWrap::Wrap);
         grid->set_justify_content(JustifyContent::Center);
-        grid->set_gap(6, Unit::Dp);
+        grid->set_gap(12, Unit::Dp);
         grid->set_as_navigation_container(NavigationType::Auto);
         Element* last = flex(list_page, FlexDirection::Row, 12, NavigationType::Horizontal);
         last->set_flex_shrink(0);
@@ -92,6 +94,10 @@ namespace custom {
         every("All In", false);
         every("All Out", true);
         done = title_ctx.create_element<Button>(last, "Done", ButtonStyle::Primary, ButtonSize::Medium);
-        done->add_pressed_callback([]() { edit_title([]() { refresh_after(); show_page(15); }); });
+        done->add_pressed_callback([]() { edit_title([]() {
+            if (from_room) { back_to_room(); return; }
+            refresh_after();
+            show_page(15);
+        }); });
     }
 }
