@@ -1,0 +1,23 @@
+# ROMs, and anything made from them, never go in git
+*.z64
+*.n64
+*.v64
+*.rom
+*.bin
+*.raw
+*.wav
+roms/
+RecompiledFuncs/
+RecompiledPatches/
+src/patches/ultimate_mp1_boards.h
+src/patches/ultimate_mp2_boards.h
+src/patches/ultimate_mp3_paths.h
+src/src/game/vm_patches_mp1.inl
+src/src/game/vm_patches_mp2.inl
+# build output
+build/
+build_rb/
+tmp/
+__pycache__/
+*.bak
+*.bak-*

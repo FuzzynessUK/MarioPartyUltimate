@@ -1,0 +1,24 @@
+[submodule "src/lib/marioparty3"]
+	path = src/lib/marioparty3
+	url = https://github.com/mariopartyrd/marioparty3
+[submodule "src/lib/rt64"]
+	path = src/lib/rt64
+	url = https://github.com/rt64/rt64
+[submodule "src/lib/N64ModernRuntime"]
+	path = src/lib/N64ModernRuntime
+	url = https://github.com/N64Recomp/N64ModernRuntime
+[submodule "src/lib/RecompFrontend"]
+	path = src/lib/RecompFrontend
+	url = https://github.com/N64Recomp/RecompFrontend
+[submodule "src/lib/N64Recomp-browser"]
+	path = src/lib/N64Recomp-browser
+	url = https://github.com/n64hub/N64Recomp-browser
+[submodule "src/lib/mario-party-engine"]
+	path = src/lib/mario-party-engine
+	url = https://github.com/n64hub/mario-party-engine
+[submodule "engines/mp1"]
+	path = engines/mp1
+	url = https://github.com/n64hub/mario-party-recomp
+[submodule "engines/mp2"]
+	path = engines/mp2
+	url = https://github.com/n64hub/mario-party-2-recomp

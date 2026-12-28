@@ -1,0 +1,69 @@
+
+/*
+  In order for rml to parse the base style sheet and combine with this one, any style needs to at least be present.
+  Mario Party Ultimate's own menus (src/game/ultimate_ui.cpp): the buttons' look by their style, the panels, the lettering.
+*/
+
+.mpb {
+  white-space: nowrap;
+  color: #ffffff;
+  border-radius: 18dp;
+  border-width: 4dp;
+  border-bottom-width: 8dp;
+  font-effect: outline( 2dp #1a1248cc ), shadow( 0dp 3dp #1a124899 );
+  transition: transform 0.10s cubic-out;
+}
+.mpb-small { border-radius: 10dp; border-width: 3dp; border-bottom-width: 5dp; }
+.mpb-medium { border-radius: 14dp; border-width: 3dp; border-bottom-width: 6dp; }
+
+.mpb-primary { decorator: vertical-gradient( #ff7a5c #e02030 ); border-color: #ffffff #ffffff #8e0c1e #ffffff; }
+.mpb-secondary { decorator: vertical-gradient( #5cb4ff #2460e0 ); border-color: #ffffff #ffffff #143488 #ffffff; }
+.mpb-tertiary { decorator: vertical-gradient( #a884ff #6438c8 ); border-color: #ffffff #ffffff #36188a #ffffff; }
+.mpb-success { decorator: vertical-gradient( #7ee060 #1c9a3c ); border-color: #ffffff #ffffff #0c5c22 #ffffff; }
+.mpb-warning { decorator: vertical-gradient( #ffd850 #f09000 ); border-color: #ffffff #ffffff #9a5400 #ffffff; }
+.mpb-danger { decorator: vertical-gradient( #ff6868 #b81430 ); border-color: #ffffff #ffffff #6c0820 #ffffff; }
+.mpb-basic { border-width: 0dp; }
+
+.mpb:hover, .mpb:focus {
+  decorator: vertical-gradient( #fff06a #ffa800 );
+  border-color: #ffffff #ffffff #a85800 #ffffff;
+  font-effect: outline( 2dp #7a3200e0 ), shadow( 0dp 3dp #7a320099 );
+  transform: scale(1.045);
+}
+.mpb.mpb-on {
+  decorator: vertical-gradient( #fff06a #ffa800 );
+  border-color: #ffffff #ffffff #a85800 #ffffff;
+  font-effect: outline( 2dp #7a3200e0 ), shadow( 0dp 3dp #7a320099 );
+  transform: scale(1.045);
+}
+.mpb-basic:hover, .mpb-basic:focus { decorator: none; transform: none; }
+.mpb:active { decorator: vertical-gradient( #ffc83a #e88400 ); transform: scale(1.045); } /* (never smaller: a press at the edge has to end on the button too) */
+.mpb[disabled] {
+  decorator: vertical-gradient( #9aa0b8 #6c7290 );
+  border-color: #c4c8d8 #c4c8d8 #484e68 #c4c8d8;
+  color: #dcdfe8;
+}
+
+.mpu-root { font-effect: outline( 2dp #1a1248d0 ); color: #ffffff; z-index: 0; }
+.mpu-die { z-index: -1; } /* over the background, behind all else */
+.mpu-back-title { decorator: image( "?/mpu_back_title" cover ); }
+.mpu-back-minigames { decorator: image( "?/mpu_back_minigames" cover ); }
+.mpu-back-boards { decorator: image( "?/mpu_back_boards" cover ); }
+.mpu-over .mpu-die { visibility: hidden; }
+.mpu-title { font-effect: outline( 5dp #1a1248 ), shadow( 0dp 6dp #0c0828a0 ); color: #ffe34a; }
+.mpu-text { font-effect: outline( 2dp #1a1248c0 ); color: #ffffff; }
+
+.mpu-card { decorator: vertical-gradient( #ffffff30 #0c083080 ); border-width: 4dp; border-radius: 20dp; border-color: #ffffff; }
+.mpu-panel { decorator: vertical-gradient( #1a1248a0 #0c0830c0 ); border-width: 3dp; border-radius: 20dp; border-color: #ffffff70; }
+.mpu-p1 { border-color: #ff4a4a; decorator: vertical-gradient( #ff5a5acc #7a1230d0 ); }
+.mpu-p2 { border-color: #4a9cff; decorator: vertical-gradient( #4a9cffcc #14307cd0 ); }
+.mpu-p3 { border-color: #ffd23a; decorator: vertical-gradient( #ffc83ccc #8a4a08d0 ); }
+.mpu-p4 { border-color: #58d860; decorator: vertical-gradient( #54cc5ccc #0c5a34d0 ); }
+
+.mpu-card.mpu-now { border-color: #ffffff; border-width: 6dp; transform: scale(1.06); }
+
+@keyframes mpu-bob {
+  from { transform: scale(1.0) translateY(0dp); }
+  to { transform: scale(1.02) translateY(-10dp); }
+}
+.mpu-logo { animation: 1.8s cubic-in-out infinite alternate mpu-bob; }

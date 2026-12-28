@@ -1,0 +1,458 @@
+[
+ {
+  "id": 1,
+  "overlay": 1,
+  "name": "Bowser Slots",
+  "jp": "KOOPA SLOT",
+  "type": 4
+ },
+ {
+  "id": 2,
+  "overlay": 2,
+  "name": "Roll Out the Barrels",
+  "jp": "TARUTARU GOROGORO",
+  "type": 4
+ },
+ {
+  "id": 3,
+  "overlay": 3,
+  "name": "Coffin Congestion",
+  "jp": "TERESA MEKURI",
+  "type": 4
+ },
+ {
+  "id": 4,
+  "overlay": 4,
+  "name": "Hammer Slammer",
+  "jp": "SHUTTLE HAMMER",
+  "type": 4
+ },
+ {
+  "id": 5,
+  "overlay": 5,
+  "name": "Give Me a Brake!",
+  "jp": "KIKANSHA TOMARE",
+  "type": 4
+ },
+ {
+  "id": 6,
+  "overlay": 6,
+  "name": "Mallet-Go-Round",
+  "jp": "TATAITE HAMMER",
+  "type": 4
+ },
+ {
+  "id": 7,
+  "overlay": 7,
+  "name": "Grab Bag",
+  "jp": "GAPPORI YOKODORI KINOKO",
+  "type": 3
+ },
+ {
+  "id": 8,
+  "overlay": 9,
+  "name": "Bumper Balloon Cars",
+  "jp": "BUTSUKARE BALLOON CAR",
+  "type": 3
+ },
+ {
+  "id": 9,
+  "overlay": 10,
+  "name": "Rakin' 'em In",
+  "jp": "OTOSHITE ITADAKI KINOKO",
+  "type": 3
+ },
+ {
+  "id": 11,
+  "overlay": 11,
+  "name": "Day at the Races",
+  "jp": "CHARACTER RACE",
+  "type": 3
+ },
+ {
+  "id": 12,
+  "overlay": 33,
+  "name": "Face Lift",
+  "jp": "MINNA HIPPARE!",
+  "type": 3
+ },
+ {
+  "id": 13,
+  "overlay": 35,
+  "name": "Crazy Cutters",
+  "jp": "HAKKUTSU! HASSURU!!",
+  "type": 3
+ },
+ {
+  "id": 14,
+  "overlay": 13,
+  "name": "Hot Bob-omb",
+  "jp": "ISOGE! BOMHEI WATASHI",
+  "type": 3
+ },
+ {
+  "id": 15,
+  "overlay": 14,
+  "name": "Bowl Over",
+  "jp": "BOWLING GO!GO!",
+  "type": 1
+ },
+ {
+  "id": 16,
+  "overlay": 15,
+  "name": "Rainbow Run",
+  "jp": "OTTOTTO! RAINBOW",
+  "type": 1
+ },
+ {
+  "id": 17,
+  "overlay": 16,
+  "name": "Crane Game",
+  "jp": "MOTTO KUREKURE CRANE",
+  "type": 1
+ },
+ {
+  "id": 18,
+  "overlay": 17,
+  "name": "Move to the Music",
+  "jp": "OSHIETE STEP",
+  "type": 1
+ },
+ {
+  "id": 19,
+  "overlay": 18,
+  "name": "Bob-omb Barrage",
+  "jp": "BOMHEI THROWING",
+  "type": 1
+ },
+ {
+  "id": 20,
+  "overlay": 19,
+  "name": "Look Away",
+  "jp": "ATTIMUKE! KOTTI!!",
+  "type": 1
+ },
+ {
+  "id": 21,
+  "overlay": 20,
+  "name": "Shock Drop or Roll",
+  "jp": "MAWASHITE ROLLER",
+  "type": 1
+ },
+ {
+  "id": 22,
+  "overlay": 21,
+  "name": "Lights Out",
+  "jp": "KURAYAMI HAMMER",
+  "type": 1
+ },
+ {
+  "id": 23,
+  "overlay": 22,
+  "name": "Filet Relay",
+  "jp": "YOCHIYOCHI PENGUIN RELAY",
+  "type": 1
+ },
+ {
+  "id": 24,
+  "overlay": 23,
+  "name": "Archer-ival",
+  "jp": "MATOATE! SHOT!!",
+  "type": 1
+ },
+ {
+  "id": 26,
+  "overlay": 24,
+  "name": "Toad Bandstand",
+  "jp": "KINOPIO ONGAKU TAI",
+  "type": 2
+ },
+ {
+  "id": 27,
+  "overlay": 25,
+  "name": "Bobsled Run",
+  "jp": "SLIDER BOBSLEIGH",
+  "type": 2
+ },
+ {
+  "id": 28,
+  "overlay": 26,
+  "name": "Handcar Havoc",
+  "jp": "TRUCK RACE",
+  "type": 2
+ },
+ {
+  "id": 30,
+  "overlay": 27,
+  "name": "Balloon Burst",
+  "jp": "DOUBLE KOOPA HUUSEN",
+  "type": 2
+ },
+ {
+  "id": 31,
+  "overlay": 28,
+  "name": "Sky Pilots",
+  "jp": "FLYING RACE",
+  "type": 2
+ },
+ {
+  "id": 32,
+  "overlay": 29,
+  "name": "Speed Hockey",
+  "jp": "SPEED HOCKEY",
+  "type": 2
+ },
+ {
+  "id": 33,
+  "overlay": 30,
+  "name": "Cake Factory",
+  "jp": "CAKE FACTORY",
+  "type": 2
+ },
+ {
+  "id": 35,
+  "overlay": 31,
+  "name": "Dungeon Dash",
+  "jp": "MUKADE GO!GO!",
+  "type": 2
+ },
+ {
+  "id": 36,
+  "overlay": 32,
+  "name": "Magnet Carta",
+  "jp": "ATSUMETE KURUMA DE COIN",
+  "type": 2
+ },
+ {
+  "id": 37,
+  "overlay": 8,
+  "name": "Lava Tile Isle",
+  "jp": "PUNCH DE ATTACK",
+  "type": 0
+ },
+ {
+  "id": 38,
+  "overlay": 12,
+  "name": "Hot Rope Jump",
+  "jp": "NAWANAWA PYONPYON",
+  "type": 0
+ },
+ {
+  "id": 39,
+  "overlay": 34,
+  "name": "Shell Shocked",
+  "jp": "DOKKAN SENSHA",
+  "type": 0
+ },
+ {
+  "id": 40,
+  "overlay": 36,
+  "name": "Toad in the Box",
+  "jp": "5KINOPIO BLOCK",
+  "type": 0
+ },
+ {
+  "id": 41,
+  "overlay": 37,
+  "name": "Mecha-Marathon",
+  "jp": "ZENMAI HEIHO RACE",
+  "type": 0
+ },
+ {
+  "id": 42,
+  "overlay": 38,
+  "name": "Roll Call",
+  "jp": "COUNT 1-2-3",
+  "type": 0
+ },
+ {
+  "id": 43,
+  "overlay": 39,
+  "name": "Abandon Ship",
+  "jp": "NOBOTTE MAST",
+  "type": 0
+ },
+ {
+  "id": 44,
+  "overlay": 40,
+  "name": "Platform Peril",
+  "jp": "AOZORA PLATE RACE",
+  "type": 0
+ },
+ {
+  "id": 45,
+  "overlay": 41,
+  "name": "Totem Pole Pound",
+  "jp": "HIP DE DON!",
+  "type": 0
+ },
+ {
+  "id": 46,
+  "overlay": 42,
+  "name": "Bumper Balls",
+  "jp": "NOKKARE BALL",
+  "type": 0
+ },
+ {
+  "id": 48,
+  "overlay": 43,
+  "name": "Bombs Away",
+  "jp": "PUKAPUKA ISLAND",
+  "type": 0
+ },
+ {
+  "id": 49,
+  "overlay": 44,
+  "name": "Tipsy Tourney",
+  "jp": "NOKONOKO KOROKORO",
+  "type": 0
+ },
+ {
+  "id": 50,
+  "overlay": 45,
+  "name": "Honeycomb Havoc",
+  "jp": "FRUIT11",
+  "type": 0
+ },
+ {
+  "id": 51,
+  "overlay": 46,
+  "name": "Hexagon Heat",
+  "jp": "IROIRO DASH",
+  "type": 0
+ },
+ {
+  "id": 52,
+  "overlay": 47,
+  "name": "Skateboard Scamper",
+  "jp": "HYUDORO YASHIKI",
+  "type": 0
+ },
+ {
+  "id": 53,
+  "overlay": 48,
+  "name": "Slot Car Derby",
+  "jp": "THROTTLE RACING",
+  "type": 0
+ },
+ {
+  "id": 54,
+  "overlay": 49,
+  "name": "Shy Guy Says",
+  "jp": "HATAAGE HEIHO",
+  "type": 0
+ },
+ {
+  "id": 55,
+  "overlay": 50,
+  "name": "Sneak 'n' Snore",
+  "jp": "INEMURI WANWAN",
+  "type": 0
+ },
+ {
+  "id": 57,
+  "overlay": 51,
+  "name": "Driver's Ed",
+  "jp": "GURUGURU TRIAL",
+  "type": 5
+ },
+ {
+  "id": 58,
+  "overlay": 52,
+  "name": "Chance Time",
+  "jp": "CHANCE TIME",
+  "type": 6
+ },
+ {
+  "id": 65,
+  "overlay": 57,
+  "name": "Bowser's Big Blast",
+  "jp": "KOOPA DAIBAKUHATSU",
+  "type": 3
+ },
+ {
+  "id": 66,
+  "overlay": 53,
+  "name": "Looney Lumberjacks",
+  "jp": "NOKOGIRI GIKOGIKO",
+  "type": 2
+ },
+ {
+  "id": 67,
+  "overlay": 58,
+  "name": "Torpedo Targets",
+  "jp": "BUKUBUKU SUBMARINE",
+  "type": 2
+ },
+ {
+  "id": 68,
+  "overlay": 59,
+  "name": "Destruction Duet",
+  "jp": "TATAITE KOWASE",
+  "type": 2
+ },
+ {
+  "id": 69,
+  "overlay": 54,
+  "name": "Dizzy Dancing",
+  "jp": "FURAFURA RECORD",
+  "type": 0
+ },
+ {
+  "id": 70,
+  "overlay": 55,
+  "name": "Tile Driver",
+  "jp": "PANEL CHANGE",
+  "type": 0
+ },
+ {
+  "id": 71,
+  "overlay": 56,
+  "name": "Quicksand Cache",
+  "jp": "ARIJIGOKU DANGEROUS",
+  "type": 1
+ },
+ {
+  "id": 72,
+  "overlay": 60,
+  "name": "Deep Sea Salvage",
+  "jp": "OTAKARA SUBMARINE",
+  "type": 0
+ },
+ {
+  "id": 200,
+  "overlay": 63,
+  "name": "Quick Draw Corks",
+  "type": "duel"
+ },
+ {
+  "id": 201,
+  "overlay": 66,
+  "name": "Saber Swipes",
+  "type": "duel"
+ },
+ {
+  "id": 202,
+  "overlay": 68,
+  "name": "Mushroom Brew",
+  "type": "duel"
+ },
+ {
+  "id": 203,
+  "overlay": 70,
+  "name": "Time Bomb",
+  "type": "duel"
+ },
+ {
+  "id": 204,
+  "overlay": 72,
+  "name": "Psychic Safari",
+  "type": "duel"
+ },
+ {
+  "id": 205,
+  "overlay": 74,
+  "name": "Rock, Paper, Mario",
+  "type": "duel"
+ }
+]

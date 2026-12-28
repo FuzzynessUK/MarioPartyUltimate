@@ -1,0 +1,151 @@
+diff -ru SDL-release-2.30.3/src/joystick/hidapi/SDL_hidapi_rumble.c new/src/joystick/hidapi/SDL_hidapi_rumble.c
+--- SDL-release-2.30.3/src/joystick/hidapi/SDL_hidapi_rumble.c	2024-05-01 17:14:37.000000000 +0100
++++ new/src/joystick/hidapi/SDL_hidapi_rumble.c	2026-12-26 22:41:53.541785700 +0000
+@@ -57,6 +57,46 @@
+ SDL_mutex *SDL_HIDAPI_rumble_lock;
+ static SDL_HIDAPI_RumbleContext rumble_context SDL_GUARDED_BY(SDL_HIDAPI_rumble_lock);
+ 
++void SDL_HIDAPI_DropRumble(SDL_HIDAPI_Device *device)
++{
++    SDL_HIDAPI_RumbleContext *ctx = &rumble_context;
++    SDL_HIDAPI_RumbleRequest *request, *newer = NULL, *older = NULL, *dropped = NULL;
++
++    if (!SDL_AtomicGet(&ctx->running)) {
++        return;
++    }
++    SDL_LockMutex(SDL_HIDAPI_rumble_lock);
++    /* From the oldest (the tail) on: a request's prev is the one queued after it */
++    for (request = ctx->requests_tail; request; request = newer) {
++        newer = request->prev;
++        if (request->device == device) {
++            if (older) {
++                older->prev = newer;
++            } else {
++                ctx->requests_tail = newer;
++            }
++            if (request == ctx->requests_head) {
++                ctx->requests_head = older;
++            }
++            request->prev = dropped;
++            dropped = request;
++        } else {
++            older = request;
++        }
++    }
++    SDL_UnlockMutex(SDL_HIDAPI_rumble_lock);
++
++    while (dropped) {
++        request = dropped;
++        dropped = request->prev;
++        if (request->callback) {
++            request->callback(request->userdata);
++        }
++        (void)SDL_AtomicDecRef(&device->rumble_pending);
++        SDL_free(request);
++    }
++}
++
+ static int SDLCALL SDL_HIDAPI_RumbleThread(void *data)
+ {
+     SDL_HIDAPI_RumbleContext *ctx = (SDL_HIDAPI_RumbleContext *)data;
+@@ -79,14 +119,20 @@
+         SDL_UnlockMutex(SDL_HIDAPI_rumble_lock);
+ 
+         if (request) {
++            int written = 0;
++
+             SDL_LockMutex(request->device->dev_lock);
+             if (request->device->dev) {
+ #ifdef DEBUG_RUMBLE
+                 HIDAPI_DumpPacket("Rumble packet: size = %d", request->data, request->size);
+ #endif
+-                SDL_hid_write(request->device->dev, request->data, request->size);
++                written = SDL_hid_write(request->device->dev, request->data, request->size);
+             }
+             SDL_UnlockMutex(request->device->dev_lock);
++            if (written < 0) {
++                /* It may be gone: the rest would each wait as long, and closing it waits for them all */
++                SDL_HIDAPI_DropRumble(request->device);
++            }
+             if (request->callback) {
+                 request->callback(request->userdata);
+             }
+diff -ru SDL-release-2.30.3/src/joystick/hidapi/SDL_hidapi_rumble.h new/src/joystick/hidapi/SDL_hidapi_rumble.h
+--- SDL-release-2.30.3/src/joystick/hidapi/SDL_hidapi_rumble.h	2024-05-01 17:14:37.000000000 +0100
++++ new/src/joystick/hidapi/SDL_hidapi_rumble.h	2026-12-26 22:41:53.521114600 +0000
+@@ -36,6 +36,8 @@
+ void SDL_HIDAPI_UnlockRumble(void) SDL_RELEASE(SDL_HIDAPI_rumble_lock);
+ 
+ /* Simple API, will replace any pending rumble with the new data */
++/* Forgets what is still queued for a device: one that is gone (each write to it only waits for its timeout) */
++void SDL_HIDAPI_DropRumble(SDL_HIDAPI_Device *device);
+ int SDL_HIDAPI_SendRumble(SDL_HIDAPI_Device *device, const Uint8 *data, int size);
+ void SDL_HIDAPI_QuitRumble(void);
+ 
+diff -ru SDL-release-2.30.3/src/joystick/hidapi/SDL_hidapi_switch.c new/src/joystick/hidapi/SDL_hidapi_switch.c
+--- SDL-release-2.30.3/src/joystick/hidapi/SDL_hidapi_switch.c	2024-05-01 17:14:37.000000000 +0100
++++ new/src/joystick/hidapi/SDL_hidapi_switch.c	2026-12-26 22:41:53.574723800 +0000
+@@ -273,6 +273,8 @@
+     int m_nPlayerIndex;
+     SDL_bool m_bSyncWrite;
+     int m_nMaxWriteAttempts;
++    int m_nFailedWrites; /* in a row, of those waited for */
++    SDL_bool m_bGone;    /* it stopped answering or its reads fail */
+     ESwitchDeviceInfoControllerType m_eControllerType;
+     Uint8 m_nInitialInputMode;
+     Uint8 m_nCurrentInputMode;
+@@ -435,7 +437,16 @@
+         ucLen = (Uint8)unWriteSize;
+     }
+     if (ctx->m_bSyncWrite) {
+-        return SDL_hid_write(ctx->device->dev, (Uint8 *)pBuf, ucLen) >= 0;
++        /* A controller that takes no writes makes each wait for its timeout, with the joysticks locked: not tried on and on */
++        if (ctx->m_nFailedWrites >= 2) {
++            return SDL_FALSE;
++        }
++        if (SDL_hid_write(ctx->device->dev, (Uint8 *)pBuf, ucLen) >= 0) {
++            ctx->m_nFailedWrites = 0;
++            return SDL_TRUE;
++        }
++        ++ctx->m_nFailedWrites;
++        return SDL_FALSE;
+     } else {
+         return WriteOutput(ctx, (Uint8 *)pBuf, ucLen) >= 0;
+     }
+@@ -1377,6 +1388,8 @@
+ 
+     ctx->joystick = joystick;
+ 
++    ctx->m_nFailedWrites = 0;
++    ctx->m_bGone = SDL_FALSE;
+     ctx->m_bSyncWrite = SDL_TRUE;
+ 
+     if (!ctx->m_bInputOnly) {
+@@ -2271,6 +2284,7 @@
+ 
+     if (size < 0 && device->num_joysticks > 0) {
+         /* Read error, device is disconnected */
++        ctx->m_bGone = SDL_TRUE;
+         HIDAPI_JoystickDisconnected(device, device->joysticks[0]);
+     }
+     return size >= 0;
+@@ -2280,7 +2294,7 @@
+ {
+     SDL_DriverSwitch_Context *ctx = (SDL_DriverSwitch_Context *)device->context;
+ 
+-    if (!ctx->m_bInputOnly) {
++    if (!ctx->m_bInputOnly && !ctx->m_bGone) {
+         /* Restore simple input mode for other applications */
+         if (!ctx->m_nInitialInputMode ||
+             ctx->m_nInitialInputMode == k_eSwitchInputReportIDs_SimpleControllerState) {
+diff -ru SDL-release-2.30.3/src/joystick/hidapi/SDL_hidapijoystick.c new/src/joystick/hidapi/SDL_hidapijoystick.c
+--- SDL-release-2.30.3/src/joystick/hidapi/SDL_hidapijoystick.c	2024-05-01 17:14:37.000000000 +0100
++++ new/src/joystick/hidapi/SDL_hidapijoystick.c	2026-12-26 22:41:53.542789000 +0000
+@@ -989,6 +989,7 @@
+             HIDAPI_CleanupDeviceDriver(device);
+ 
+             /* Make sure the rumble thread is done with this device */
++            SDL_HIDAPI_DropRumble(device);
+             while (SDL_AtomicGet(&device->rumble_pending) > 0) {
+                 SDL_Delay(10);
+             }

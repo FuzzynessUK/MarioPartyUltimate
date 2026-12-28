@@ -1,0 +1,823 @@
+# What Mario Party 2's board events call in their own engine, and what is called instead: tools/gen_vm_table.py.
+# (the same function in both, found by comparing them)
+0b3170 r HuVecCopy3F
+0b3160 r HuVecCopyXYZ
+05a358 r MBRand
+07da44 r HuPrcVSleep
+0b39f0 r func_8008A2A0_main
+04430c r MBModelKill
+076fcc r omDelPrcObj
+0556f4 r MBMasuEventCall
+07d9e0 r HuPrcSleep
+042be0 r MBVecAngleGet
+0b83c0 r sindf
+0b7890 r cosdf
+044494 r MBMotionSet
+05dd68 r MBPlayerMotionSet
+041610 r func_800D7250_shared_board
+0418d8 r func_800D7518_shared_board
+04108c r func_800D6CA0_shared_board
+043dac r MBModelTempAllocFree
+056754 r func_800ECC54_shared_board
+054b8c r MBMasuGet
+041aec s vm_map_mark
+05694c r MBRandCheck100
+056d80 r MBPlayerPosMoveCreate
+05670c r MBVecForwardSet
+067170 r MBPlayerVibrate
+08d59c r func_8005FE54_main
+08cfd0 r func_8005F698_main
+08d07c r func_8005F744_main
+08d854 r func_8006010C_main
+08bb48 r func_8005E1D8_main
+076e64 r omAddPrcObj
+0b3b80 r func_8008A430_main
+0542b8 r func_800EA6B0_shared_board
+054bb0 r MBMasuLinkMasuIdGet
+082800 r func_80055810_main
+08218c s vm_sprite_picture
+08225c r func_800550F4_main
+0822a8 r func_80055140_main
+07d700 r HuPrcChildLink
+07d7e8 r HuPrcChildWait
+07f8b0 r HuSprGrpKill
+082660 r HuSprKill
+018afc r rand8
+046d2c r func_800DBEC0_shared_board
+056c30 r func_800ED20C_shared_board
+056144 r MBDlgWinClose
+0794a8 r HuAudSeqFadeOut
+0a5660 r sprintf
+059120 r func_800EE688_shared_board
+059158 r func_800EE6C0_shared_board
+04655c r func_800DB884_shared_board
+0b31c0 r HuVecAdd
+076afc r omSetStatBit
+02d0a0 r func_8001F9E4_main
+0442dc r MBModelDispOff
+0446b4 r func_800D9F5C_shared_board
+078ec8 r func_80049FB8_main
+0672bc r MBPlayerVibrateObjCreate
+06735c r MBPlayerVibrateObjKill
+0760c0 r omInitObjMan
+047de8 r func_800DCD9C_shared_board
+076b44 r omPrcSetStatBit
+067c6c s vm_map_scroll
+076b70 r omPrcResetStatBit
+027154 r HuMemAllocTag
+02d124 r func_8001FA68_main
+04e484 r MBItemDescExec
+056b78 r func_800ED128_shared_board
+044530 r MBMotionShiftSet
+02d4a0 r func_8001FDE8_main
+053998 r MBCameraStopCheck
+029fe4 r func_8001C92C_main
+067720 r func_80100130_shared_board
+05057c r MBGuideKill
+0a4fa0 r sinf
+026dac r HmfLightColorSet
+062824 s vm_items_view
+056658 r MBVecDirGet
+0508e4 r MBKSuitMotionSet
+0495d8 r func_800DE9AC_shared_board
+05521c s vm_type_set
+047a50 r func_800DCA64_shared_board
+046f98 r func_800DC128_shared_board
+078ff8 r func_8004A0E0_main
+064ff8 r func_800FC8A4_shared_board
+05ddec r func_800F2388_shared_board
+04cde0 r MBItemWarpBlockSwapInit
+04d5b0 r MBItemWarpBlockSwapCreate
+041b40 r func_800D7770_shared_board
+04b224 r MBArrayShuffle
+041b60 s vm_map_mark_at
+055e60 r func_800EC3E4_shared_board
+066f6c r ovlEventCall
+054268 r MBMasuArrowAngleAdd
+0b34b0 r HuVecDistance
+063710 r MBCameraFocusStaticPosSet
+056728 r MBPlayerForwardSet
+0b3240 r HuVecMulScalar
+029c74 r func_8001C6A8_main
+015950 r func_80007EC0_main
+056030 s vm_dlg_exec_hold
+0517c0 r func_800E728C_shared_board
+051788 r func_800E7254_shared_board
+0514f0 r func_800E6FBC_shared_board
+054bdc r MBMasuLinkNumGet
+0b3200 r HuVecSubtract
+042d38 r MBVecNormalize
+048a48 s vm_way_block
+05dd38 r MBPlayerCoinCheck
+023124 r func_800166D0_main
+059618 r MBModelMotionWait
+08d23c r func_8005F904_main
+03e52c r func_80032FF8_main
+082450 r func_80055420_main
+05e310 r func_800F27D0_shared_board
+# (decided by reading)
+07d838 r HuPrcCurrentGet
+043f7c s vm_model_copy
+044204 r MBModelAttrSetDispOn
+044258 r MBModelDispOn
+0670b0 r func_800FF834_shared_board
+05b338 s vm_nothing
+041a74 r func_800D76A0_shared_board
+0417ec r func_800D742C_shared_board
+0419a4 r func_800D75E8_shared_board
+05dca0 r MBPlayerComCheck
+044800 i
+05734c r MBMoveNextMasuSet
+0572e0 s vm_move_masu
+043510 s vm_model_create2
+0437f8 s vm_model_file
+05dc3c i
+05dc30 i
+07959c s vm_sound2
+079718 s vm_sound_stand
+0797dc s vm_sound_player
+079798 s vm_sound_for
+07975c s vm_sound_for
+0796f0 s vm_sound_pitch
+0799a4 s vm_sound_fade
+049ed4 i
+049fa0 i
+049f90 i
+049b2c i
+029f04 i
+049900 i
+0242bc i
+049a38 i
+04ca60 i
+04cbdc i
+04cc14 i
+0502d8 i
+059a3c i
+0888a8 r func_8005A968_main
+089308 s vm_win_insert2
+089a7c r func_8005BE30_main
+089b2c r func_8005BEE0_main
+08d4dc s vm_hint_words
+089a48 r func_8005BDFC_main
+079390 s vm_song2
+079428 s vm_song_over
+079464 s vm_jingle
+0794a8 s vm_song_out
+0114e8 s vm_nothing
+0115b4 s vm_nothing
+089284 r func_8005B63C_main
+068480 r HuMemMemoryAlloc
+08f618 r WipeStatGet
+08f624 r WipeColorSet
+0636f8 r MBCameraFocusModeSet
+061518 r MBStatusHideAll
+061584 r MBStatusShowAll
+057718 i
+07fa6c r HuSprGrpCreate
+017680 s vm_data_read
+017800 r DataClose
+082384 r HuSprPriSet
+082418 r HuSprAttrSet
+081ad0 r func_80054904_main
+082340 r HuSprScaleSet
+062a28 s vm_item_rot
+0629f0 s vm_item_tp
+06296c s vm_item_pos
+0629ac s vm_item_pos_set
+0628c0 s vm_item_ofs
+06286c r MBStatusItemDispGet
+062588 s vm_item_icon
+060210 r MBStatusDispMoveSet
+0609d8 r func_800F5278_shared_board
+059fd0 i
+0558f4 r MBMasuCurGet
+0558e8 r MBMasuCurSet
+052f70 r MBCameraZoomMotStart
+056458 r func_800EC9DC_shared_board
+056168 r MBDlgWinKill
+056124 r func_800EC6A8_shared_board
+04ca34 r MBCoinChangeCreate
+04ca14 r MBCoinChangeStatusCreate
+046edc r func_800DC06C_shared_board
+0614b4 r MBCoinTakeCreate
+06135c r MBCoinTakeCreateSound
+0573ac s vm_star_moves
+07695c r omDelObj
+076598 r omAddObj
+0771ec s vm_goto
+0297e8 r Hu3DModelScaleSet
+08dac0 r func_80060388_main
+050304 i
+05057c i
+067558 r func_800FFF44_shared_board
+051500 r func_800E6FCC_shared_board
+053608 r func_800E9730_shared_board
+053614 r func_800E973C_shared_board
+053980 r MBCameraSpeedSet
+05398c r MBCameraSpeedGet
+0890cc s vm_string
+08e2dc r func_80060C14_main
+08e4d0 r func_80060EA8_main
+057dc0 r func_800EE2C0_shared_board
+053620 r MBCameraPos3DSet
+063178 s vm_exit
+077160 s vm_return
+077574 r omOvlKill
+055e3c r func_800EC3C0_shared_board
+04cc7c i
+04cd70 i
+062e10 s vm_nothing
+055928 s vm_nothing
+055980 s vm_nothing
+05568c s vm_events
+04d60c s vm_turn_event_set
+0542e8 s vm_nothing
+044d98 s vm_nothing
+0599f0 s vm_sprites_init2
+059a68 i
+059b08 i
+059bcc i
+0509fc r MBKSuitDispOff
+0509c4 i
+050860 r MBKSuitKill
+05070c r MBKSuitCreate
+054c78 s vm_link_find
+054d3c r func_800EB310_shared_board
+0632f0 i
+0632fc i
+0632e4 i
+020070 s vm_cam_init
+020324 r CameraScissorSet
+066c34 s vm_start
+06836c i
+0683bc i
+068328 i
+047bb8 r func_800DCBCC_shared_board
+047d78 r func_800DCD64_shared_board
+047e70 s vm_way
+045650 r func_800DAA40_shared_board
+0495a8 r func_800DE97C_shared_board
+053f7c i
+053f54 i
+04ce80 i
+079848 s vm_sound_stop
+0650bc r func_800FC9E0_shared_board
+05ab50 s vm_face_create2
+05ac6c s vm_face2
+053aa0 s vm_nothing
+056fd4 r func_800ED5E0_shared_board
+057150 r func_800ED75C_shared_board
+063c40 r MBPlayerPosFixSet
+0b1870 i
+08d974 s vm_size_insert
+08ad44 r func_8005D294_main
+029d0c s vm_motion_last
+0558dc s vm_event_flag
+03d8f0 r HmfAnimCreate
+05660c r MBPlayerPosMasuSet
+05e374 r func_800F2834_shared_board
+063734 r MBCameraFocusVecSet
+056524 i
+067004 s vm_wipe_in_type
+08f5ac s vm_fade_out
+08f544 s vm_fade_in
+066fd8 s vm_leave
+06706c r func_800FF7F0_shared_board
+062d44 i
+0760c0 s vm_init_objects2
+0240c8 i
+024234 i
+0244f4 i
+0298a4 s vm_model_flags
+029a8c r func_8001C448_main
+029e80 s vm_model_layer2
+029edc r func_8001C8A8_main
+03e964 r func_80033430_main
+040e74 r HuMemMemoryAllocTemp
+040e98 r HuMemMemoryFreeTemp
+04cdf8 i
+04ce08 i
+050270 i
+056994 i
+082488 r func_80055458_main
+08cca8 r func_8005F364_main
+08dfc4 s vm_win_portrait2
+08e6ac r func_800610E0_main
+0b1830 i
+0560a4 s vm_dlg_create
+05600c s vm_dlg_exec
+056368 s vm_dlg_insert
+055e90 s vm_dlg_result
+055c88 s vm_win_insert_open
+0176e4 s vm_data_read_temp
+017820 r DataCloseTemp
+020260 r Hu3DCamSetPositionOrientation
+0202dc r Hu3DCamSetPerspective
+020378 r CameraViewportSet
+0203dc r Hu3DCamUpdateMtx
+020ebc r HmfSprModelCreate
+021160 r func_800146DC_main
+0211e8 r func_80014794_main
+021250 r func_800147FC_main
+02308c r func_80016638_main
+0271d8 r HuMemFree
+029714 r Hu3DModelPosSet
+03df08 r func_800329B4_main
+# (the opening and the endings)
+011018 r func_800034D8_main
+011308 r func_800037C4_main
+015710 r func_80007C80_main
+018a98 s vm_form_file
+018bd0 r ScissorSet
+018c34 r ViewportSet
+018dc0 s vm_anim_read
+018e30 r func_8000B5F0_main
+01a694 r func_8000BBD4_main
+01a6bc r func_8000BBFC_main
+01a91c r func_8000BE5C_main
+01a96c r func_8000BEAC_main
+01aaac r InitEspriteSlot
+01ac44 r func_8000C184_main
+0209c4 r func_80012B14_main
+020d20 r func_800142A0_main
+023dac r func_80017358_main
+026d50 r HmfLightStatSet
+026e00 r HmfLightDirSet
+027d3c r Hu3DModelLink
+027fa4 s vm_empty_model
+0298e8 r func_8001C2FC_main
+029afc r func_8001C514_main
+02a00c r func_8001C954_main
+02ac10 s vm_scatter
+02d1ec r func_8001FB34_main
+02d274 r func_8001FBBC_main
+02d2b4 r func_8001FBFC_main
+03e8e4 r func_800333B0_main
+040da4 r HuMemMemoryAllocTemp
+042e44 i
+0433d8 r MBModelInit
+0445b8 r MBMotionCheck
+0461c8 r func_800DB56C_shared_board
+046238 r func_800DB5DC_shared_board
+046cd8 r func_800DBE6C_shared_board
+047b78 i
+050a30 s vm_background_store
+050ae0 r MBBackClose
+050e1c r MBBackKill
+0536e4 r MBCameraPos2DSet
+0537a0 r MBCameraPos2DGet
+0537f8 r MBCamera3Dto2D
+054040 r func_800E9C28_shared_board
+0581a0 i
+0592e4 i
+059370 i
+0593c0 i
+059400 i
+059520 i
+0595e8 i
+05965c i
+059698 i
+059704 i
+059868 i
+0598d4 i
+059974 s vm_nothing
+05e260 r func_800F2690_shared_board
+0601a0 s vm_status_side
+0601dc r MBStatusSideSet
+068150 s vm_nothing
+06a608 s vm_letters2
+0732b0 r func_80045ED0_main
+076f14 r func_80047F50_main
+0794f0 r func_8004A9DC_main
+07954c r func_8004AA38_main
+0795d8 r func_8004AAD0_main
+079614 s vm_sound_fade_all
+08221c r func_800550B4_main
+0823dc r HuSprAttrReset
+0896dc r func_8005BA90_main
+08ce5c r func_8005F524_main
+08d5d8 r func_8005FE90_main
+08d6f0 r func_8005FFA8_main
+08dacc s vm_text_size2
+0a24d0 r cosf
+0a5210 r bcopy
+0b2060 r func_80088910_main
+0b75a8 r atan2df
+01a2f8 s vm_anim_file
+01a614 r func_8000BB54_main
+01a654 r func_8000BB94_main
+01a708 r func_8000BC48_main
+01a748 r func_8000BC88_main
+01a788 r func_8000BCC8_main
+01a9c0 r func_8000BF00_main
+0283dc r func_8001ACDC_main
+029708 s vm_clear_screen
+02979c r Hu3DModelRotSet
+029ce4 s vm_motion_time
+02ca48 s vm_clear
+040dc8 r HuMemMemoryFreePerm
+04340c r MBModelClose
+046308 i
+047d2c r func_800DCCE0_shared_board
+050e00 s vm_back_load
+0517f8 r func_800E72C4_shared_board
+052e68 r MBCameraZoomSet
+05321c r func_800E9344_shared_board
+05390c r MBBackTPLvlSet
+057480 i
+057534 i
+05762c i
+057da4 i
+05845c i
+058f18 i
+05973c i
+059e7c i
+05a0cc i
+05a4ec s vm_vibrate2
+05a5e8 i
+05a608 i
+05a718 i
+05a778 i
+05a7e8 i
+05a950 i
+05aa48 i
+05aa98 i
+05aac0 i
+05e570 i
+05e584 i
+05fe10 r func_800F453C_shared_board
+05ff9c r func_800F4730_shared_board
+0600dc r func_800F4850_shared_board
+0681d8 s vm_nothing
+06ae14 s vm_letters_close2
+076ba0 i
+076bc0 i
+079128 s vm_nothing
+0798f8 s vm_sound_level
+079d10 r omVibrate
+07df98 s vm_nothing
+088640 r func_8005A6B0_main
+08e434 r func_80060DEC_main
+08e6cc i
+05dfe8 s vm_player_create2
+05e2b8 s vm_players_none
+05abc0 s vm_player_face2
+05acd0 s vm_player_face_set2
+05ad58 s vm_face_play2
+05ad84 s vm_face_play_once2
+02c628 r func_8001EF6C_main
+057ddc r func_800EE2DC_shared_board
+058294 i
+058d18 i
+05946c i
+059dc4 i
+05a624 i
+05e6e4 i
+089764 r func_8005BB18_main
+0898f0 r func_8005BCA4_main
+0899f4 r func_8005BDA8_main
+08d808 r func_800600C0_main
+08d88c s vm_nothing
+08ba30 s vm_win_state2
+55:105328 s vm_swap_players
+# Chance Time (overlay 0x34)
+018a64 s vm_form_file
+018acc s vm_motion_file
+025554 s vm_face_put2
+025684 s vm_face_file
+029b80 r func_8001C5B4_main
+029bf0 r func_8001C624_main
+02c3a0 r func_8001ED54_main
+02d4d0 r Hu3DAnimInit
+02f290 r func_80021BE0_main
+03dbe8 r func_80032694_main
+03e4f4 s vm_sprite_flags
+057730 r func_800EDC58_shared_board
+0615fc r func_800F5E30_shared_board
+0616c4 r func_800F5EF0_shared_board
+061720 r func_800F5F4C_shared_board
+061734 r func_800F5F60_shared_board
+061750 r func_800F5F7C_shared_board
+0691fc s vm_mes
+069770 r func_80037258_main
+07273c s vm_nothing
+0614e8 s vm_nothing
+05a1d8 s vm_song_down
+0a4890 s vm_random
+0b0ef0 r memset
+0b3820 r func_8008A0D0_main
+007790 i
+00bf24 i
+00bff0 i
+00c018 i
+00c024 i
+00c35c i
+00c38c i
+00c398 i
+00c3a8 i
+00c3b8 i
+00c3c8 i
+00c460 i
+00c578 i
+00c690 i
+00c6fc i
+00cc74 i
+018ccc i
+0191d4 i
+019b9c i
+019e84 i
+019f0c i
+01a12c i
+025384 s vm_face_make2
+029e14 i
+059348 i
+069538 i
+073014 i
+00bce0 i
+03c8e0 s vm_nothing
+02c8b8 r func_8001F1FC_main
+03e888 s vm_motion_free
+029e3c r func_8001C7D0_main
+02d958 r func_800202A8_main
+002a28 i
+00312c i
+00776c i
+0096f0 i
+009744 i
+00aae0 i
+00ab64 i
+00ac8c i
+00ad78 i
+00ae58 i
+00af60 i
+00affc i
+00b0e4 i
+00b204 i
+00b298 i
+00b4d8 i
+00be74 i
+00beb0 i
+00bebc i
+00bec8 i
+00bed4 i
+00bee0 i
+00beec i
+00c584 i
+00c610 i
+00cdc8 i
+00ce80 i
+00cf58 i
+00cf84 i
+00da2c i
+018ff0 i
+019000 i
+019378 i
+019644 i
+019b44 i
+019b88 i
+019fa4 i
+025718 i
+072fa0 i
+0023cc i
+003910 i
+004168 i
+005034 i
+005110 i
+006f34 i
+00755c i
+0097ec i
+0098d0 i
+00abe8 i
+00b164 i
+00ba38 i
+00baf0 i
+00d81c i
+00d9f4 i
+00dc10 i
+019178 i
+0192e4 i
+019b28 i
+001b84 i
+001f44 i
+002040 i
+002178 i
+002218 i
+003f40 i
+005130 i
+005700 i
+005d60 i
+0061e4 i
+0062f0 i
+0066bc i
+006bf8 i
+009684 i
+00b770 i
+00b7ac i
+00c098 i
+00d434 i
+00d6d0 i
+00d74c i
+00d7e0 i
+00d900 i
+00da98 i
+00db30 i
+00dcd4 i
+019114 i
+00393c i
+003a54 i
+003ce0 i
+006440 i
+009db0 i
+009e0c i
+003c04 i
+00e030 i
+01b170 r func_8000D960_main
+01b434 r func_8000DC24_main
+01b9ac r func_8000E19C_main
+021198 r func_80014714_main
+0212a4 r func_80014850_main
+025884 r func_80017D24_main
+029fbc i
+02c524 r func_8001EED8_main
+02c570 s vm_model_over
+02c6f4 r func_8001F038_main
+02ca14 r func_8001F358_main
+02d9ac r func_800202FC_main
+02da3c r func_8002038C_main
+02db3c r func_8002048C_main
+02dba4 r func_800204F4_main
+02f2c4 r func_80021C14_main
+02f848 r func_80022198_main
+030cd4 r func_8002367C_main
+03c984 s vm_nothing
+0a3d80 i
+0b1f50 r func_80088800_main
+0b3500 r HuVecDot3F
+0b37c0 r func_8008A070_main
+00df74 i
+# the Bowser space's scene (overlay 0x53)
+060034 r MBStatusColorSet
+0770ec s vm_ovl_call
+077538 s vm_ovl_his
+08d530 r func_8005FBF8_main
+089c78 r func_8005C02C_main
+089da0 r func_8005C154_main
+04e94c s vm_bomb_waits
+060f90 r func_800F5828_shared_board
+061078 r func_800F591C_shared_board
+0615f0 r func_800F5E24_shared_board
+057448 s vm_toads
+0600f8 s vm_status_pos
+0696e4 r func_800371DC_main
+# Minigames (tmp/cos/calls.py: the same function in both)
+03eaf0 r func_800335BC_main
+039018 r func_8002D4B8_main
+038398 r func_8002C834_main
+0231d8 r func_80016784_main
+0232fc r func_800168A8_main
+023434 r func_800169E0_main
+023554 r func_80016B00_main
+081c84 r func_80054B1C_main
+082040 r func_80054EE0_main
+0204c0 r func_80012640_main
+0207c4 r Hu3DCam3DToScreen
+020718 r func_80012888_main
+020754 r func_800128BC_main
+018ed0 r func_8000B690_main
+0116b4 r func_80003B70_main
+011738 s vm_channel
+015388 r func_800078F8_main
+0153cc r func_8000793C_main
+018d64 i
+018e78 r func_8000B638_main
+018f58 r func_8000B710_main
+01a340 r func_8000B880_main
+01a810 r func_8000BD50_main
+01a854 r func_8000BD94_main
+01aa08 r func_8000BF48_main
+01f4ac r func_80011460_main
+02109c r func_80014618_main
+0211c0 r func_8001476C_main
+023680 r func_80016C2C_main
+023a08 r func_80016FB4_main
+023d74 r func_80017320_main
+025770 r func_80017C10_main
+025830 r func_80017CD0_main
+025ba4 r func_80018044_main
+025f00 r func_800183A0_main
+0260a4 r func_80018544_main
+02662c r func_80018ACC_main
+026d28 r HmfLightMaxSet
+02838c r func_8001AC8C_main
+02a15c r func_8001CAA4_main
+02a9f4 r func_8001D33C_main
+02bb4c r func_8001E500_main
+02bca8 r func_8001E65C_main
+02bed4 r func_8001E888_main
+02c20c r func_8001EBC0_main
+02c59c r func_8001EF24_main
+02cdf0 r func_8001F734_main
+02d3c0 r func_8001FD08_main
+02f1a4 r func_80021AF4_main
+03e560 r func_8003302C_main
+03e808 r func_800332D4_main
+03ee44 r func_80033910_main
+03eea4 r func_80033970_main
+03f57c r func_80034048_main
+03f710 r func_800341D0_main
+053fe8 r func_800E9BD0_shared_board
+057a78 r func_800EDF90_shared_board
+05dcc8 r MBPlayerCoinAdd
+060c4c r MBVsSprCreateY
+060d94 r MBVsSprKill
+0680d4 i
+0695d8 r func_800370D0_main
+06961c r func_80037114_main
+069654 r func_8003714C_main
+06d4d0 r func_8003F578_main
+06d518 r func_8003F5C0_main
+0732d4 r func_80045EF4_main
+0732fc r func_80045F1C_main
+076bd0 r func_80047C0C_main
+076d80 r func_80047DBC_main
+076d98 r func_80047DD4_main
+076e54 r func_80047E90_main
+079518 r func_8004AA04_main
+079574 r func_8004AA60_main
+079684 r func_8004AB7C_main
+079868 r func_8004AD70_main
+079e60 i
+07a27c r func_8004B760_main
+07a2cc r func_8004B7B0_main
+07a7fc s vm_view_edges
+07b818 r func_8004CD04_main
+07c74c r print8
+081b28 r func_800549C0_main
+0822fc r func_80055194_main
+082314 r func_800551AC_main
+0823b0 r func_800552DC_main
+0824b4 r func_80055484_main
+082550 r HuSprGet
+0a2470 s vm_physical
+0a29a0 r guLookAt
+0a3f10 r func_8007E040_main
+0a4ba0 r func_8007B210_main
+0a5530 r bzero
+0a5610 r strlen
+0a5634 r memcpy
+0a73c0 r osViBlack
+0b0d98 r fmod
+0b0e70 r floor
+0b0fd0 r strcmp
+0b1960 r guLookAtF
+0b1c70 r func_80088520_main
+0b1cc0 r func_80088570_main
+0b1fa0 r func_80088850_main
+0b2400 r func_80088CB0_main
+0b3040 r func_800898F0_main
+0b30d0 r func_80089980_main
+0b3270 r HuVecAddScaled
+0b33e0 r HuVecNormalize3F
+0b3530 r HuVecCross
+0b3e20 r func_8008A6D0_main
+0b6340 r func_8008CBF0_main
+0b6410 r func_8008CCC0_main
+0b75d0 r cosd
+0b8070 r sincosdf
+0b80d0 r sind
+# (decided by reading)
+018a30 s vm_form_file
+0a56f0 s vm_nothing
+02cd6c r func_8001F6B0_main
+069764 i
+02864c r func_8001AFE4_main
+076724 r omSetObjPrio
+082160 r func_80054FF8_main
+0824f4 r func_800554C4_main
+01a7c8 r func_8000BD08_main
+01a89c r func_8000BDDC_main
+053fc8 s vm_background_store
+027138 i
+081420 s vm_nothing
+068dac i
+068e64 i
+02d580 r func_8001FED0_main
+02d5b4 r func_8001FF04_main
+02e1f8 r func_80020B48_main
+02e544 r func_80020E94_main
+02eda8 r func_800216F8_main
+02f1d0 r func_80021B20_main
+02cd78 r func_8001F6BC_main
+02cdb4 r func_8001F6F8_main
+028334 r func_8001AC34_main
+029760 r Hu3DModelPosGet
+027340 r func_80019C00_main
+02a4e0 r func_8001CE28_main
+03b7a8 r func_8002FE08_main
+089404 s vm_win_picture
+089544 r func_8005B8F8_main
+0896a0 r func_8005BA54_main
+020bc4 r func_80012D0C_main
+068cd4 s vm_text_load
+040e10 s vm_zero
+078ea8 r func_80049F98_main

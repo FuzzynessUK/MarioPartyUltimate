@@ -1,0 +1,3132 @@
+diff --git a/recompinput/CMakeLists.txt b/recompinput/CMakeLists.txt
+index 899372b..7976ba9 100644
+--- a/recompinput/CMakeLists.txt
++++ b/recompinput/CMakeLists.txt
+@@ -44,6 +44,10 @@ if (WIN32)
+     target_include_directories(recompinput PRIVATE ${sdl2_SOURCE_DIR}/include)
+ elseif (APPLE OR CMAKE_SYSTEM_NAME MATCHES "Linux")
+     target_include_directories(recompinput PRIVATE ${SDL2_INCLUDE_DIRS})
++elseif (EMSCRIPTEN)
++    # Emscripten's port of SDL2.
++    target_compile_options(recompinput PRIVATE -sUSE_SDL=2)
++    target_include_directories(recompinput PRIVATE ${EMSCRIPTEN_SYSROOT}/include/SDL2)
+ endif()
+ 
+ target_compile_options(recompinput PRIVATE
+@@ -55,3 +59,32 @@ if (WIN32)
+ endif()
+ 
+ target_link_libraries(recompinput PUBLIC)
++
++# A game that turns single-player mode off (set_single_player_mode(false)) plays as single-player mode does, every
++# controller and the keyboard as player 1, until players are assigned (src/players.cpp, is_single_player_mode), and an
++# assigned player then reads only their own device (src/profiles.cpp, get_n64_input). The first keyboard player's Reset
++# to defaults gives them the default keys, and the controls page shows the keyboard's keys of a player 1 on a controller
++# who still has it (src/profiles.cpp, reset_profile_bindings and controller_player_has_keyboard). A game that asks for
++# two or more players (set_player_count_range) has them assigned first, in Assign Players, as upstream's does.
++option(RECOMPINPUT_SINGLE_PLAYER_UNTIL_ASSIGNED "A multiplayer game plays as single-player mode until players are assigned; then the keyboard plays only its player, or player 1 while nobody has it (always on with Emscripten)" OFF)
++if (RECOMPINPUT_SINGLE_PLAYER_UNTIL_ASSIGNED OR EMSCRIPTEN)
++    target_compile_definitions(recompinput PRIVATE RECOMPINPUT_SINGLE_PLAYER_UNTIL_ASSIGNED=1)
++endif()
++
++# And with this one each controller plays a port of its own until then, in the order they were connected, and the
++# keyboard port 1 (src/input_state.cpp, controller_for_port): up to four people play with no setup. It turns the option
++# above on too. Off with Emscripten as well: a game of several players turns it on (set(RECOMPINPUT_PADS_IN_ORDER ON
++# CACHE BOOL "" FORCE) before add_subdirectory) and tells the game which ports have a pad to match
++# (get_detected_controller_count, in its get_connected_device_info).
++option(RECOMPINPUT_PADS_IN_ORDER "A multiplayer game plays each controller as a port of its own, in the order they were connected, and the keyboard as port 1, until players are assigned" OFF)
++if (RECOMPINPUT_PADS_IN_ORDER)
++    target_compile_definitions(recompinput PRIVATE RECOMPINPUT_SINGLE_PLAYER_UNTIL_ASSIGNED=1 RECOMPINPUT_PADS_IN_ORDER=1)
++endif()
++
++# A controller pulled out and plugged in again goes back to the player who had it (src/players.cpp,
++# reconnect_player_controller), where upstream's player kept the controller that went and had no input until players
++# were assigned again. On with Emscripten and with RECOMPINPUT_PADS_IN_ORDER.
++option(RECOMPINPUT_RECONNECT_PLAYERS "A controller plugged in again goes back to the player who had it (always on with Emscripten and RECOMPINPUT_PADS_IN_ORDER)" OFF)
++if (RECOMPINPUT_RECONNECT_PLAYERS OR RECOMPINPUT_PADS_IN_ORDER OR EMSCRIPTEN)
++    target_compile_definitions(recompinput PRIVATE RECOMPINPUT_RECONNECT_PLAYERS=1)
++endif()
+diff --git a/recompinput/include/recompinput/input_state.h b/recompinput/include/recompinput/input_state.h
+index 1961e29..0dc0354 100644
+--- a/recompinput/include/recompinput/input_state.h
++++ b/recompinput/include/recompinput/input_state.h
+@@ -20,14 +20,22 @@ namespace recompinput {
+         std::array<float, 2> rotation_delta{};
+         std::array<float, 2> pending_rotation_delta{};
+         bool rumble_failed;
++        // With RECOMPINPUT_PADS_IN_ORDER, the port it plays until players are assigned (input_state.cpp,
++        // add_controller_state), -1 for none.
++        int port;
+ 
+-        ControllerState() : controller{}, latest_accelerometer{}, motion{}, prev_gyro_timestamp{}, rotation_delta{}, pending_rotation_delta{}, rumble_failed{} {
++        ControllerState() : controller{}, latest_accelerometer{}, motion{}, prev_gyro_timestamp{}, rotation_delta{}, pending_rotation_delta{}, rumble_failed{}, port{ -1 } {
+             motion.Reset();
+             motion.SetCalibrationMode(GamepadMotionHelpers::CalibrationMode::Stillness | GamepadMotionHelpers::CalibrationMode::SensorFusion);
+         };
+     };
+ 
+     void poll_inputs();
++    // How many controllers are connected. With RECOMPINPUT_PADS_IN_ORDER, until players are assigned, each plays a port
++    // of its own, kept while it is connected, the first port 1, the second port 2 and so on (input_state.cpp): the
++    // count is then up to the highest port a controller holds, so a game's get_connected_device_info tells it those
++    // ports and port 1, the keyboard's, have a controller, a port left by a pad pulled out included.
++    size_t get_detected_controller_count();
+     void set_rumble(int controller_num, bool on);
+     void update_rumble();
+     bool should_override_keystate(SDL_Scancode key, SDL_Keymod mod);
+diff --git a/recompinput/include/recompinput/players.h b/recompinput/include/recompinput/players.h
+index 6c59b61..e169475 100644
+--- a/recompinput/include/recompinput/players.h
++++ b/recompinput/include/recompinput/players.h
+@@ -3,6 +3,13 @@
+ 
+ #include "recompinput.h"
+ 
++// With RECOMPINPUT_RECONNECT_PLAYERS, from SDL_CONTROLLERDEVICEADDED: a controller plugged in again goes back to the
++// player who had it (players.cpp). Declared apart from the namespace's other lines, which a game's RecompFrontend can
++// have formatted otherwise, so the web's change merges into it.
++namespace recompinput::players {
++    void reconnect_player_controller(SDL_GameController* controller);
++}
++
+ namespace recompinput {
+     struct Player {
+         SDL_GameController* controller = nullptr;
+@@ -23,6 +30,7 @@ namespace recompinput {
+         void set_max_number_of_players(size_t max_players);
+         void set_player_count_range(size_t min_players, size_t max_players);
+         const Player& get_player(int player_index, bool temp_player = false);
++        int get_player_of_joystick(SDL_JoystickID joystick_id); // -1 no player's
+         bool get_player_is_assigned(int player_index, bool temp_player = false);
+         bool has_enough_players_assigned();
+         InputDevice get_player_input_device(int player_index, bool temp_player = false);
+diff --git a/recompinput/include/recompinput/profiles.h b/recompinput/include/recompinput/profiles.h
+index 45bedd1..2d1f15e 100644
+--- a/recompinput/include/recompinput/profiles.h
++++ b/recompinput/include/recompinput/profiles.h
+@@ -56,8 +56,14 @@ namespace recompinput {
+         int get_controller_profile_index_from_sdl_controller(SDL_GameController *game_controller);
+         std::string get_mp_keyboard_profile_key(int player_index);
+         std::string get_mp_keyboard_profile_name(int player_index);
++        // Whether a controller player also plays the keyboard, on their keyboard profile: with
++        // RECOMPINPUT_SINGLE_PLAYER_UNTIL_ASSIGNED, player 1 while nobody has been given it. Otherwise never.
++        bool controller_player_has_keyboard(int player_index);
+         void initialize_input_bindings();
+         int get_sp_controller_profile_index();
++        constexpr int own_profile_players = 4; // each player's own buttons (use_own_profiles)
++        void use_own_profiles();
++        int get_menu_profile_index(SDL_JoystickID joystick_id);
+         int get_sp_keyboard_profile_index();
+         int get_or_create_mp_keyboard_profile_index(int player_index);
+         std::string get_string_from_controller_guid(ControllerGUID guid);
+diff --git a/recompinput/src/input_binding.cpp b/recompinput/src/input_binding.cpp
+index 45d55a7..94a9337 100644
+--- a/recompinput/src/input_binding.cpp
++++ b/recompinput/src/input_binding.cpp
+@@ -54,6 +54,10 @@ namespace recompinput {
+             return true;
+         }
+ 
++        if (players::get_player_input_device(BindingState.player_index) != InputDevice::Controller) {
++            return true; // nobody's controller yet: any one shows the button meant
++        }
++
+         const auto& player = players::get_player(BindingState.player_index);
+         if (player.controller != nullptr) {
+             SDL_JoystickID assigned_id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(player.controller));
+diff --git a/recompinput/src/input_events.cpp b/recompinput/src/input_events.cpp
+index c76a1dc..dee8156 100644
+--- a/recompinput/src/input_events.cpp
++++ b/recompinput/src/input_events.cpp
+@@ -5,6 +5,12 @@
+ #include "recompui/config.h"
+ #include "ultramodern/ultramodern.hpp"
+ 
++#ifdef __EMSCRIPTEN__
++#include <atomic>
++#include <vector>
++#include <emscripten/html5.h>
++#endif
++
+ static struct {
+     std::list<std::filesystem::path> files_dropped;
+ } DropState;
+@@ -38,7 +44,79 @@ void purge_deferred_controller_profiles() {
+     deferred_controller_profiles.clear();
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// On a page the cursor lock below is the browser's pointer lock, which SDL asks for when relative mode goes on and the
++// browser grants at a click or key. The browser also ends it by itself: at Esc, which then never reaches the page, and
++// when the page loses focus. Emscripten's SDL keeps relative mode on through that, and sends the cursor's position on
++// the canvas as motion from the last locked one, so a game looking with the mouse turned at once by however far that
++// was, and kept turning as the cursor moved; and Esc opened the menu only when pressed a second time. Here motion
++// counts only while the browser holds the lock, and a lock the browser ended while it was wanted opens the menu as Esc
++// does natively. Closing the menu turns relative mode on again, and SDL asks for the lock at once if the player's
++// click or key there still allows it, else at their next one (browsers don't count Esc as one).
++static std::atomic<bool> web_pointer_locked = false;
++static SDL_EventFilter web_next_filter = nullptr;
++static void* web_next_filter_userdata = nullptr;
++
++// Called on the page's thread at once, before the motion SDL's handlers then send on the thread they run on.
++static EM_BOOL web_pointerlock_change(int, const EmscriptenPointerlockChangeEvent* event, void*) {
++    web_pointer_locked = event->isActive;
++    return EM_FALSE;
++}
++
++// Run as SDL pushes an event, before any event watch sees it (a game's own mouse look included).
++static int web_mouse_filter(void*, SDL_Event* event) {
++    if (event->type == SDL_MOUSEMOTION && SDL_GetRelativeMouseMode() && !web_pointer_locked) {
++        return 0;
++    }
++    return web_next_filter != nullptr ? web_next_filter(web_next_filter_userdata, event) : 1;
++}
++
++static void web_watch_pointer_lock() {
++    static bool watching = false;
++    static bool had_lock = false;
++    if (!watching) {
++        watching = true;
++        emscripten_set_pointerlockchange_callback_on_thread(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, nullptr, EM_FALSE,
++            web_pointerlock_change, EM_CALLBACK_THREAD_CONTEXT_MAIN_RUNTIME_THREAD);
++        // RT64 chains the filter it finds when it installs its own, and this one chains whatever came before it.
++        if (!SDL_GetEventFilter(&web_next_filter, &web_next_filter_userdata)) {
++            web_next_filter = nullptr;
++            web_next_filter_userdata = nullptr;
++        }
++        // SDL_SetEventFilter drops every event still queued, and this runs before the first is read: among them the
++        // SDL_CONTROLLERDEVICEADDED SDL_Init queues for each gamepad already there (one pressed as the page loads), which
++        // was then never opened. So they are taken out first and queued again after.
++        int count = SDL_PeepEvents(nullptr, 0, SDL_PEEKEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT);
++        std::vector<SDL_Event> queued(count > 0 ? count : 0);
++        count = queued.empty() ? 0 : SDL_PeepEvents(queued.data(), int(queued.size()), SDL_GETEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT);
++        SDL_SetEventFilter(web_mouse_filter, nullptr);
++        if (count > 0) {
++            SDL_PeepEvents(queued.data(), count, SDL_ADDEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT);
++        }
++    }
++
++    // Relative mode is still on only if the lock ended without this side turning it off (a menu opened another way).
++    bool has_lock = web_pointer_locked;
++    if (had_lock && !has_lock && SDL_GetRelativeMouseMode() && ultramodern::is_game_started()) {
++        SDL_Event escape{};
++        escape.type = SDL_KEYDOWN;
++        escape.key.state = SDL_PRESSED;
++        escape.key.keysym.scancode = SDL_SCANCODE_ESCAPE;
++        escape.key.keysym.sym = SDLK_ESCAPE;
++        recompui::queue_event(escape);
++    }
++    had_lock = has_lock;
++}
++#endif
++
++// Set by the window's close, which SDL follows with an SDL_QUIT when it is the last window.
++static bool window_closed = false;
++
+ bool sdl_event_filter(void* userdata, SDL_Event* event) {
++    // Before the switch, so each upstream's own handling of window events below stays as it is.
++    if (event->type == SDL_WINDOWEVENT && event->window.event == SDL_WINDOWEVENT_CLOSE) {
++        window_closed = true;
++    }
+     switch (event->type) {
+     case SDL_EventType::SDL_KEYDOWN:
+     {
+@@ -56,7 +134,10 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
+             recompui::config::graphics::toggle_fullscreen();
+         }
+         if (binding::is_binding()) {
+-            if (keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_ESCAPE) {
++            const SDL_Scancode code = keyevent->keysym.scancode;
++            if (binding::get_scanning_device() == InputDevice::Controller && (code == SDL_SCANCODE_BACKSPACE || code == SDL_SCANCODE_DELETE)) {
++                binding::set_scanned_input({}); // none
++            } else if (keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_ESCAPE) {
+                 binding::stop_scanning();
+             }
+             else if (binding::get_scanning_device() == InputDevice::Keyboard) {
+@@ -84,8 +165,13 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
+                 SDL_GameControllerSetSensorEnabled(controller, SDL_SensorType::SDL_SENSOR_GYRO, SDL_TRUE);
+                 SDL_GameControllerSetSensorEnabled(controller, SDL_SensorType::SDL_SENSOR_ACCEL, SDL_TRUE);
+             }
++            players::reconnect_player_controller(controller);
+         }
+         
++        if (controller == nullptr) {
++            printf("  Couldn't be opened: %s\n", SDL_GetError());
++            break;
++        }
+         ControllerGUID guid = profiles::get_guid_from_sdl_controller(controller);
+         if (profiles::get_controller_by_guid(guid) < 0) {
+             if (players::is_single_player_mode()) {
+@@ -95,6 +181,13 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
+                 profiles::add_controller(guid, profile_index);
+             }
+         }
++#ifdef RECOMPINPUT_SINGLE_PLAYER_UNTIL_ASSIGNED
++        // A game that allows more players makes a controller's profile at once, as the controls page's player cards list
++        // them, though it plays as single-player mode until players are assigned (players.cpp).
++        if (players::get_max_number_of_players() > 1) {
++            purge_deferred_controller_profiles();
++        }
++#endif
+     }
+     break;
+     case SDL_EventType::SDL_CONTROLLERDEVICEREMOVED:
+@@ -105,7 +198,12 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
+     }
+     break;
+     case SDL_EventType::SDL_QUIT: {
+-        if (!ultramodern::is_game_started()) {
++        // A window closed by its player asks first. SDL sends SDL_QUIT with no window close before it for SIGTERM and
++        // SIGINT too (a session logging out, a service manager, a terminal's Ctrl+C, timeout), and there nobody can
++        // answer the prompt, so the program would never end: that quits at once.
++        bool asked_by_player = window_closed;
++        window_closed = false;
++        if (!ultramodern::is_game_started() || !asked_by_player) {
+             ultramodern::quit();
+             return true;
+         }
+@@ -188,6 +286,10 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
+         }
+         break;
+     case SDL_EventType::SDL_CONTROLLERSENSORUPDATE:
++        // (One still queued from a controller that is gone: get_controller_state would make it a state again.)
++        if (recompinput::get_controller_from_joystick_id(event->csensor.which) == nullptr) {
++            break;
++        }
+         if (event->csensor.sensor == SDL_SensorType::SDL_SENSOR_ACCEL) {
+             // Convert acceleration to g's.
+             float x = event->csensor.data[0] / SDL_STANDARD_GRAVITY;
+@@ -217,6 +319,11 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
+             recompinput::add_rotation_deltas(event->csensor.which, rot_x, rot_y);
+         }
+         break;
++    case SDL_EventType::SDL_MOUSEBUTTONDOWN:
++        // A click while a button is waited for: never mind it (else nothing could be clicked without a controller to press).
++        if (binding::is_binding()) binding::stop_scanning();
++        else queue_if_enabled(event);
++        break;
+     case SDL_EventType::SDL_MOUSEMOTION:
+         if (!recompinput::game_input_disabled()) {
+             SDL_MouseMotionEvent* motion_event = &event->motion;
+@@ -250,6 +357,9 @@ void handle_events() {
+     SDL_Event cur_event;
+     static bool started = false;
+     static bool exited = false;
++#ifdef __EMSCRIPTEN__
++    web_watch_pointer_lock();
++#endif
+     while (SDL_PollEvent(&cur_event) && !exited) {
+         exited = sdl_event_filter(nullptr, &cur_event);
+ 
+diff --git a/recompinput/src/input_state.cpp b/recompinput/src/input_state.cpp
+index 03ed871..4cd6466 100644
+--- a/recompinput/src/input_state.cpp
++++ b/recompinput/src/input_state.cpp
+@@ -21,6 +21,8 @@ static struct {
+     std::atomic_int32_t mouse_wheel_pos = 0;
+     std::mutex controllers_mutex;
+     std::vector<SDL_GameController*> detected_controllers{};
++    // RECOMPINPUT_PADS_IN_ORDER's controller of each port, nullptr where none is (controller_for_port).
++    std::vector<SDL_GameController*> port_controllers{};
+     std::unordered_map<SDL_JoystickID, ControllerState> controller_states;
+ 
+     std::array<float, 2> mouse_delta{};
+@@ -31,6 +33,62 @@ static struct {
+     InputArray<bool> rumble_active{};
+ } InputState;
+ 
++#ifdef RECOMPINPUT_PADS_IN_ORDER
++// RECOMPINPUT_PADS_IN_ORDER, for a game of several players: until players are assigned, each controller plays a port of
++// its own, where single-player mode gives every controller to every port, so a second pad moved player 1 too and a menu
++// that each player works with a pad of their own (a character select) had every cursor move at once. Its buttons,
++// sticks, gyro and rumble are that port's alone; the keyboard plays port 1 (profiles.cpp). Assigned players play as
++// before. A controller takes its port as it connects, the lowest one no connected controller holds, and keeps it while
++// it is connected (add_controller_state), as a console's pad stays in its socket: the order they were connected in, a
++// pad pulled out leaves its port empty, and one plugged in again takes it back. They were ports in the order of SDL's
++// instance ids, which rise with each connection, so a pad plugged in again went last and every pad after its old port
++// moved up one. The caller holds controllers_mutex.
++static SDL_GameController* controller_for_port(int controller_num) {
++    if (controller_num < 0 || (size_t)controller_num >= InputState.port_controllers.size()) {
++        return nullptr;
++    }
++    return InputState.port_controllers[controller_num];
++}
++#endif
++
++// The port an unassigned controller plays: -1 none.
++namespace recompinput {
++int port_of_joystick(SDL_JoystickID joystick_id) {
++#ifdef RECOMPINPUT_PADS_IN_ORDER
++    std::lock_guard lock{ InputState.controllers_mutex };
++    for (size_t i = 0; i < InputState.port_controllers.size(); i++) {
++        SDL_GameController* controller = InputState.port_controllers[i];
++        if (controller != nullptr && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(controller)) == joystick_id) {
++            return (int)i;
++        }
++    }
++    return -1;
++#else
++    return 0;
++#endif
++}
++}
++
++// The controllers SDL's events have opened, not detected_controllers, which only poll_inputs fills: a game asks which
++// ports have a controller (osContInit) as it boots, before its first read of them, and the count there was 0, so a
++// game that counts its players once at boot offered one whatever was plugged in.
++size_t recompinput::get_detected_controller_count() {
++    std::lock_guard lock{ InputState.controllers_mutex };
++    size_t count = 0;
++    for (const auto& [id, state] : InputState.controller_states) {
++        (void)id;
++        if (state.controller != nullptr) {
++#ifdef RECOMPINPUT_PADS_IN_ORDER
++            // Up to the highest port held: a pad that plays port 3 while port 2's is pulled out still plays.
++            count = std::max(count, (size_t)(state.port + 1));
++#else
++            count++;
++#endif
++        }
++    }
++    return count;
++}
++
+ void recompinput::poll_inputs() {
+     InputState.keys = SDL_GetKeyboardState(&InputState.numkeys);
+     InputState.keymod = SDL_GetModState();
+@@ -51,11 +109,25 @@ void recompinput::poll_inputs() {
+                 InputState.detected_controllers.push_back(controller);
+             }
+         }
++#ifdef RECOMPINPUT_PADS_IN_ORDER
++        InputState.port_controllers.clear();
++        for (const auto& [id, state] : InputState.controller_states) {
++            (void)id;
++            if (state.controller != nullptr && state.port >= 0) {
++                if ((size_t)state.port >= InputState.port_controllers.size()) {
++                    InputState.port_controllers.resize(state.port + 1, nullptr);
++                }
++                InputState.port_controllers[state.port] = state.controller;
++            }
++        }
++#endif
+     }
+ 
+     // Read the deltas while resetting them to zero.
+     {
+-        std::lock_guard lock{ InputState.pending_input_mutex };
++        // Both: controller_states is controllers_mutex's (a controller added or removed at that moment, under it alone,
++        // changed the map as it was walked here).
++        std::scoped_lock lock{ InputState.controllers_mutex, InputState.pending_input_mutex };
+ 
+         for (auto &state_pair : InputState.controller_states) {
+             ControllerState &state = state_pair.second;
+@@ -68,6 +140,113 @@ void recompinput::poll_inputs() {
+     }
+ }
+ 
++#ifdef __EMSCRIPTEN__
++#include <chrono>
++#include <cstring>
++#include <emscripten.h>
++#include <emscripten/html5.h>
++#include <emscripten/threading.h>
++
++// Emscripten's SDL2 has no rumble (SDL_JoystickRumble is unsupported there), so on a page it goes to the browser's
++// Gamepad API, on the main thread where that is: vibrationActuator.playEffect("dual-rumble") on the gamepad behind
++// the joystick, its weak (high frequency) motor as SDL_JoystickRumble's is driven.
++EM_JS(void, recompinput_web_rumble, (int index, int strength), {
++    const pad = navigator.getGamepads ? navigator.getGamepads()[index] : null;
++    const actuator = pad && pad.vibrationActuator;
++    if (actuator && strength > 0) {
++        actuator.playEffect('dual-rumble', { duration: 5000, strongMagnitude: 0, weakMagnitude: strength / 65535 })
++            .catch(() => {});
++    } else if (actuator) {
++        actuator.reset().catch(() => {});
++    }
++});
++
++// SDL's own, which names a joystick on Emscripten: SDL_CreateJoystickName(0, 0, NULL, id) of the browser gamepad's id.
++extern "C" char *SDL_CreateJoystickName(Uint16 vendor, Uint16 product, const char *vendor_name, const char *product_name);
++
++// The browser's index of the gamepad behind a joystick, or -1. SDL keeps it to itself, and its name for the joystick
++// isn't the gamepad's id: the id comes through Emscripten's EmscriptenGamepadEvent cut to 63 bytes, which Chrome's ids
++// for other than XInput pads run past ("DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)"),
++// and SDL renames it (a maker's name shortened, "HORI CO.,LTD" to "HORI", or cut off the front when it shows again
++// later). So each gamepad's id as Emscripten gives it is named the way SDL named the joystick, and among the gamepads
++// of that name no connected joystick has found yet (claimed, by browser index), the joystick is the k-th, for the k-th
++// of the name among the joysticks that haven't found theirs, in the order SDL saw them connect (instance id). Taken
++// over every gamepad, a pad plugged in again (a new, higher instance id) at a lower browser index than an older pad of
++// its name found the older one's gamepad, and both players' rumble went to one pad.
++static int web_gamepad_index(SDL_Joystick* joystick, const std::unordered_map<SDL_JoystickID, int>& claimed) {
++    const char *name = SDL_JoystickName(joystick);
++    SDL_JoystickID id = SDL_JoystickInstanceID(joystick);
++    if (name == nullptr) {
++        return -1;
++    }
++    if (emscripten_sample_gamepad_data() != EMSCRIPTEN_RESULT_SUCCESS) {
++        return -1;
++    }
++    int rank = 0;
++    for (int i = 0; i < SDL_NumJoysticks(); i++) {
++        const char *other = SDL_JoystickNameForIndex(i);
++        SDL_JoystickID other_id = SDL_JoystickGetDeviceInstanceID(i);
++        rank += other_id < id && !claimed.contains(other_id) && other != nullptr && strcmp(other, name) == 0;
++    }
++    EmscriptenGamepadEvent pad;
++    for (int i = 0; i < emscripten_get_num_gamepads(); i++) {
++        if (emscripten_get_gamepad_status(i, &pad) != EMSCRIPTEN_RESULT_SUCCESS) {
++            continue;
++        }
++        bool taken = false;
++        for (const auto& [other_id, index] : claimed) {
++            taken |= other_id != id && index == i;
++        }
++        if (taken) {
++            continue;
++        }
++        char *pad_name = SDL_CreateJoystickName(0, 0, nullptr, pad.id);
++        bool same = pad_name != nullptr && strcmp(pad_name, name) == 0;
++        SDL_free(pad_name);
++        if (same && rank-- == 0) {
++            return i;
++        }
++    }
++    return -1;
++}
++
++// Called every retrace for every pad. Only a change of strength goes to the page, and, since a browser ends an effect
++// after 5 seconds at most, a rumble still on once a second. The gamepad is found as the joystick is first rumbled (a
++// reset, as it is opened) and kept: a browser's index for a gamepad stays while it is connected.
++static int web_rumble(SDL_Joystick* joystick, uint16_t strength) {
++    struct Played {
++        int index = -1;
++        uint16_t strength = 0;
++        std::chrono::steady_clock::time_point at;
++    };
++    static std::unordered_map<SDL_JoystickID, Played> played;
++    SDL_JoystickID id = SDL_JoystickInstanceID(joystick);
++    auto now = std::chrono::steady_clock::now();
++    auto [it, added] = played.try_emplace(id);
++    Played &p = it->second;
++    if (!added && strength == p.strength && (strength == 0 || now - p.at < std::chrono::seconds(1))) {
++        return 0;
++    }
++    p.strength = strength;
++    p.at = now;
++    if (p.index < 0) {
++        // The gamepads found by the joysticks still connected: one pulled out leaves its gamepad to the next.
++        std::unordered_map<SDL_JoystickID, int> claimed;
++        for (int i = 0; i < SDL_NumJoysticks(); i++) {
++            auto found = played.find(SDL_JoystickGetDeviceInstanceID(i));
++            if (found != played.end() && found->first != id && found->second.index >= 0) {
++                claimed[found->first] = found->second.index;
++            }
++        }
++        p.index = web_gamepad_index(joystick, claimed);
++    }
++    if (p.index >= 0) {
++        emscripten_async_run_in_main_runtime_thread(EM_FUNC_SIG_VII, recompinput_web_rumble, p.index, int(strength));
++    }
++    return 0;
++}
++#endif
++
+ void recompinput::set_rumble(int controller_num, bool on) {
+     InputState.rumble_active[controller_num] = on;
+ }
+@@ -82,13 +261,21 @@ void recompinput::update_rumble() {
+     auto do_rumble = [](SDL_GameController* controller, uint16_t rumble_strength, uint32_t duration) {
+         SDL_Joystick* joystick = SDL_GameControllerGetJoystick(controller);
+         SDL_JoystickID joystick_id = SDL_JoystickInstanceID(joystick);
+-        ControllerState &state = InputState.controller_states[joystick_id];
++        auto it = InputState.controller_states.find(joystick_id);
++        if (it == InputState.controller_states.end()) {
++            return; // (an assigned player's, pulled out)
++        }
++        ControllerState &state = it->second;
+ 
+         // Skip setting rumble for controllers that failed to rumble previously.
+         if (state.rumble_failed) {
+            return;
+         }
++#ifdef __EMSCRIPTEN__
++        int err = web_rumble(joystick, rumble_strength);
++#else
+         int err = SDL_JoystickRumble(joystick, 0, rumble_strength, duration);
++#endif
+         if (err != 0) {
+             state.rumble_failed = true;
+         }
+@@ -99,6 +286,11 @@ void recompinput::update_rumble() {
+         return;
+     }
+     size_t rumbles_to_run = recompinput::players::is_single_player_mode() ? 1 : recompinput::players::get_number_of_assigned_players();
++#ifdef RECOMPINPUT_PADS_IN_ORDER
++    if (recompinput::players::is_single_player_mode()) {
++        rumbles_to_run = recompinput::get_detected_controller_count();
++    }
++#endif
+     if (rumbles_to_run > InputState.cur_rumble.size()) {
+         rumbles_to_run = InputState.cur_rumble.size();
+     }
+@@ -120,9 +312,15 @@ void recompinput::update_rumble() {
+         {
+             std::lock_guard lock{ InputState.controllers_mutex };
+             if (recompinput::players::is_single_player_mode()) {
++#ifdef RECOMPINPUT_PADS_IN_ORDER
++                if (SDL_GameController* controller = controller_for_port((int)i)) {
++                    do_rumble(controller, rumble_strength, duration);
++                }
++#else
+                 for (const auto &controller : InputState.detected_controllers) {
+                     do_rumble(controller, rumble_strength, duration);
+                 }
++#endif
+             }
+             else {
+                 auto &player = recompinput::players::get_player(i);
+@@ -141,9 +339,15 @@ bool controller_button_state(int controller_num, int32_t input_id) {
+         {
+             std::lock_guard lock{ InputState.controllers_mutex };
+             if (recompinput::players::is_single_player_mode()) {
++#ifdef RECOMPINPUT_PADS_IN_ORDER
++                if (SDL_GameController* controller = controller_for_port(controller_num)) {
++                    ret |= SDL_GameControllerGetButton(controller, button);
++                }
++#else
+                 for (const auto &controller : InputState.detected_controllers) {
+                     ret |= SDL_GameControllerGetButton(controller, button);
+                 }
++#endif
+             }
+             else {
+                 auto &player = recompinput::players::get_player(controller_num);
+@@ -184,12 +388,18 @@ float controller_axis_state(int controller_num, int32_t input_id, bool allow_sup
+ 
+             std::lock_guard lock{ InputState.controllers_mutex };
+             if (recompinput::players::is_single_player_mode()) {
++#ifdef RECOMPINPUT_PADS_IN_ORDER
++                if (SDL_GameController* controller = controller_for_port(controller_num)) {
++                    ret = gather_axis_state(controller);
++                }
++#else
+                 for (SDL_GameController *controller : InputState.detected_controllers) {
+                     float controller_state = gather_axis_state(controller);
+                     if (fabsf(controller_state) > fabsf(ret)) {
+                         ret = controller_state;
+                     }
+                 }
++#endif
+             }
+             else {
+                 auto &player = recompinput::players::get_player(controller_num);
+@@ -283,11 +493,17 @@ void recompinput::get_gyro_deltas(int controller_num, float* x, float* y) {
+     if (players::is_single_player_mode()) {
+         {
+             std::lock_guard lock{ InputState.controllers_mutex };
++#ifdef RECOMPINPUT_PADS_IN_ORDER
++            if (SDL_GameController* controller = controller_for_port(controller_num)) {
++                cur_rotation_delta = InputState.controller_states[SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(controller))].rotation_delta;
++            }
++#else
+             for (const auto &state_pair : InputState.controller_states) {
+                 const ControllerState &state = state_pair.second;
+                 cur_rotation_delta[0] += state.rotation_delta[0];
+                 cur_rotation_delta[1] += state.rotation_delta[1];
+             }
++#endif
+         }
+ 
+     } else {
+@@ -298,8 +514,11 @@ void recompinput::get_gyro_deltas(int controller_num, float* x, float* y) {
+             return;
+         }
+         SDL_JoystickID joystick_id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(player.controller));
+-        ControllerState &state = get_controller_state(joystick_id);
+-        cur_rotation_delta = state.rotation_delta;
++        std::lock_guard lock{ InputState.controllers_mutex };
++        auto it = InputState.controller_states.find(joystick_id);
++        if (it != InputState.controller_states.end()) {
++            cur_rotation_delta = it->second.rotation_delta;
++        }
+     }
+ 
+     *x = cur_rotation_delta[0] * sensitivity;
+@@ -391,6 +610,24 @@ SDL_GameController *recompinput::get_controller_from_joystick_id(SDL_JoystickID
+ void recompinput::add_controller_state(SDL_JoystickID joystick_id, SDL_GameController* controller) {
+     std::lock_guard lock{ InputState.controllers_mutex };
+     ControllerState& state = InputState.controller_states[SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(controller))];
++#ifdef RECOMPINPUT_PADS_IN_ORDER
++    // The lowest port no connected controller holds (controller_for_port).
++    if (state.controller == nullptr) {
++        state.port = 0;
++        for (bool taken = true; taken; ) {
++            taken = false;
++            for (const auto& [id, other] : InputState.controller_states) {
++                (void)id;
++                if (&other != &state && other.controller != nullptr && other.port == state.port) {
++                    taken = true;
++                    state.port++;
++                    break;
++                }
++            }
++        }
++        printf("  Port: %d\n", state.port + 1);
++    }
++#endif
+     state.controller = controller;
+ }
+ 
+@@ -400,10 +637,13 @@ void recompinput::remove_controller_state(SDL_JoystickID joystick_id) {
+ }
+ 
+ void recompinput::add_rotation_deltas(SDL_JoystickID joystick_id, float rot_x, float rot_y) {
+-    std::lock_guard lock{ InputState.pending_input_mutex };
+-    ControllerState &state = InputState.controller_states[joystick_id];
+-    state.pending_rotation_delta[0] += rot_x;
+-    state.pending_rotation_delta[1] += rot_y;
++    std::scoped_lock lock{ InputState.controllers_mutex, InputState.pending_input_mutex };
++    auto it = InputState.controller_states.find(joystick_id);
++    if (it == InputState.controller_states.end()) {
++        return; // (an event still queued from a controller that is gone)
++    }
++    it->second.pending_rotation_delta[0] += rot_x;
++    it->second.pending_rotation_delta[1] += rot_y;
+ }
+ 
+ void recompinput::add_mouse_deltas(float delta_x, float delta_y) {
+diff --git a/recompinput/src/players.cpp b/recompinput/src/players.cpp
+index 08cb3f3..7cc459b 100644
+--- a/recompinput/src/players.cpp
++++ b/recompinput/src/players.cpp
+@@ -74,7 +74,18 @@ size_t players::get_max_number_of_players() {
+ }
+ 
+ bool players::is_single_player_mode() {
++#ifdef RECOMPINPUT_SINGLE_PLAYER_UNTIL_ASSIGNED
++    // Until players are assigned a multiplayer game plays as single-player mode: every controller and the keyboard are
++    // player 1, with the single-player profiles, and the controls page shows them with its Assign players button
++    // (get_max_number_of_players stays the game's). Upstream's port 1 had only the keyboard then, and no controller
++    // reached the game until one was assigned: a game played alone needed the assignment first, a pad on its own too.
++    // A game that asks for more players than one (set_player_count_range(2, 2) as a game's 2P mode is chosen)
++    // is no single-player game while nobody is assigned, so has_enough_players_assigned is false and the UI opens
++    // Assign Players for it, as upstream's does: else its second player had no input and its menus waited for them.
++    return PlayerState.single_player_mode || (PlayerState.players.get_count() == 0 && PlayerState.min_players <= 1);
++#else
+     return PlayerState.single_player_mode;
++#endif
+ }
+ 
+ void players::set_single_player_mode(bool single_player) {
+@@ -109,10 +120,52 @@ bool players::get_player_is_assigned(int player_index, bool temp_player) {
+     return PlayerState.get_player_array(temp_player).player_is_assigned(player_index);
+ }
+ 
++int port_of_joystick(SDL_JoystickID joystick_id); // input_state.cpp
++int players::get_player_of_joystick(SDL_JoystickID joystick_id) {
++    if (is_single_player_mode()) {
++        return port_of_joystick(joystick_id);
++    }
++    for (size_t i = 0; i < PlayerState.players.get_count(); i++) {
++        SDL_GameController* controller = PlayerState.players[i].controller;
++        if (controller != nullptr && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(controller)) == joystick_id) {
++            return (int)i;
++        }
++    }
++    return -1;
++}
++
+ bool players::has_enough_players_assigned() {
+     return PlayerState.players.get_count() >= PlayerState.min_players;
+ }
+ 
++// RECOMPINPUT_RECONNECT_PLAYERS: a controller that comes back (a cable pulled and plugged in again, a wireless pad's
++// drop) is a new SDL controller with a new instance id, while its player still held the one that went, which reads
++// nothing once it is detached: that player had no input until players were assigned again. The player whose
++// controller is detached and of the same identity as the one that came back (the hash its profile is kept under) gets
++// the new one, among the assigned players and those being assigned. Two pads of one model are one identity (a browser
++// gives no serial), so either one plugged in again goes to the first such player.
++void players::reconnect_player_controller(SDL_GameController* controller) {
++#ifdef RECOMPINPUT_RECONNECT_PLAYERS
++    uint64_t hash = profiles::get_guid_from_sdl_controller(controller).hash;
++    for (PlayerArray* player_array : { &PlayerState.players, &PlayerState.temp_players }) {
++        for (size_t i = 0; i < player_array->get_count(); i++) {
++            Player& player = (*player_array)[i];
++            if (player.controller != nullptr && player.controller != controller &&
++                !SDL_GameControllerGetAttached(player.controller) &&
++                profiles::get_guid_from_sdl_controller(player.controller).hash == hash) {
++                if (player_array == &PlayerState.players) {
++                    printf("  Back as player %zu's controller\n", i + 1);
++                }
++                player.controller = controller;
++                break;
++            }
++        }
++    }
++#else
++    (void)controller;
++#endif
++}
++
+ InputDevice players::get_player_input_device(int player_index, bool temp_player) {
+     auto player_array = PlayerState.get_player_array(temp_player);
+     if (!player_array.player_is_assigned(player_index)) {
+@@ -153,17 +206,7 @@ void playerassignment::commit_player_assignment() {
+     stop_and_close_modal();
+ 
+     PlayerState.players = PlayerState.temp_players;
+-    for (int i = 0; i < players::get_number_of_assigned_players(); i++) {
+-        Player &player = PlayerState.players[i];
+-        if (player.controller != nullptr) {
+-            int cont_profile_index = profiles::get_controller_profile_index_from_sdl_controller(player.controller);
+-            if (cont_profile_index >= 0) {
+-                profiles::set_input_profile_for_player(i, cont_profile_index, InputDevice::Controller);
+-            }
+-        } else {
+-            profiles::set_input_profile_for_player(i, profiles::get_or_create_mp_keyboard_profile_index(i), InputDevice::Keyboard);
+-        }
+-    }
++    profiles::use_own_profiles(); // each player's own buttons, whichever controller they hold
+ }
+ 
+ void playerassignment::add_keyboard_player() {
+diff --git a/recompinput/src/profiles.cpp b/recompinput/src/profiles.cpp
+index c89956e..0ff0487 100644
+--- a/recompinput/src/profiles.cpp
++++ b/recompinput/src/profiles.cpp
+@@ -42,6 +42,8 @@ static const std::string controller_sp_profile_name = "Controller (SP)";
+ 
+ static const std::string keyboard_mp_profile_key = "keyboard_mp_player_"; // + player index
+ static const std::string keyboard_mp_profile_name = "Keyboard "; // + "(player number)"
++static const std::string controller_player_profile_key = "controller_player_"; // + player index
++static const std::string controller_player_profile_name = "Controller "; // + "(player number)"
+ 
+ // Make the button value array, which maps a button index to its bit field.
+ #define DEFINE_INPUT(name, value, readable) uint16_t(value##u),
+@@ -93,13 +95,33 @@ namespace recompinput {
+         return profiles::get_input_profile_by_key(profiles::get_mp_keyboard_profile_key(player_index));
+     }
+ 
++#ifdef RECOMPINPUT_SINGLE_PLAYER_UNTIL_ASSIGNED
++    // Whether a player is the first one, in player order, assigned the keyboard. Assign players gives the keyboard to more
++    // players with the button it shows once one has it, and they share it, so only the first one's own profile starts from
++    // single-player mode's keys and resets to the defaults: a later one's starts with none, as upstream's does.
++    static bool is_first_keyboard_player(int player_index) {
++        for (int i = 0; i < player_index; i++) {
++            if (players::get_player_input_device(i) == InputDevice::Keyboard) {
++                return false;
++            }
++        }
++        return players::get_player_input_device(player_index) == InputDevice::Keyboard;
++    }
++#endif
++
+     void profiles::reset_profile_bindings(int profile_index, InputDevice device) {
+         // multiplayer keyboard profiles just get cleared completely because of overlapping key bindings.
+         bool is_multiplayer_kb = false;
+         if (device == InputDevice::Keyboard) {
+-            for (size_t i = 0; i < recompinput::players::get_number_of_assigned_players(); i++) {
++            for (size_t i = 0; i < profiles::own_profile_players; i++) {
+                 if (get_mp_keyboard_profile_index(i) == profile_index) {
++#ifdef RECOMPINPUT_SINGLE_PLAYER_UNTIL_ASSIGNED
++                    // But the first keyboard player's gets the default keys, which no other player's overlap: cleared,
++                    // the only player on the keyboard had no keys at all.
++                    is_multiplayer_kb = !is_first_keyboard_player((int)i);
++#else
+                     is_multiplayer_kb = true;
++#endif
+                     break;
+                 }
+             }
+@@ -129,6 +151,10 @@ namespace recompinput {
+             return it->second;
+         }
+ 
++        // Never moved as it grows: a controller plugged in adds one while the game reads its buttons from another.
++        if (input_profiles.capacity() < 512) {
++            input_profiles.reserve(512);
++        }
+         int index = (int)(input_profiles.size());
+         InputProfile profile{};
+         profile.key = key;
+@@ -206,6 +232,28 @@ namespace recompinput {
+             break;
+         case InputDevice::Keyboard:
+             players_input_profile_indices[player_index].second = profile_index;
++#ifdef RECOMPINPUT_SINGLE_PLAYER_UNTIL_ASSIGNED
++            // The first keyboard player's own profile with no keys bound (upstream makes a new one with none) gets
++            // single-player mode's, which they played with until players were assigned.
++            if (profile_index >= 0 && profile_index == get_mp_keyboard_profile_index(player_index) &&
++                is_first_keyboard_player(player_index)) {
++                int sp_profile_index = get_sp_keyboard_profile_index();
++                bool bound = false;
++                for (size_t input = 0; input < static_cast<size_t>(GameInput::COUNT); input++) {
++                    for (size_t binding_index = 0; binding_index < num_bindings_per_input; binding_index++) {
++                        bound |= get_input_binding(profile_index, static_cast<GameInput>(input), binding_index) != InputField{};
++                    }
++                }
++                if (!bound && sp_profile_index >= 0) {
++                    for (size_t input = 0; input < static_cast<size_t>(GameInput::COUNT); input++) {
++                        for (size_t binding_index = 0; binding_index < num_bindings_per_input; binding_index++) {
++                            set_input_binding(profile_index, static_cast<GameInput>(input), binding_index,
++                                get_input_binding(sp_profile_index, static_cast<GameInput>(input), binding_index));
++                        }
++                    }
++                }
++            }
++#endif
+             break;
+         default:
+             assert(false && "Unknown input device.");
+@@ -336,6 +384,31 @@ namespace recompinput {
+         }
+     };
+ 
++    // Every player has buttons of their own, whether players are assigned or not: player 1 the single-player profiles,
++    // the others a controller profile that starts as a copy of player 1's and a keyboard one that starts with no keys.
++    void profiles::use_own_profiles() {
++        for (int i = 0; i < own_profile_players; i++) {
++            int controller = controller_sp_profile_index, keyboard = keyboard_sp_profile_index;
++            if (i > 0) {
++                const std::string key = controller_player_profile_key + std::to_string(i);
++                controller = get_input_profile_by_key(key);
++                if (controller < 0) {
++                    controller = add_input_profile(key, controller_player_profile_name + "(Player " + std::to_string(i + 1) + ")", InputDevice::Controller, false);
++                    input_profiles[controller].mappings = input_profiles[controller_sp_profile_index].mappings;
++                }
++                keyboard = get_or_create_mp_keyboard_profile_index(i);
++            }
++            set_input_profile_for_player(i, controller, InputDevice::Controller);
++            set_input_profile_for_player(i, keyboard, InputDevice::Keyboard);
++        }
++    }
++
++    // The profile a controller's buttons work the menus with: its player's.
++    int profiles::get_menu_profile_index(SDL_JoystickID joystick_id) {
++        const int player = players::get_player_of_joystick(joystick_id);
++        return player >= 0 && player < own_profile_players ? players_input_profile_indices[player].first : controller_sp_profile_index;
++    }
++
+     void profiles::initialize_input_bindings() {
+         keyboard_sp_profile_index = profiles::add_input_profile(keyboard_sp_profile_key, keyboard_sp_profile_name, recompinput::InputDevice::Keyboard, false);
+         controller_sp_profile_index = profiles::add_input_profile(controller_sp_profile_key, controller_sp_profile_name, recompinput::InputDevice::Controller, false);
+@@ -371,6 +444,88 @@ namespace recompinput {
+         return "SERIAL_" + guid.serial + "_VID_" + std::to_string(guid.vendor) + "_PID_" + std::to_string(guid.product) +"_VERSION_" + std::to_string(guid.version) +"_CRC16_" + std::to_string(guid.crc16);
+     }
+ 
++#ifdef RECOMPINPUT_SINGLE_PLAYER_UNTIL_ASSIGNED
++    // Whether a player reads one of their two profiles: a keyboard player reads no controller, and a controller player
++    // no keyboard, but player 1 while nobody has it. Every player starts out on single-player mode's keys (profile 0,
++    // the same keys, for players 2-4, in both of their slots), so upstream's keyboard played every controller player.
++    static bool player_reads_profile(int player_index, int profile_index) {
++        if (players::is_single_player_mode()) {
++#ifdef RECOMPINPUT_PADS_IN_ORDER
++            // Each port its own controller (input_state.cpp) and its own keys (the keyboard profiles of players 2 to 4
++            // have none until the player gives them some).
++            return true;
++#else
++            return true;
++#endif
++        }
++        InputDevice device = players::get_player_input_device(player_index);
++        if (input_profiles[profile_index].device != InputDevice::Keyboard) {
++            return device == InputDevice::Controller;
++        }
++        if (profile_index != players_input_profile_indices[player_index].second) {
++            return false;
++        }
++        if (device == InputDevice::Keyboard) {
++            return true;
++        }
++        for (size_t i = 0; i < players::get_number_of_assigned_players(); i++) {
++            if (players::get_player_input_device((int)i) == InputDevice::Keyboard) {
++                return false;
++            }
++        }
++        return true;
++    }
++#endif
++
++    // A key belongs to one player: the first who has it, of those who read the keyboard.
++    static bool key_of_earlier_player(int player_index, const InputField& field) {
++        if (field.input_type != InputType::Keyboard) {
++            return false;
++        }
++        for (int i = 0; i < player_index && i < profiles::own_profile_players; i++) {
++            const int profile_index = players_input_profile_indices[i].second;
++            if (profile_index < 0 || !player_reads_profile(i, profile_index)) {
++                continue;
++            }
++            for (size_t input = 0; input < static_cast<size_t>(GameInput::COUNT); input++) {
++                if (get_game_input_is_menu(static_cast<GameInput>(input))) {
++                    continue;
++                }
++                for (const InputField& theirs : input_profiles[profile_index].mappings[input]) {
++                    if (theirs == field) {
++                        return true;
++                    }
++                }
++            }
++        }
++        return false;
++    }
++
++    // A player's fields for an input, less the keys that are another's.
++    static input_mapping own_fields(int player_index, const input_mapping& fields) {
++        input_mapping own = fields;
++        if (player_index > 0) {
++            for (InputField& field : own) {
++                if (key_of_earlier_player(player_index, field)) {
++                    field = InputField{};
++                }
++            }
++        }
++        return own;
++    }
++
++    bool profiles::controller_player_has_keyboard(int player_index) {
++#ifdef RECOMPINPUT_SINGLE_PLAYER_UNTIL_ASSIGNED
++        if (players::is_single_player_mode() || players::get_player_input_device(player_index) != InputDevice::Controller) {
++            return false;
++        }
++        int profile_index = players_input_profile_indices[player_index].second;
++        return profile_index >= 0 && player_reads_profile(player_index, profile_index);
++#else
++        return false;
++#endif
++    }
++
+     bool profiles::get_n64_input(int player_index, uint16_t* buttons_out, float* x_out, float* y_out) {
+         uint16_t cur_buttons = 0;
+         float cur_x = 0.0f;
+@@ -380,10 +535,15 @@ namespace recompinput {
+                 if (profile_index < 0) {
+                     return;
+                 }
++#ifdef RECOMPINPUT_SINGLE_PLAYER_UNTIL_ASSIGNED
++                if (!player_reads_profile(player_index, profile_index)) {
++                    return;
++                }
++#endif
+ 
+                 const input_mapping_array &mappings = input_profiles[profile_index].mappings;
+                 for (size_t i = 0; i < n64_button_values.size(); i++) {
+-                    cur_buttons |= recompinput::get_input_digital(player_index, mappings[(size_t)(GameInput::N64_BUTTON_START) + i]) ? n64_button_values[i] : 0;
++                    cur_buttons |= recompinput::get_input_digital(player_index, own_fields(player_index, mappings[(size_t)(GameInput::N64_BUTTON_START) + i])) ? n64_button_values[i] : 0;
+                 }
+             };
+ 
+@@ -391,14 +551,19 @@ namespace recompinput {
+                 if (profile_index < 0) {
+                     return;
+                 }
++#ifdef RECOMPINPUT_SINGLE_PLAYER_UNTIL_ASSIGNED
++                if (!player_reads_profile(player_index, profile_index)) {
++                    return;
++                }
++#endif
+ 
+                 const input_mapping_array &mappings = input_profiles[profile_index].mappings;
+-                cur_x += recompinput::get_input_analog(player_index, mappings[(size_t)GameInput::X_AXIS_POS]) - recompinput::get_input_analog(player_index, mappings[(size_t)GameInput::X_AXIS_NEG]);
+-                cur_y += recompinput::get_input_analog(player_index, mappings[(size_t)GameInput::Y_AXIS_POS]) - recompinput::get_input_analog(player_index, mappings[(size_t)GameInput::Y_AXIS_NEG]);
++                cur_x += recompinput::get_input_analog(player_index, own_fields(player_index, mappings[(size_t)GameInput::X_AXIS_POS])) - recompinput::get_input_analog(player_index, own_fields(player_index, mappings[(size_t)GameInput::X_AXIS_NEG]));
++                cur_y += recompinput::get_input_analog(player_index, own_fields(player_index, mappings[(size_t)GameInput::Y_AXIS_POS])) - recompinput::get_input_analog(player_index, own_fields(player_index, mappings[(size_t)GameInput::Y_AXIS_NEG]));
+             };
+             
+-            int profile_index_cont = players::is_single_player_mode() ? profiles::get_sp_controller_profile_index() : players_input_profile_indices[player_index].first;
+-            int profile_index_kb = players::is_single_player_mode() ? profiles::get_sp_keyboard_profile_index() : players_input_profile_indices[player_index].second;
++            int profile_index_cont = players_input_profile_indices[player_index].first;
++            int profile_index_kb = players_input_profile_indices[player_index].second;
+             check_buttons(profile_index_cont);
+             check_buttons(profile_index_kb);
+ 
+@@ -415,6 +580,21 @@ namespace recompinput {
+     }
+ 
+     static void add_input_bindings(json& out, int profile_index, GameInput input) {
++#ifdef __EMSCRIPTEN__
++        // A page's build changes under its player at every update, so only the bindings the player changed are saved:
++        // an input left at its defaults follows the defaults of the build that reads the file (load_input_device_from_json
++        // gives an input the file leaves out its defaults), not those of the build that first wrote it.
++        const std::vector<InputField>& defaults =
++            recompinput::get_default_mapping_for_input(profiles::get_input_profile_device(profile_index), input);
++        bool changed = false;
++        for (size_t binding_index = 0; binding_index < recompinput::num_bindings_per_input; binding_index++) {
++            InputField default_field = binding_index < defaults.size() ? defaults[binding_index] : InputField{};
++            changed |= profiles::get_input_binding(profile_index, input, binding_index) != default_field;
++        }
++        if (!changed) {
++            return;
++        }
++#endif
+         const std::string& input_name = recompinput::get_game_input_enum_name(input);
+         json& out_array = out[input_name];
+         out_array = json::array();
+@@ -439,6 +619,9 @@ namespace recompinput {
+             profile["device"] = profiles::get_input_profile_device(i);
+             profile["custom"] = profiles::is_input_profile_custom(i);
+             profile["mappings"] = json();
++#ifdef __EMSCRIPTEN__
++            profile["mappings"] = json::object();
++#endif
+             
+             for (int j = 0; j < (int)(GameInput::COUNT); j++) {
+                 add_input_bindings(profile["mappings"], i, static_cast<GameInput>(j));
+@@ -515,7 +698,14 @@ namespace recompinput {
+         return true;
+     }
+ 
++    static bool load_controls_file(const std::filesystem::path& path);
+     bool profiles::load_controls_config(const std::filesystem::path& path) {
++        const bool loaded = load_controls_file(path);
++        use_own_profiles();
++        return loaded;
++    }
++
++    static bool load_controls_file(const std::filesystem::path& path) {
+         profiles::initialize_input_bindings();
+ 
+         json config_json{};
+diff --git a/recompui/CMakeLists.txt b/recompui/CMakeLists.txt
+index 4dce8e0..dd78891 100644
+--- a/recompui/CMakeLists.txt
++++ b/recompui/CMakeLists.txt
+@@ -55,6 +55,12 @@ add_compile_definitions(
+     __PRFCHWINTRIN_H
+ )
+ 
++if (EMSCRIPTEN)
++    # RmlUi's FreeType is Emscripten's port, in the build of it whose setjmp matches -fwasm-exceptions (legacy wasm
++    # exceptions, Emscripten's default); the plain build's setjmp needs JavaScript exceptions. Build it, and its headers,
++    # once with "embuilder build freetype-legacysjlj".
++    set(FREETYPE_LIBRARY "${EMSCRIPTEN_SYSROOT}/lib/wasm32-emscripten/libfreetype-legacysjlj.a" CACHE FILEPATH "")
++endif()
+ add_subdirectory(lib/RmlUi)
+ target_compile_definitions(rmlui_core PRIVATE LUNASVG_BUILD_STATIC)
+ 
+@@ -99,6 +105,14 @@ target_include_directories(recompui PUBLIC
+     ${CMAKE_BINARY_DIR}/shaders
+ )
+ 
++# With Emscripten, RT64 builds its shaders as WGSL (RT64_WGSL), and so do these: what its build_*_shader functions need
++# to do that, which RT64 sets for its own directory only.
++if (EMSCRIPTEN)
++    set(RT64_WGSL ON)
++    set(RT64_PLUME_WGSL "${RECOMP_FRONTEND_RT64_PATH}/src/contrib/plume/examples/cmake/modules/PlumeWGSL.cmake")
++    target_compile_definitions(recompui PRIVATE RT64_WGSL=1)
++endif()
++
+ build_vertex_shader(recompui "shaders/InterfaceVS.hlsl" "shaders/InterfaceVS.hlsl")
+ build_pixel_shader(recompui "shaders/InterfacePS.hlsl" "shaders/InterfacePS.hlsl")
+ 
+@@ -108,6 +122,11 @@ if (WIN32)
+     target_include_directories(recompui PRIVATE ${sdl2_SOURCE_DIR}/include)
+ elseif (APPLE OR CMAKE_SYSTEM_NAME MATCHES "Linux")
+     target_include_directories(recompui PRIVATE ${SDL2_INCLUDE_DIRS})
++elseif (EMSCRIPTEN)
++    # Emscripten's ports of SDL2 and FreeType (for RmlUi).
++    target_compile_options(recompui PUBLIC -sUSE_SDL=2 -sUSE_FREETYPE=1)
++    target_link_options(recompui PUBLIC -sUSE_SDL=2 -sUSE_FREETYPE=1)
++    target_include_directories(recompui PRIVATE ${EMSCRIPTEN_SYSROOT}/include/SDL2)
+ endif()
+ 
+ target_compile_options(recompui PRIVATE
+diff --git a/recompui/include/recompui/config.h b/recompui/include/recompui/config.h
+index 38b84f5..1127cf0 100644
+--- a/recompui/include/recompui/config.h
++++ b/recompui/include/recompui/config.h
+@@ -2,6 +2,7 @@
+ #define _RECOMP_UI_CONFIG_H_
+ 
+ #include <vector>
++#include <functional>
+ 
+ #include "librecomp/config.hpp"
+ #include "elements/ui_modal.h"
+@@ -55,6 +56,8 @@ namespace recompui {
+                 inline const std::string wm_option = "wm_option";
+                 inline const std::string hr_option = "hr_option";
+                 inline const std::string api_option = "api_option";
++                inline const std::string tl_option = "tl_option";
++                inline const std::string tf_option = "texture_filter";
+                 inline const std::string ar_option = "ar_option";
+                 inline const std::string msaa_option = "msaa_option";
+                 inline const std::string rr_option = "rr_option";
+@@ -145,10 +148,20 @@ namespace recompui {
+ 
+         // Get any added config by ID.
+         recomp::config::Config &get_config(const std::string &id);
++
++        // A game's own settings menu instead of the modal: open() calls open_menu, and is_open() asks is_shown.
++        void set_open_instead(std::function<void()> open_menu, std::function<bool()> is_shown);
++        bool is_open();
+         recomp::config::Config &get_general_config();
+         recomp::config::Config &get_graphics_config();
+         recomp::config::Config &get_sound_config();
+ 
++        // A "back to the game's main menu" button in the menu's header (shown while the game runs), with a prompt before
++        // the callback. Set before the menu is first opened.
++        void set_reset_to_menu(std::function<void()> callback);
++        // Called each time the menu is about to open (tabs that come and go).
++        void set_before_open(std::function<void()> callback);
++
+         // Internal use only.
+         void init_modal();
+     }
+diff --git a/recompui/include/recompui/recompui.h b/recompui/include/recompui/recompui.h
+index 30c463b..f64c33a 100644
+--- a/recompui/include/recompui/recompui.h
++++ b/recompui/include/recompui/recompui.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include <mutex>
+ #include <memory>
+ #include <string>
+ #include <string_view>
+@@ -95,6 +96,7 @@ namespace recompui {
+     void apply_color_hack();
+     void get_window_size(int& width, int& height);
+     void open_quit_game_prompt();
++    void set_quit_game_prompt(std::function<void()> ask); // a game's own question in its place
+     bool get_cursor_visible();
+     void set_cursor_visible(bool visible);
+     void update_supported_options();
+@@ -105,6 +107,8 @@ namespace recompui {
+ 
+     void message_box(const char* msg);
+ 
++    // Held while a thread other than the UI's changes a page: taken before a context is opened, as the UI's thread does.
++    std::unique_lock<std::recursive_mutex> lock_ui();
+     void set_render_hooks();
+ 
+     Rml::ElementPtr create_custom_element(Rml::Element* parent, std::string tag);
+@@ -117,6 +121,8 @@ namespace recompui {
+     void release_image(const std::string &src);
+ 
+     void drop_files(const std::list<std::filesystem::path> &file_list);
++    // The size a game's window opens at under its graphics settings, when nothing gave one (util/window_size.cpp).
++    void opening_window_size(int& width, int& height);
+ 
+     namespace menu_action_mapping {
+         struct key_map {
+diff --git a/recompui/include/recompui/renderer.h b/recompui/include/recompui/renderer.h
+index 33f79ab..1abe405 100644
+--- a/recompui/include/recompui/renderer.h
++++ b/recompui/include/recompui/renderer.h
+@@ -29,6 +29,10 @@ namespace recompui {
+             void send_dl(const OSTask *task) override;
+             void send_dummy_workload(uint32_t fb_address) override;
+             void update_screen() override;
++#ifdef __EMSCRIPTEN__
++            // RT64 builds what the game's boot draws with before the game starts (RT64::Application::prepareForGame()).
++            void prepare_for_game() override;
++#endif
+             void shutdown() override;
+             uint32_t get_display_framerate() const override;
+             float get_resolution_scale() const override;
+@@ -45,6 +49,55 @@ namespace recompui {
+ 
+         std::unique_ptr<ultramodern::renderer::RendererContext> create_render_context(uint8_t *rdram, ultramodern::renderer::WindowHandle window_handle, ultramodern::renderer::PresentationMode presentation_mode, bool developer_mode);
+ 
++        // While the game's thread waits in a native function and draws nothing: its last frame is presented again each VI,
++        // so a menu over it goes on being drawn.
++        void set_present_always(bool always);
++
++        // Whether RT64 copies each frame it draws back into RDRAM (its render to RAM, on unless turned off), which a game
++        // that reads its own frames on the CPU needs. A render context reads it when it is made. It costs a second draw
++        // of the frame at the N64's resolution, and in a browser a wait of 5-6 ms per display list for the copy.
++        void set_render_to_ram(bool enabled);
++
++        // Whether that copy reaches RDRAM a display list late (RT64's renderToRAMLate, off unless turned on), so a list
++        // doesn't wait for it. A game whose CPU reads a frame it has just drawn reads the one before then.
++        void set_render_to_ram_late(bool late);
++
++        // Whether that late copy brings only the framebuffers drawn as depth buffers (RT64's renderToRAMLateDepthOnly, off
++        // unless turned on), for a game whose CPU reads its depth but never its frames. In a browser each framebuffer
++        // copied is a readback of its own, and the colour ones cost a page with a large canvas the most.
++        void set_render_to_ram_late_depth_only(bool depth_only);
++
++        // Whether a game frame drawn while the last frames interpolated from the one before still wait to be shown takes
++        // their place (RT64's presentation.newestFrameFirst, off until turned on), so it is presented at the display's
++        // next refresh, not one later. For a game's lower input lag option; desktop builds only (a page keeps its
++        // presents). A render context takes a change before its next display list.
++        void set_newest_frame_first(bool newest_first);
++
++        // How strong the console's grain is on draws that ask for noise dithering (RT64's ditherNoise.consoleStrength):
++        // 0, the default, draws the noise as upstream RT64 does; above it, every such draw, 3D too, gets grain a
++        // console pixel big, that many times RT64's noise range (2 is about the console's). For a game's option. A
++        // render context takes a change before its next display list.
++        void set_console_grain(float strength);
++
++        // Which mip-map level a texture is drawn with (the Graphics tab's Texture LOD). Sharp picks the level by the
++        // resolution drawn at (RT64's textureLOD.scale), so at 1080p each level comes in about 4.5 times as far out as on
++        // a console; Original picks it as the console does at 240p, so the far ground blurs into a game's distance fog as
++        // it was made to. A render context takes a change before its next display list.
++        enum class TextureLOD {
++            Sharp,
++            Original,
++        };
++        void set_texture_lod(TextureLOD lod);
++
++        // How textures are filtered (the Graphics tab's Texture Filtering, RT64's textureFilter.forcePoint). Original
++        // filters each draw as the game set it, which in many games mixes point-sampled and bilinear art; Nearest samples
++        // every texture at its nearest texel. Only the tab sets it (ui_config_tab_graphics.cpp), so its setter isn't
++        // declared here: a game's own copy of the option would be a second row beside the tab's.
++        enum class TextureFilter {
++            Original,
++            Nearest,
++        };
++
+         RT64::UserConfiguration::Antialiasing RT64MaxMSAA();
+         bool RT64SamplePositionsSupported();
+         bool RT64HighPrecisionFBEnabled();
+diff --git a/recompui/src/base/ui_launcher.cpp b/recompui/src/base/ui_launcher.cpp
+index 6de7a94..7a8b0d4 100644
+--- a/recompui/src/base/ui_launcher.cpp
++++ b/recompui/src/base/ui_launcher.cpp
+@@ -8,6 +8,8 @@
+ #include "ultramodern/ultramodern.hpp"
+ #include "nfd.h"
+ #include <filesystem>
++#include <string>
++#include <thread>
+ #include "elements/ui_svg.h"
+ #include "elements/ui_config_page.h"
+ #include "ui_utils.h"
+@@ -25,6 +27,8 @@ namespace Constants {
+ 
+ // TODO: Store somewhere else and have base game register/initialize.
+ extern std::vector<recomp::GameEntry> supported_games;
++// The game's window, which every game defines.
++extern SDL_Window* window;
+ 
+ static std::string generate_thumbnail_src_for_game(const std::string& game_id) {
+     return "?/game/" + game_id + "/thumb";
+@@ -407,6 +411,23 @@ namespace recompui {
+         }
+     }
+ 
++    // Why a picked file isn't the game's ROM, said in a box owned by the game's window. The file dialog's callback runs on
++    // the UI thread, which holds ui_state_mutex. A box shown there with no parent (message_box) opened behind the window
++    // on Windows, and the window stopped drawing while the UI thread waited on a box nobody could see. Owned, it stays
++    // in front; shown from its own thread, the UI thread lets go of the mutex, which the main thread's event handling
++    // waits on while the box needs that thread to disable the window.
++    static void refuse_rom(const char* msg) {
++#if defined(__APPLE__) || defined(__EMSCRIPTEN__)
++        recompui::message_box(msg);
++#else
++        printf("[ERROR] %s\n", msg);
++        fflush(stdout);
++        std::thread([text = std::string{ msg }]() {
++            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, recompui::programconfig::get_program_name().data(), text.c_str(), window);
++        }).detach();
++#endif
++    }
++
+     void GameOptionsMenu::select_rom(std::function<void(bool)> callback) {
+         recompui::file::open_file_dialog([this, callback](bool success, const std::filesystem::path& path) {
+             if (success) {
+@@ -416,23 +437,23 @@ namespace recompui {
+                         callback(true);
+                         return;
+                     case recomp::RomValidationError::FailedToOpen:
+-                        recompui::message_box("Failed to open ROM file.");
++                        refuse_rom("Failed to open ROM file.");
+                         break;
+                     case recomp::RomValidationError::NotARom:
+-                        recompui::message_box("This is not a valid ROM file.");
++                        refuse_rom("This is not a valid ROM file.");
+                         break;
+                     case recomp::RomValidationError::IncorrectRom:
+-                        recompui::message_box("This ROM is not the correct game.");
++                        refuse_rom("This ROM is not the correct game.");
+                         break;
+                     case recomp::RomValidationError::NotYet:
+-                        recompui::message_box("This game isn't supported yet.");
++                        refuse_rom("This game isn't supported yet.");
+                         break;
+                     case recomp::RomValidationError::IncorrectVersion:
+-                        recompui::message_box(
++                        refuse_rom(
+                                 "This ROM is the correct game, but the wrong version.\nThis project requires the NTSC-U N64 version of the game.");
+                         break;
+                     case recomp::RomValidationError::OtherError:
+-                        recompui::message_box("An unknown error has occurred.");
++                        refuse_rom("An unknown error has occurred.");
+                         break;
+                 }
+             }
+diff --git a/recompui/src/base/ui_launcher.h b/recompui/src/base/ui_launcher.h
+index eb8833e..cdac768 100644
+--- a/recompui/src/base/ui_launcher.h
++++ b/recompui/src/base/ui_launcher.h
+@@ -42,8 +42,11 @@ namespace recompui {
+             add_start_game_or_load_rom_option();
+             add_setup_controls_option();
+             add_settings_option();
++#ifndef __EMSCRIPTEN__
++            // A page has no mods (the live recompiler emits machine code), and a program that ends leaves it dead.
+             add_mods_option();
+             add_exit_option();
++#endif
+         }
+ 
+         std::vector<GameOption *> &get_options() { return options; }
+diff --git a/recompui/src/base/ui_state.cpp b/recompui/src/base/ui_state.cpp
+index 277a421..30a6c2e 100644
+--- a/recompui/src/base/ui_state.cpp
++++ b/recompui/src/base/ui_state.cpp
+@@ -1,3 +1,4 @@
++#include "elements/ui_button.h"
+ #ifdef _WIN32
+ #define WIN32_LEAN_AND_MEAN
+ #include <SDL_video.h>
+@@ -21,6 +22,7 @@
+ #include "recompui/program_config.h"
+ #include "recompinput/recompinput.h"
+ #include "recompinput/profiles.h"
++#include "recompinput/input_binding.h"
+ 
+ #include "librecomp/game.hpp"
+ 
+@@ -35,7 +37,14 @@
+ 
+ static std::atomic_bool cursor_enabled = true;
+ 
++static std::function<void()> quit_prompt_instead;
++void recompui::set_quit_game_prompt(std::function<void()> ask) { quit_prompt_instead = std::move(ask); }
++
+ void recompui::open_quit_game_prompt() {
++    if (quit_prompt_instead) {
++        quit_prompt_instead();
++        return;
++    }
+     recompui::open_choice_prompt(
+         "Are you sure you want to quit?",
+         "Any progress since your last save will be lost.",
+@@ -389,6 +398,14 @@ public:
+         // }
+ 
+         document->PullToFront();
++        if (!context.captures_input() && !context.captures_mouse()) {
++            // Only to be looked at (a line over the menus): its page covers the window, so it must neither take the focus
++            // from the menu under it nor lie under the cursor.
++            document->SetProperty("pointer-events", "none");
++            document->SetProperty("z-index", "1000"); // (a menu given the focus is drawn over the others)
++            document->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
++            return;
++        }
+         document->Show();
+ 
+         if (!mouse_is_active) {
+@@ -484,16 +501,21 @@ public:
+     }
+ 
+     void update_contexts() {
+-        for (auto& context_details : shown_contexts) {
+-            context_details.context.open();
+-            context_details.context.process_updates();
+-            context_details.context.close();
++        // Over a copy: an update may show or hide a context, which moves what is in shown_contexts.
++        std::vector<recompui::ContextId> contexts;
++        for (auto& context_details : shown_contexts) contexts.push_back(context_details.context);
++        for (recompui::ContextId context : contexts) {
++            if (!is_context_shown(context)) continue;
++            context.open();
++            context.process_updates();
++            context.close();
+         }
+     }
+ };
+ 
+ std::unique_ptr<UIState> ui_state;
+ std::recursive_mutex ui_state_mutex{};
++std::unique_lock<std::recursive_mutex> recompui::lock_ui() { return std::unique_lock{ ui_state_mutex }; }
+ 
+ // TODO make this not be global
+ extern SDL_Window* window;
+@@ -581,7 +603,7 @@ bool check_menu_button_pressed(int profile_index, recompinput::GameInput input,
+ }
+ 
+ int cont_button_to_key(SDL_ControllerButtonEvent& button) {
+-    int player1_profile = recompinput::profiles::get_input_profile_for_player(0, recompinput::InputDevice::Controller);
++    int player1_profile = recompinput::profiles::get_menu_profile_index(button.which); // (its own player's)
+ 
+     for (const auto& mapping_pair : recompui::menu_action_mapping::rml_key_to_action) {
+         const auto& mapping = mapping_pair.second;
+@@ -646,8 +668,17 @@ void recompui::activate_mouse() {
+     ui_state->update_focus(true, false);
+ }
+ 
++static std::string lab_text(const std::string& rml) { // (tests: without its tags)
++    std::string o; bool in = false;
++    for (char c : rml) { if (c == '<') in = true; else if (c == '>') in = false; else if (!in) o += c; }
++    return o;
++}
++
+ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer* swap_chain_framebuffer) {
+ 
++    static const bool lab_draws = std::getenv("MPU_LAB_DRAWS") != nullptr; // tests: how often this is drawn
++    if (lab_draws) { static int n = 0; if (++n % 60 == 0) fprintf(stderr, "[draws] %d, a menu shown %d\n", n, recompui::is_any_context_shown()); }
++
+     apply_background_input_mode();
+ 
+     // Return early if the ui context has been destroyed already.
+@@ -670,7 +701,7 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+     bool cont_interacted = false;
+     bool kb_interacted = false;
+ 
+-    bool config_was_open = recompui::is_context_shown(recompui::config::get_config_context_id());
++    bool config_was_open = recompui::config::is_open();
+ 
+     using clock = std::chrono::system_clock;
+ 
+@@ -682,6 +713,84 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+ 
+     bool all_input_is_disabled = recompinput::all_input_disabled();
+ 
++    // Tests: MPU_LAB_CLICKAT=<x>,<y> (thousandths of the window): clicked there once, then, a second later, the pad's Y pressed for a button waited for.
++    static const char* lab_at = std::getenv("MPU_LAB_CLICKAT");
++    if (lab_at != nullptr && ui_state->is_context_capturing_mouse()) {
++        static int frame = 0;
++        int x = 0, y = 0;
++        int only_there = 0; // (a third number: the mouse goes there and does nothing)
++        sscanf(lab_at, "%d,%d,%d", &x, &y, &only_there);
++        x = x * swap_chain_framebuffer->getWidth() / 1000; y = y * swap_chain_framebuffer->getHeight() / 1000;
++        SDL_Event e{};
++        frame++;
++        if (frame == 600) { e.type = SDL_MOUSEMOTION; e.motion.x = x; e.motion.y = y; recompui::queue_event(e); }
++        if (!only_there && (frame == 610 || frame == 614)) { e.type = frame == 610 ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP; e.button.button = SDL_BUTTON_LEFT; e.button.x = x; e.button.y = y; recompui::queue_event(e); }
++        if (frame == 1000) {
++            fprintf(stderr, "[bind] waiting %d for input %d\n", recompinput::binding::is_binding(), int(recompinput::binding::get_scanning_game_input()));
++            if (recompinput::binding::is_binding()) recompinput::binding::set_scanned_input({ recompinput::InputType::ControllerDigital, SDL_CONTROLLER_BUTTON_Y });
++        }
++    }
++
++    // Tests: MPU_LAB_CLICKS=<frames held>: random buttons of the menus clicked with the mouse, and the clicks lost told.
++    static const char* lab_clicks = std::getenv("MPU_LAB_CLICKS");
++    if (lab_clicks != nullptr && ui_state->is_context_capturing_mouse()) {
++        static int frame = 0, sent = 0, lost = 0, before = 0;
++        static float mx = 0, my = 0;
++        static std::string name;
++        const int held = std::max(0, atoi(lab_clicks)), t = frame++ % (held + 14);
++        SDL_Event e{};
++        if (t == 0) {
++            Rml::ElementList all, use;
++            ui_state->context->GetRootElement()->QuerySelectorAll(all, ".mpb");
++            for (Rml::Element* b : all) {
++                const Rml::String in = b->GetInnerRML();
++                bool skip = !b->IsVisible(true) || b->HasAttribute("disabled");
++                for (const char* no : { "Exit", "Classic", "Restart", "Free Play", "Start", "Play", "Main Menu", "Folder", "Select", "Assign", "Host", "Join", "Reset", "Debug", "Stick", "D-Pad", "C Up", "C Down", "C Left", "C Right", "Open Menu", "Menu:" }) skip = skip || in.find(no) != Rml::String::npos;
++                if (lab_text(in).size() < 4 || recompinput::binding::is_binding() || lab_text(in).find("...") != std::string::npos) skip = true;
++                if (!skip) use.push_back(b);
++            }
++            name.clear();
++            if (!use.empty()) {
++                Rml::Element* b = use[rand() % use.size()];
++                const Rml::Vector2f at = b->GetAbsoluteOffset(Rml::BoxArea::Border), size = b->GetBox().GetSize(Rml::BoxArea::Border);
++                mx = at.x + size.x * (0.02f + 0.96f * (rand() % 1000) / 1000.0f);
++                my = at.y + size.y * (0.04f + 0.92f * (rand() % 1000) / 1000.0f);
++                name = lab_text(b->GetInnerRML()) + " at " + std::to_string((mx - at.x) / size.x) + "," + std::to_string((my - at.y) / size.y);
++                e.type = SDL_MOUSEMOTION; e.motion.x = int(mx); e.motion.y = int(my);
++                recompui::queue_event(e);
++            }
++        } else if (!name.empty() && t == 6) {
++            Rml::Element* h = ui_state->context->GetElementAtPoint({ mx, my });
++            while (h && h->GetClassNames().find("mpb") == Rml::String::npos) h = h->GetParentNode();
++            if (h == nullptr || name.find(lab_text(h->GetInnerRML()) + " at ") != 0) { name.clear(); frame += held + 7; } // (scrolled away)
++        }
++        static const bool leaves = std::getenv("MPU_LAB_LEAVE") != nullptr; // (Windows says the cursor left before each press)
++        if (!name.empty() && t == 4 && leaves) {
++            e.type = SDL_WINDOWEVENT; e.window.event = SDL_WINDOWEVENT_LEAVE;
++            recompui::queue_event(e);
++            e = {};
++        }
++        if (!name.empty() && t == 6) {
++            before = recompui::Button::clicked;
++            e.type = SDL_MOUSEBUTTONDOWN; e.button.button = SDL_BUTTON_LEFT; e.button.x = int(mx); e.button.y = int(my);
++            recompui::queue_event(e);
++        }
++        if (!name.empty() && t == 6 + held) {
++            e.type = SDL_MOUSEBUTTONUP; e.button.button = SDL_BUTTON_LEFT; e.button.x = int(mx); e.button.y = int(my);
++            recompui::queue_event(e);
++        }
++        if (!name.empty() && t == 10 + held) {
++            sent++;
++            if (recompui::Button::clicked == before) {
++                lost++;
++                Rml::Element* h = ui_state->context->GetHoverElement();
++                fprintf(stderr, "[clicks] LOST %s | hover %s %s '%s' at %.0f,%.0f %.0fx%.0f, mouse %.0f,%.0f\n", name.c_str(), h ? h->GetTagName().c_str() : "-", h ? h->GetClassNames().c_str() : "", h ? lab_text(h->GetInnerRML()).substr(0, 60).c_str() : "",
++                    h ? h->GetAbsoluteOffset().x : 0, h ? h->GetAbsoluteOffset().y : 0, h ? h->GetBox().GetSize(Rml::BoxArea::Border).x : 0, h ? h->GetBox().GetSize(Rml::BoxArea::Border).y : 0, mx, my);
++            }
++            if (sent % 100 == 0) fprintf(stderr, "[clicks] %d sent, %d lost\n", sent, lost);
++        }
++    }
++
+     while (recompui::try_deque_event(cur_event)) {
+         bool context_capturing_input = recompui::is_context_capturing_input();
+         bool context_capturing_mouse = recompui::is_context_capturing_mouse();
+@@ -798,6 +907,12 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+             // Send the event to RmlUi if this type of event is being captured.
+             if (is_mouse_input) {
+                 if (context_capturing_mouse) {
++                    // What is under the cursor as it is pressed: RmlUi may have lost it (the element was made anew or moved,
++                    // the cursor was told to have left), and the press then went nowhere.
++                    static const bool lab_old = std::getenv("MPU_LAB_OLDCLICK") != nullptr;
++                    if (!lab_old && (cur_event.type == SDL_MOUSEBUTTONDOWN || cur_event.type == SDL_MOUSEBUTTONUP)) {
++                        ui_state->context->ProcessMouseMove(cur_event.button.x, cur_event.button.y, 0);
++                    }
+                     RmlSDL::InputEventHandler(ui_state->context, cur_event);
+                 }
+             }
+@@ -821,14 +936,7 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+             case SDL_EventType::SDL_CONTROLLERBUTTONDOWN: {
+                 SDL_ControllerButtonEvent* button_event = &cur_event.cbutton;
+                 SDL_JoystickID joystick_id = button_event->which;
+-                int profile_index;
+-                if (recompinput::players::is_single_player_mode()) {
+-                    profile_index = recompinput::profiles::get_sp_controller_profile_index();
+-                }
+-                else {
+-                    auto controller = recompinput::get_controller_from_joystick_id(joystick_id);
+-                    profile_index = recompinput::profiles::get_controller_profile_index_from_sdl_controller(controller);
+-                }
++                int profile_index = recompinput::profiles::get_menu_profile_index(joystick_id);
+ 
+                 if (check_menu_button_pressed(profile_index, recompinput::GameInput::TOGGLE_MENU, cur_event.cbutton.button)) {
+                     open_config = true;
+@@ -856,6 +964,20 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+         recompui::set_cont_active(cont_interacted);
+     }
+ 
++    // Tests: MPU_LAB_NAV=<frames>: a direction (or, one in <the second number>, A) pressed in the menus every so many frames.
++    static const char* lab_nav = std::getenv("MPU_LAB_NAV");
++    if (lab_nav != nullptr) {
++        static int every = 0, choose = 0, frame = 0, pressed = 0;
++        if (every == 0) { every = 3; sscanf(lab_nav, "%d,%d", &every, &choose); if (every < 1) every = 1; }
++        if (++frame % every == 0 && ui_state->is_context_capturing_input()) {
++            static const int keys[4] = { SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT };
++            const bool a = choose > 0 && rand() % choose == 0;
++            ui_state->context->ProcessKeyDown(convert_sdl_to_rml(a ? SDLK_RETURN : keys[rand() % 4]), 0);
++            if (a) ui_state->context->ProcessKeyUp(convert_sdl_to_rml(SDLK_RETURN), 0);
++            non_mouse_interacted = true;
++            if (++pressed % 200 == 0) fprintf(stderr, "[ultimate-ui] %d keys pressed\n", pressed);
++        }
++    }
+     ui_state->update_primary_input(mouse_moved, non_mouse_interacted);
+     ui_state->update_focus(mouse_moved, non_mouse_interacted);
+ 
+@@ -899,8 +1021,19 @@ void deinit_hook() {
+     ui_state.reset();
+ }
+ 
++// Where RT64 replaces a lost device (a page's WebGPU device, a removed D3D12 device, a lost Vulkan device), the menus'
++// render interface makes what it drew with again on the new one, and everything else (RmlUi, the contexts and
++// documents, the menus open) stays as it was.
++void replace_device_hook(plume::RenderInterface* interface, plume::RenderDevice* device) {
++    std::lock_guard lock{ ui_state_mutex };
++    if (ui_state) {
++        ui_state->render_interface.replace_device(interface, device);
++    }
++}
++
+ void recompui::set_render_hooks() {
+     RT64::SetRenderHooks(init_hook, draw_hook, deinit_hook);
++    RT64::SetRenderHookReplaceDevice(replace_device_hook);
+ }
+ 
+ void recompui::message_box(const char* msg) {
+@@ -1015,7 +1148,10 @@ void recompui::release_image(const std::string &src) {
+ }
+ 
+ void recompui::drop_files(const std::list<std::filesystem::path> &file_list) {
+-    // Prevent mod installation after the game has started.
++    // Prevent mod installation after the game has started, and on a page, where mods are off.
++#ifdef __EMSCRIPTEN__
++    return;
++#endif
+     if (ultramodern::is_game_started()) {
+         return;
+     }
+diff --git a/recompui/src/composites/ui_mod_installer.cpp b/recompui/src/composites/ui_mod_installer.cpp
+index 1f98b3c..5b9ee59 100644
+--- a/recompui/src/composites/ui_mod_installer.cpp
++++ b/recompui/src/composites/ui_mod_installer.cpp
+@@ -15,6 +15,9 @@ namespace recompui {
+         return file_path.extension() == ".so" || file_path.filename().string().find(".so.") != std::string::npos;
+ #elif defined(__APPLE__)
+         return file_path.extension() == ".dylib";
++#elif defined(__EMSCRIPTEN__)
++        // A page can't load a native library, and mods are off there anyway.
++        return false;
+ #else
+         static_assert(false, "Unimplemented for this platform.");
+ #endif
+diff --git a/recompui/src/composites/ui_mod_menu.cpp b/recompui/src/composites/ui_mod_menu.cpp
+index 02455fd..4683572 100644
+--- a/recompui/src/composites/ui_mod_menu.cpp
++++ b/recompui/src/composites/ui_mod_menu.cpp
+@@ -298,6 +298,9 @@ void ModMenu::open_mods_folder() {
+ #elif defined(__APPLE__)
+     std::string command = "open \"" + mods_directory.string() + "\"";
+     std::system(command.c_str());
++#elif defined(__EMSCRIPTEN__)
++    // A page has no folders to show; mods are off there anyway.
++    (void)mods_directory;
+ #else
+     static_assert(false, "Not implemented for this platform.");
+ #endif
+diff --git a/recompui/src/config/ui_config.cpp b/recompui/src/config/ui_config.cpp
+index 6c84c05..c7251c4 100644
+--- a/recompui/src/config/ui_config.cpp
++++ b/recompui/src/config/ui_config.cpp
+@@ -16,6 +16,10 @@ struct PendingTab {
+ };
+ static std::vector<PendingTab> pending_tabs;
+ static bool loaded_configs = false;
++static std::function<void()> reset_to_menu;
++static std::function<void()> before_open;
++static std::function<void()> open_instead;
++static std::function<bool()> instead_shown;
+ 
+ namespace recompui {
+     static recompui::TabbedModal *config_modal = nullptr;
+@@ -135,6 +139,14 @@ namespace recompui {
+         }
+     }
+ 
++    void config::set_before_open(std::function<void()> callback) {
++        before_open = std::move(callback);
++    }
++
++    void config::set_reset_to_menu(std::function<void()> callback) {
++        reset_to_menu = std::move(callback);
++    }
++
+     void config::init_modal() {
+         if (!loaded_configs) {
+             throw std::runtime_error("Configurations have not been loaded. Call recompui::config::finalize() first.");
+@@ -154,6 +166,31 @@ namespace recompui {
+         }
+         config_modal->set_selected_tab(0);
+         auto header_right = config_modal->get_header()->get_right();
++        if (reset_to_menu) {
++            auto reset_button = config_modal->modal_root_context.create_element<Button>(header_right, "Main\xC2\xA0Menu", ButtonStyle::Secondary);
++            reset_button->set_white_space(WhiteSpace::Nowrap);
++            reset_button->add_pressed_callback([]() {
++                if (!ultramodern::is_game_started()) {
++                    return;
++                }
++                recompui::open_choice_prompt(
++                    "Back to the main menu?",
++                    "The game in progress will be lost.",
++                    "Main Menu",
++                    "Cancel",
++                    []() {
++                        config::close();
++                        reset_to_menu();
++                    },
++                    []() {},
++                    recompui::ButtonStyle::Danger,
++                    recompui::ButtonStyle::Tertiary,
++                    true
++                );
++            });
++        }
++#ifndef __EMSCRIPTEN__
++        // On a page, ending the program leaves it dead: a reload or closing the tab is the way out there.
+         auto quit_button = config_modal->modal_root_context.create_element<IconButton>(header_right, "icons/Quit.svg", ButtonStyle::Basic);
+         quit_button->add_pressed_callback([]() {
+             if (ultramodern::is_game_started()) {
+@@ -162,6 +199,7 @@ namespace recompui {
+                 ultramodern::quit();
+             }
+         });
++#endif
+         auto close_button = config_modal->modal_root_context.create_element<IconButton>(header_right, "icons/X.svg", ButtonStyle::Basic);
+         close_button->add_pressed_callback([]() {
+             config::close();
+@@ -185,11 +223,26 @@ namespace recompui {
+         config_modal->set_selected_tab(id);
+     }
+ 
++    void config::set_open_instead(std::function<void()> open_menu, std::function<bool()> is_shown) {
++        open_instead = std::move(open_menu);
++        instead_shown = std::move(is_shown);
++    }
++
++    bool config::is_open() {
++        return (instead_shown && instead_shown()) || (config_modal != nullptr && recompui::is_context_shown(config_modal->modal_root_context));
++    }
++
+     void config::open() {
++        if (open_instead) {
++            open_instead();
++            return;
++        }
++
+         if (config_modal == nullptr) {
+             throw std::runtime_error("Config modal has not been initialized.");
+         }
+ 
++        if (before_open) before_open();
+         config_modal->open();
+     }
+ 
+diff --git a/recompui/src/config/ui_config_page_controls.cpp b/recompui/src/config/ui_config_page_controls.cpp
+index f379a6f..33df93e 100644
+--- a/recompui/src/config/ui_config_page_controls.cpp
++++ b/recompui/src/config/ui_config_page_controls.cpp
+@@ -170,9 +170,7 @@ void GameInputRow::focus_on_first_binding() {
+ ConfigPageControls::ConfigPageControls(ResourceId rid, Element *parent) : ConfigPage(rid, parent) {
+     controls_page = this;
+ 
+-    multiplayer_enabled = recompinput::players::is_single_player_mode() == false;
+-    this->max_num_players = multiplayer_enabled ? recompinput::players::get_max_number_of_players() : 1;
+-    multiplayer_view_mappings = !multiplayer_enabled;
++    update_multiplayer_enabled();
+ 
+     set_selected_player(selected_player);
+ 
+@@ -240,95 +238,66 @@ void ConfigPageControls::force_update() {
+     update_index++;
+ }
+ 
++// Every player has buttons of their own (recompinput's use_own_profiles): the page is always the chosen player's buttons,
++// with the players at its top.
++void ConfigPageControls::update_multiplayer_enabled() {
++    this->max_num_players = std::min<size_t>(recompinput::players::get_max_number_of_players(), recompinput::profiles::own_profile_players);
++    multiplayer_enabled = false;
++    multiplayer_view_mappings = true;
++}
++
+ void ConfigPageControls::render_all() {
+     render_header();
+     render_body();
+     render_footer();
+ }
+ 
+-static void show_or_hide_if_exists(Element* element, bool show) {
+-    if (element != nullptr) {
+-        if (show) {
+-            element->display_show();
+-        } else {
+-            element->display_hide();
+-        }
++// The player whose buttons are shown. Nothing is made anew, so nothing moves.
++void ConfigPageControls::show_player(int player) {
++    if (awaiting_binding) {
++        return;
+     }
++    selected_player = player;
++    mark_player_tabs();
++    update_control_mappings();
+ }
+ 
+-void ConfigPageControls::render_header() {
+-    // Header attempts to not re-render elements if not necessary, instead swapping visibility / updating text.
++void ConfigPageControls::mark_player_tabs() {
++    for (int i = 0; i < static_cast<int>(player_tabs.size()); i++) {
++        player_tabs[i]->apply_button_style(i == selected_player ? ButtonStyle::Primary : ButtonStyle::Tertiary);
++    }
++}
+ 
+-    if (!multiplayer_enabled) {
++void ConfigPageControls::render_header() {
++    if (max_num_players < 2) {
+         hide_header();
+         return;
+     }
+-
+     recompui::ContextId context = get_current_context();
+     add_header();
+     header->set_as_navigation_container(NavigationType::Horizontal);
+-
+-    // header left
+-    {
+-        auto header_left = header->get_left();
+-
+-        if (multiplayer_view_mappings) {
+-            std::string profile_name = "Editing: " + recompinput::profiles::get_input_profile_name(selected_profile_index);
+-            if (header_elements.left.profile_name_label == nullptr) {
+-                header_elements.left.profile_name_label = context.create_element<Label>(
+-                    header_left,
+-                    profile_name,
+-                    LabelStyle::Normal
+-                );
+-            } else if (header_elements.left.current_profile_name != profile_name) {
+-                header_elements.left.profile_name_label->set_text(profile_name);
+-            }
+-            header_elements.left.current_profile_name = profile_name;
+-            show_or_hide_if_exists(header_elements.left.profile_name_label, true);
+-        } else {
+-            show_or_hide_if_exists(header_elements.left.profile_name_label, false);
+-            // Nothing rendered here as of now.. maybe single player toggle
++    if (player_tabs.empty()) {
++        for (int i = 0; i < static_cast<int>(max_num_players); i++) {
++            Button *tab = context.create_element<Button>(header->get_left(), "Player " + std::to_string(i + 1), ButtonStyle::Tertiary);
++            tab->set_debug_id("PlayerTab" + std::to_string(i + 1));
++            tab->add_pressed_callback([this, i]() { this->show_player(i); });
++            player_tabs.push_back(tab);
+         }
+-    }
+-
+-    // header right
+-    {
+-        auto header_right = header->get_right();
+-
+-        if (multiplayer_view_mappings) {
+-            if (header_elements.right.go_back_button == nullptr) {
+-                header_elements.right.go_back_button = context.create_element<Button>(header_right, "Go back", ButtonStyle::Tertiary);
+-                header_elements.right.go_back_button->add_pressed_callback([this]() {
+-                    this->multiplayer_view_mappings = false;
+-                    this->queue_selected_player_profile_edit_focus = true;
+-                    this->force_update();
+-                });
+-                header_elements.right.go_back_button->set_as_primary_focus(true);
++        player_tabs[0]->set_as_primary_focus(true);
++        Button *assign = context.create_element<Button>(header->get_right(), "Assign players", ButtonStyle::Secondary);
++        assign->set_debug_id("AssignPlayersButton");
++        assign->add_pressed_callback([]() {
++            if (!recompinput::players::has_enough_players_assigned()) {
++                recompinput::playerassignment::start();
+             }
+-
+-            show_or_hide_if_exists(header_elements.right.go_back_button, true);
+-            show_or_hide_if_exists(header_elements.right.assign_players_button, false);
+-        } else {
+-            if (header_elements.right.assign_players_button == nullptr) {
+-                header_elements.right.assign_players_button = context.create_element<Button>(header_right, "Assign players", ButtonStyle::Primary);
+-                header_elements.right.assign_players_button->set_debug_id("AssignPlayersButton");
+-                header_elements.right.assign_players_button->add_pressed_callback([]() {
+-                    if (!recompinput::players::has_enough_players_assigned()) {
+-                        recompinput::playerassignment::start();
+-                    }
+-                    recompui::AssignPlayersModal::open();
+-                });
+-                header_elements.right.assign_players_button->set_as_primary_focus(true);
+-            }
+-
+-            show_or_hide_if_exists(header_elements.right.go_back_button, false);
+-            show_or_hide_if_exists(header_elements.right.assign_players_button, true);
+-        }
++            recompui::AssignPlayersModal::open();
++        });
+     }
++    mark_player_tabs();
+ }
+ 
+ bool ConfigPageControls::should_show_mappings() {
+-    return (multiplayer_enabled && multiplayer_view_mappings) || !multiplayer_enabled;
++    return true;
+ }
+ 
+ void ConfigPageControls::render_body() {
+@@ -451,6 +420,7 @@ void ConfigPageControls::on_select_player_profile(int player_index, int profile_
+ 
+ void ConfigPageControls::on_edit_player_profile(int player_index) {
+     selected_player = player_index;
++    single_player_show_keyboard_mappings = false;
+     recompinput::InputDevice device = recompinput::players::get_player_input_device(player_index);
+     if (device != recompinput::InputDevice::COUNT) {
+         selected_profile_index = recompinput::profiles::get_input_profile_for_player(player_index, device);
+@@ -473,11 +443,18 @@ void ConfigPageControls::render_footer() {
+     {
+         auto footer_left = footer->get_left();
+         footer_left->clear_children();
+-        if (!multiplayer_enabled) {
++        // The toggle shows too for a controller player who also has the keyboard (recompinput's
++        // controller_player_has_keyboard), whose keyboard keys could otherwise not be seen or changed.
++        {
+             keyboard_toggle = context.create_element<IconToggle>(footer_left, "icons/Cont.svg", "icons/Keyboard.svg", ToggleSize::Large);
+             keyboard_toggle->set_checked(single_player_show_keyboard_mappings);
+             keyboard_toggle->add_checked_callback([this](bool checked) {
+                 this->single_player_show_keyboard_mappings = checked;
++                if (this->multiplayer_enabled) {
++                    this->selected_profile_index = recompinput::profiles::get_input_profile_for_player(
++                        this->selected_player, this->get_player_input_device());
++                    this->force_update();
++                }
+                 this->update_control_mappings();
+             });
+         }
+@@ -561,20 +538,11 @@ void ConfigPageControls::render_control_mappings() {
+ }
+ 
+ void ConfigPageControls::set_current_profile_index() {
+-    if (!multiplayer_enabled) {
+-        selected_profile_index = single_player_show_keyboard_mappings
+-            ? recompinput::profiles::get_sp_keyboard_profile_index()
+-            : recompinput::profiles::get_sp_controller_profile_index();
+-    }
++    selected_profile_index = recompinput::profiles::get_input_profile_for_player(selected_player, get_player_input_device());
+ }
+ 
+ void ConfigPageControls::update_control_mappings() {
+-    if (!multiplayer_enabled) {
+-        selected_player = 0;
+-        set_current_profile_index();
+-    } else if (!multiplayer_view_mappings) {
+-        return;
+-    }
++    set_current_profile_index();
+ 
+     // Decide section visibility, reset margins
+     for (auto *wrapper : rows_wrappers) {
+@@ -630,6 +598,9 @@ void ConfigPageControls::update_control_mappings() {
+ 
+ recompinput::InputDevice ConfigPageControls::get_player_input_device() {
+     if (multiplayer_enabled) {
++        if (single_player_show_keyboard_mappings && recompinput::profiles::controller_player_has_keyboard(this->selected_player)) {
++            return recompinput::InputDevice::Keyboard;
++        }
+         return recompinput::players::get_player_input_device(this->selected_player);
+     }
+ 
+diff --git a/recompui/src/config/ui_config_page_controls.h b/recompui/src/config/ui_config_page_controls.h
+index dd8ff24..ce0d8f3 100644
+--- a/recompui/src/config/ui_config_page_controls.h
++++ b/recompui/src/config/ui_config_page_controls.h
+@@ -94,6 +94,8 @@ protected:
+     int last_update_index = 0;
+     int update_index = 0;
+ 
++    std::vector<Button*> player_tabs;
++
+     int selected_player = 0;
+     int selected_profile_index = -1;
+     size_t max_num_players;
+@@ -185,7 +187,10 @@ private:
+ 
+     void set_current_profile_index();
+ 
++    void update_multiplayer_enabled();
+     void render_all();
++    void show_player(int player);
++    void mark_player_tabs();
+ 
+     void render_header();
+     void render_body();
+diff --git a/recompui/src/config/ui_config_tab_general.cpp b/recompui/src/config/ui_config_tab_general.cpp
+index 296ce0e..d67b1ea 100644
+--- a/recompui/src/config/ui_config_tab_general.cpp
++++ b/recompui/src/config/ui_config_tab_general.cpp
+@@ -93,7 +93,7 @@ namespace config {
+                 "Rumble Strength",
+                 "Controls the strength of rumble when using a controller that supports it. "
+                 "<b>Setting this to zero will disable rumble.</b>",
+-                25.0
++                0.0 /* off until the player turns it up */
+             );
+         }
+ 
+diff --git a/recompui/src/config/ui_config_tab_graphics.cpp b/recompui/src/config/ui_config_tab_graphics.cpp
+index 4fdf81f..7ec39a1 100644
+--- a/recompui/src/config/ui_config_tab_graphics.cpp
++++ b/recompui/src/config/ui_config_tab_graphics.cpp
+@@ -5,6 +5,12 @@
+ 
+ static bool created_graphics_config = false;
+ 
++namespace recompui::renderer {
++    // rt64_render_context.cpp's, set only by Texture Filtering below (renderer.h). A render context takes a change
++    // before its next display list.
++    void set_texture_filter(TextureFilter filter);
++}
++
+ namespace recompui {
+     namespace config {
+         recomp::config::Config &get_graphics_config() {
+@@ -95,6 +101,16 @@ namespace recompui {
+             {ultramodern::renderer::HUDRatioMode::Full, "Expand"},
+         };
+ 
++        static EnumOptionVector texture_lod_options = {
++            {recompui::renderer::TextureLOD::Sharp, "Sharp"},
++            {recompui::renderer::TextureLOD::Original, "Original"},
++        };
++
++        static EnumOptionVector texture_filter_options = {
++            {recompui::renderer::TextureFilter::Original, "Original"},
++            {recompui::renderer::TextureFilter::Nearest, "Nearest"},
++        };
++
+         static const std::string get_downsampling_details(ultramodern::renderer::Resolution res_option, DownsamplingOption ds_option) {
+             switch (res_option) {
+                 default:
+@@ -178,6 +194,10 @@ namespace recompui {
+             new_config.ds_option = get_graphics_enum_value<int>(graphics::options::ds_option);
+ 
+             ultramodern::renderer::set_graphics_config(new_config);
++
++            // Not part of ultramodern's GraphicsConfig: RT64's own, given to the render context directly.
++            recompui::renderer::set_texture_lod(get_graphics_enum_value<recompui::renderer::TextureLOD>(graphics::options::tl_option));
++            recompui::renderer::set_texture_filter(get_graphics_enum_value<recompui::renderer::TextureFilter>(graphics::options::tf_option));
+         }
+ 
+         void graphics::update_msaa_supported(bool supported) {
+@@ -333,6 +353,22 @@ namespace recompui {
+                 ultramodern::renderer::Antialiasing::MSAA2X
+             );
+ 
++            config.add_enum_option(
++                graphics::options::tl_option,
++                "Texture LOD",
++                "Sets how far away textures switch to their smaller, softer mip-map levels. <recomp-color primary>Sharp</recomp-color> switches them by the output resolution, so distant textures stay sharp at high resolutions. <recomp-color primary>Original</recomp-color> switches them where the N64 did at 240p, so distant ground softens into the game's fog as it was made to.",
++                texture_lod_options,
++                recompui::renderer::TextureLOD::Sharp
++            );
++
++            config.add_enum_option(
++                graphics::options::tf_option,
++                "Texture Filtering",
++                "Sets how textures are smoothed when drawn. Games mix two kinds: most sprites and backgrounds are sharp, while some, and most 3D models, are smoothed. <recomp-color primary>Original</recomp-color> draws each as the game does, sharp or smoothed. <recomp-color primary>Nearest</recomp-color> draws every texture sharp, its pixels kept square, 3D models' too.",
++                texture_filter_options,
++                recompui::renderer::TextureFilter::Original
++            );
++
+             config.add_enum_option(
+                 graphics::options::hr_option,
+                 "HUD Placement",
+diff --git a/recompui/src/config/ui_config_tab_mods.cpp b/recompui/src/config/ui_config_tab_mods.cpp
+index 227e06d..10d95fe 100644
+--- a/recompui/src/config/ui_config_tab_mods.cpp
++++ b/recompui/src/config/ui_config_tab_mods.cpp
+@@ -15,6 +15,10 @@ void config::create_mods_tab(const std::string &name) {
+             context.create_element<ModMenu>(parent);
+         }
+     );
++#ifdef __EMSCRIPTEN__
++    // Mods are off on a page (the live recompiler emits machine code), so the tab is there for its id but not shown.
++    config::set_tab_visible(config::mods::id, false);
++#endif
+ 
+     recompui::update_mod_list(false);
+ }
+diff --git a/recompui/src/core/ui_context.cpp b/recompui/src/core/ui_context.cpp
+index e99229a..d732a2b 100644
+--- a/recompui/src/core/ui_context.cpp
++++ b/recompui/src/core/ui_context.cpp
+@@ -3,6 +3,11 @@
+ #include <unordered_map>
+ #include <fstream>
+ 
++#include <climits>
++#ifdef __EMSCRIPTEN__
++// Emscripten's <limits.h> defines PAGESIZE, the name of one of slot_map's template parameters.
++#undef PAGESIZE
++#endif
+ #include "slot_map.h"
+ #include "RmlUi/Core/StreamMemory.h"
+ #include "RmlUi/../../Source/Core/DocumentHeader.h"
+diff --git a/recompui/src/elements/ui_button.cpp b/recompui/src/elements/ui_button.cpp
+index cf2a311..1612e96 100644
+--- a/recompui/src/elements/ui_button.cpp
++++ b/recompui/src/elements/ui_button.cpp
+@@ -11,6 +11,7 @@ namespace recompui {
+     Button::Button(ResourceId rid, Element *parent, const std::string &text, ButtonStyle style, ButtonSize size) : Element(rid, parent, Events(EventType::Click, EventType::Hover, EventType::Enable, EventType::Focus), "button", false) {
+         this->style = style;
+         this->size = size;
++        skinned = skin;
+         // Borders add width to the button, so this subtracts from the base size to bring it back to the expected size.
+         float float_size_internal = static_cast<float>(size) - (theme::border::width * 2.0f);
+ 
+@@ -46,13 +47,20 @@ namespace recompui {
+         set_min_height(float_size_internal);
+         set_max_height(float_size_internal);
+ 
+-        set_border_width(theme::border::width);
+-        set_border_radius(theme::border::radius_md);
++        if (skinned) {
++            set_class("mpb");
++            set_class(size == ButtonSize::Large ? "mpb-large" : size == ButtonSize::Medium ? "mpb-medium" : "mpb-small");
++        } else {
++            set_border_width(theme::border::width);
++            set_border_radius(theme::border::radius_md);
++        }
+ 
+         ContextId context = get_current_context();
+ 
+         auto focus_border = context.create_element<FocusBorder>(this, true);
+         focus_border->set_border_radius(theme::border::radius_md + theme::border::width * 4.0f);
++        focus_ring = focus_border;
++        if (skinned) hide_focus_ring(); // (its own look says it)
+ 
+         switch (size) {
+             case ButtonSize::Small: {
+@@ -68,8 +76,13 @@ namespace recompui {
+                 break;
+         }
+ 
++        if (skinned) {
++            label->set_font_size(size == ButtonSize::Large ? 30.0f : size == ButtonSize::Medium ? 25.0f : 18.0f, Unit::Dp);
++            label->set_letter_spacing(size == ButtonSize::Large ? 1.2f : 0.8f, Unit::Dp);
++        }
++
+         set_cursor(Cursor::Pointer);
+-        set_color(theme::color::Text);
++        if (!skinned) set_color(theme::color::Text);
+         set_tab_index(TabIndex::Auto);
+         hover_style.set_color(theme::color::Text);
+         focus_style.set_color(theme::color::Text);
+@@ -87,6 +100,7 @@ namespace recompui {
+     void Button::process_event(const Event &e) {
+         switch (e.type) {
+         case EventType::Click:
++            clicked++;
+             if (is_enabled()) {
+                 for (const auto &function : pressed_callbacks) {
+                     function();
+@@ -95,6 +109,7 @@ namespace recompui {
+             break;
+         case EventType::Hover: 
+             set_style_enabled(hover_state, std::get<EventHover>(e.variant).active && is_enabled());
++            if (looked_at_callback) looked_at_callback(std::get<EventHover>(e.variant).active);
+             break;
+         case EventType::Enable:
+             {
+@@ -112,6 +127,7 @@ namespace recompui {
+             break;
+         case EventType::Focus:
+             set_style_enabled(focus_state, std::get<EventFocus>(e.variant).active);
++            if (looked_at_callback) looked_at_callback(std::get<EventFocus>(e.variant).active);
+             break;
+         case EventType::Update:
+             break;
+@@ -127,6 +143,11 @@ namespace recompui {
+ 
+     void Button::apply_button_style(ButtonStyle new_style) {
+         style = new_style;
++        if (skinned) {
++            static const char *const names[] = { "mpb-primary", "mpb-secondary", "mpb-tertiary", "mpb-success", "mpb-warning", "mpb-danger", "mpb-basic" };
++            for (int i = 0; i < 7; i++) set_class(names[i], i == int(style));
++            return;
++        }
+         switch (style) {
+         case ButtonStyle::Primary: {
+             apply_theme_style(theme::color::Primary);
+diff --git a/recompui/src/elements/ui_button.h b/recompui/src/elements/ui_button.h
+index d8a5e1e..fa2ac69 100644
+--- a/recompui/src/elements/ui_button.h
++++ b/recompui/src/elements/ui_button.h
+@@ -30,14 +30,26 @@ namespace recompui {
+         Style disabled_style;
+         Style hover_disabled_style;
+         std::list<std::function<void()>> pressed_callbacks;
++        std::function<void(bool)> looked_at_callback;
+         Element *label = nullptr;
++        Element *focus_ring = nullptr;
++        bool skinned = false;
+ 
+         // Element overrides.
+         virtual void process_event(const Event &e) override;
+         std::string_view get_type_name() override { return "Button"; }
+     public:
+         Button(ResourceId rid, Element *parent, const std::string &text, ButtonStyle style, ButtonSize size = ButtonSize::Default);
++        // Buttons made while this is on take their look from the style sheet: class "mpb", and one of mpb-primary, mpb-secondary,
++        // mpb-tertiary, mpb-success, mpb-warning, mpb-danger, mpb-basic, and mpb-small|medium|large.
++        static inline bool skin = false;
++        static inline int clicked = 0; // (tests)
++        void set_label_size(float dp) { label->set_font_size(dp, Unit::Dp); }
+         void add_pressed_callback(std::function<void()> callback);
++        // The button gained (true) or lost the focus, or the mouse came over it or left it.
++        // Without the ring that marks the button in focus: for one that shows it its own way.
++        void hide_focus_ring() { if (focus_ring != nullptr) focus_ring->set_opacity(0.0f); }
++        void set_looked_at_callback(std::function<void(bool)> callback) { looked_at_callback = std::move(callback); }
+         Style* get_hover_style() { return &hover_style; }
+         Style* get_focus_style() { return &focus_style; }
+         Style* get_disabled_style() { return &disabled_style; }
+diff --git a/recompui/src/elements/ui_document.cpp b/recompui/src/elements/ui_document.cpp
+index a60c585..534883c 100644
+--- a/recompui/src/elements/ui_document.cpp
++++ b/recompui/src/elements/ui_document.cpp
+@@ -198,7 +198,15 @@ namespace recompui {
+ 
+             int cur_element_index = get_element_index(this_element, nav_parent->nav_children);
+             if (cur_element_index == -1) {
+-                throw std::runtime_error("This should never ever ever happen. Element not found in its parent's nav children.");
++                // Mario Party Ultimate: the focused element isn't in the tree just built (its page was hidden, or it was
++                // turned off, since it took the focus). It threw here, which closed the program: go from the top instead.
++                static const bool say = std::getenv("MPU_LAB_NAV") != nullptr; // tests
++                if (say) fprintf(stderr, "[ultimate-ui] navigation from an element not in the tree\n");
++                Element *top = nav_parent;
++                while (top->get_nav_parent() != nullptr && top->get_nav_parent() != top) {
++                    top = top->get_nav_parent();
++                }
++                return top->nav_children.empty() ? top : top->nav_children[0];
+             }
+ 
+             // Process grid navigation if retained_grid_index is valid and grid navs are different.
+@@ -214,7 +222,7 @@ namespace recompui {
+                 // we don't have any disabled/unavailable elements within the nav parent > nav children tree.
+                 // This could be added.
+                 Element *next_el = try_get_element_at_index(cur_element_index + nav_dir_value, nav_parent->nav_children);
+-                if (next_el != nullptr) {
++                if (next_el != nullptr && !next_el->nav_children.empty()) {
+                     int safe_index = std::clamp(retained_grid_index, 0, static_cast<int>(next_el->nav_children.size()) - 1);
+                     return next_el->nav_children[safe_index];
+                 }
+@@ -308,7 +316,8 @@ namespace recompui {
+                     }
+                 }
+ 
+-                return dive_nav_from_direction(get_closest_element(original_focused_element, this_element->nav_children));
++                Element *closest = get_closest_element(original_focused_element, this_element->nav_children);
++                return closest != nullptr ? dive_nav_from_direction(closest) : this_element;
+             }
+         }
+     };
+diff --git a/recompui/src/elements/ui_element.cpp b/recompui/src/elements/ui_element.cpp
+index 4517152..71139e0 100644
+--- a/recompui/src/elements/ui_element.cpp
++++ b/recompui/src/elements/ui_element.cpp
+@@ -460,6 +460,10 @@ void Element::set_input_text(std::string_view val) {
+     base->SetAttribute("value", std::string{ val });
+ }
+ 
++void Element::set_class(const std::string &name, bool on) {
++    base->SetClass(name, on);
++}
++
+ void Element::set_src(std::string_view src) {
+     base->SetAttribute("src", std::string(src));
+ }
+diff --git a/recompui/src/elements/ui_element.h b/recompui/src/elements/ui_element.h
+index 34eec3f..6dbfaab 100644
+--- a/recompui/src/elements/ui_element.h
++++ b/recompui/src/elements/ui_element.h
+@@ -129,6 +129,8 @@ public:
+     std::string get_input_text();
+     void set_input_text(std::string_view text);
+     void set_src(std::string_view src);
++    // A class of the style sheet's (assets/recomp.rcss). What an element sets on itself goes before it.
++    void set_class(const std::string &name, bool on = true);
+     void set_style_enabled(std::string_view style_name, bool enabled);
+     bool is_style_enabled(std::string_view style_name);
+     void apply_styles();
+diff --git a/recompui/src/elements/ui_label.cpp b/recompui/src/elements/ui_label.cpp
+index 83048a8..65d4552 100644
+--- a/recompui/src/elements/ui_label.cpp
++++ b/recompui/src/elements/ui_label.cpp
+@@ -1,5 +1,6 @@
+ #include "ui_label.h"
+ #include "ui_theme.h"
++#include "ui_button.h"
+ 
+ #include <cassert>
+ 
+@@ -20,6 +21,10 @@ namespace recompui {
+             set_typography(theme::Typography::Header3);
+             break;
+         }
++        if (Button::skin && label_style != LabelStyle::Large) { // the menus with the skinned buttons: larger, closer
++            set_font_size(label_style == LabelStyle::Annotation ? 22.0f : label_style == LabelStyle::Small ? 26.0f : 32.0f, Unit::Dp);
++            set_letter_spacing(0.8f, Unit::Dp);
++        }
+     }
+ 
+     Label::Label(ResourceId rid, Element *parent, const std::string &text, LabelStyle label_style) : Label(rid, parent, label_style) {
+diff --git a/recompui/src/renderer/rt64_render_context.cpp b/recompui/src/renderer/rt64_render_context.cpp
+index a7954c7..e3e8a92 100644
+--- a/recompui/src/renderer/rt64_render_context.cpp
++++ b/recompui/src/renderer/rt64_render_context.cpp
+@@ -14,12 +14,22 @@
+ #include "recompui/recompui.h"
+ #include "recompui/config.h"
+ #include "concurrentqueue.h"
++#include <atomic>
+ 
+ using namespace recompui;
+ 
+ static RT64::UserConfiguration::Antialiasing device_max_msaa = RT64::UserConfiguration::Antialiasing::None;
+ static bool sample_positions_supported = false;
+ static bool high_precision_fb_enabled = false;
++static bool render_to_ram = true;
++static bool render_to_ram_late = false;
++static bool render_to_ram_late_depth_only = false;
++// Set by a game's option on the UI's thread, read before each display list on the renderer's.
++static std::atomic<bool> newest_frame_first = false;
++static std::atomic<float> console_grain = 0.0f;
++// Set by the Graphics tab on the UI's thread, read before each display list on the renderer's.
++static std::atomic<bool> texture_lod_scale = true;
++static std::atomic<bool> texture_filter_point = false;
+ 
+ static uint8_t DMEM[0x1000];
+ static uint8_t IMEM[0x1000];
+@@ -60,6 +70,20 @@ unsigned int DPC_TMEM_REG = 0;
+ 
+ void dummy_check_interrupts() {}
+ 
++#if defined(__EMSCRIPTEN__)
++// With render to RAM off or its late copy, RT64 tells the game the RDP is done before it records and submits a list's
++// workload, so the game goes on meanwhile (ultramodern::renderer::rdp_done), once a game's task: never for a list RT64
++// draws by itself (a pipeline warm-up, a dummy workload).
++static bool sending_game_dl = false;
++
++static void rdp_done() {
++    if (sending_game_dl) {
++        sending_game_dl = false;
++        ultramodern::renderer::rdp_done();
++    }
++}
++#endif
++
+ RT64::UserConfiguration::Antialiasing compute_max_supported_aa(plume::RenderSampleCounts bits) {
+     if (bits & plume::RenderSampleCount::Bits::COUNT_2) {
+         if (bits & plume::RenderSampleCount::Bits::COUNT_4) {
+@@ -227,12 +251,18 @@ renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Window
+     appCore.window = window_handle.window;
+ #elif defined(__linux__) || defined(__ANDROID__)
+     appCore.window = window_handle;
++#elif defined(__EMSCRIPTEN__)
++    // RT64 draws on the page's canvas, the one SDL's window is.
++    appCore.window = "#canvas";
+ #elif defined(__APPLE__)
+     appCore.window.window = window_handle.window;
+     appCore.window.view = window_handle.view;
+ #endif
+ 
+     appCore.checkInterrupts = dummy_check_interrupts;
++#if defined(__EMSCRIPTEN__)
++    appCore.rdpDone = rdp_done;
++#endif
+ 
+     appCore.HEADER = dummy_rom_header;
+     appCore.RDRAM = rdram;
+@@ -272,6 +302,9 @@ renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Window
+ 
+     // Create the RT64 application.
+     app = std::make_unique<RT64::Application>(appCore, appConfig);
++    app->emulatorConfig.framebuffer.renderToRAM = render_to_ram;
++    app->emulatorConfig.framebuffer.renderToRAMLate = render_to_ram_late;
++    app->emulatorConfig.framebuffer.renderToRAMLateDepthOnly = render_to_ram_late_depth_only;
+ 
+     // Set initial user config settings based on the current settings.
+     auto& cur_config = ultramodern::renderer::get_graphics_config();
+@@ -279,10 +312,16 @@ renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Window
+     app->userConfig.developerMode = debug;
+     // Force gbi depth branches to prevent LODs from kicking in.
+     app->enhancementConfig.f3dex.forceBranch = true;
+-    // Scale LODs based on the output resolution.
+-    app->enhancementConfig.textureLOD.scale = true;
++    // Pick mip-map levels by the output resolution (Texture LOD's Sharp), or as the console does (its Original).
++    app->enhancementConfig.textureLOD.scale = texture_lod_scale;
++    // Sample every texture at its nearest texel (Texture Filtering's Nearest), or with the filter each draw set.
++    app->enhancementConfig.textureFilter.forcePoint = texture_filter_point;
+     // Set the target presentation mode.
+     app->enhancementConfig.presentation.mode = to_rt64(presentation_mode);
++    // Present a newly drawn game frame in place of the last frames interpolated from the one before (a game's option).
++    app->enhancementConfig.presentation.newestFrameFirst = newest_frame_first;
++    // The console's grain on noise-dithered draws (a game's option).
++    app->enhancementConfig.ditherNoise.consoleStrength = console_grain;
+     // Pick an API if the user has set an override.
+     switch (cur_config.api_option) {
+         case ultramodern::renderer::GraphicsApi::D3D12:
+@@ -313,6 +352,10 @@ renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Window
+         return;
+     }
+ 
++    // RT64 marks where it reads each display list's commands from, so a load from ROM can wait for a list it would land
++    // on (ultramodern's displaylists.cpp; nullptr, so none, without ULTRAMODERN_LOADS_WAIT_FOR_DISPLAY_LISTS).
++    app->state->displayListReads = ultramodern::displaylist_reads();
++
+     // Set the application's fullscreen state.
+     app->setFullScreen(cur_config.wm_option == ultramodern::renderer::WindowMode::Fullscreen);
+ 
+@@ -339,9 +382,30 @@ renderer::RT64Context::~RT64Context() = default;
+ 
+ void renderer::RT64Context::send_dl(const OSTask* task) {
+     check_texture_pack_actions();
++    if (app->enhancementConfig.presentation.newestFrameFirst != newest_frame_first) {
++        app->enhancementConfig.presentation.newestFrameFirst = newest_frame_first;
++        app->updateEnhancementConfig();
++    }
++    if (app->enhancementConfig.ditherNoise.consoleStrength != console_grain) {
++        app->enhancementConfig.ditherNoise.consoleStrength = console_grain;
++        app->updateEnhancementConfig();
++    }
++    if ((app->enhancementConfig.textureLOD.scale != texture_lod_scale) ||
++        (app->enhancementConfig.textureFilter.forcePoint != texture_filter_point)) {
++        app->enhancementConfig.textureLOD.scale = texture_lod_scale;
++        app->enhancementConfig.textureFilter.forcePoint = texture_filter_point;
++        app->updateEnhancementConfig();
++    }
+     app->state->rsp->reset();
+     app->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
++#if defined(__EMSCRIPTEN__)
++    sending_game_dl = true;
++#endif
+     app->processDisplayLists(app->core.RDRAM, task->t.data_ptr & 0x3FFFFFF, 0, true);
++#if defined(__EMSCRIPTEN__)
++    sending_game_dl = false;
++#endif
++    ultramodern::displaylist_read();
+ }
+ 
+ void renderer::RT64Context::send_dummy_workload(uint32_t fb_address) {
+@@ -351,15 +415,29 @@ void renderer::RT64Context::send_dummy_workload(uint32_t fb_address) {
+     // G_AC_NONE | G_ZS_PIXEL | G_RM_NOOP | G_RM_NOOP2
+     app->state->rdp->setOtherMode(0x382C30, 0);
+     app->state->rdp->fillRect(0, 0, 320 << 2, 240 << 2);
++#ifdef __EMSCRIPTEN__
++    // Not copied to RDRAM: the dummy framebuffer is game memory once the game starts, and on a page these lists can
++    // fall seconds behind the VIs that queue them (each copy waits for the GPU), so the copies would land on what the
++    // game has loaded there (Donkey Kong 64 keeps its code and audio microcode at 0x80700000).
++    app->state->setRenderToRAM(0);
++#endif
+     app->state->fullSync();
+     app->state->listProcessEnd();
+ }
+ 
++void renderer::set_present_always(bool always) { RT64::PresentQueue::presentAlways = always; }
++
+ void renderer::RT64Context::update_screen() {
+     check_refresh_rate_changes();
+     app->updateScreen();
+ }
+ 
++#ifdef __EMSCRIPTEN__
++void renderer::RT64Context::prepare_for_game() {
++    app->prepareForGame();
++}
++#endif
++
+ void renderer::RT64Context::shutdown() {
+     if (app != nullptr) {
+         app->end();
+@@ -498,6 +576,37 @@ std::unique_ptr<ultramodern::renderer::RendererContext> renderer::create_render_
+     return std::make_unique<renderer::RT64Context>(rdram, window_handle, presentation_mode, developer_mode);
+ }
+ 
++void renderer::set_render_to_ram(bool enabled) {
++    render_to_ram = enabled;
++}
++
++void renderer::set_render_to_ram_late(bool late) {
++    render_to_ram_late = late;
++}
++
++void renderer::set_render_to_ram_late_depth_only(bool depth_only) {
++    render_to_ram_late_depth_only = depth_only;
++}
++
++void renderer::set_newest_frame_first(bool newest_first) {
++    newest_frame_first = newest_first;
++}
++
++void renderer::set_console_grain(float strength) {
++    console_grain = strength;
++}
++
++void renderer::set_texture_lod(TextureLOD lod) {
++    texture_lod_scale = lod == TextureLOD::Sharp;
++}
++
++// Not in renderer.h: only the Graphics tab's Texture Filtering sets it (ui_config_tab_graphics.cpp declares it).
++namespace recompui::renderer {
++    void set_texture_filter(TextureFilter filter) {
++        texture_filter_point = filter == TextureFilter::Nearest;
++    }
++}
++
+ bool renderer::RT64SamplePositionsSupported() {
+     return sample_positions_supported;
+ }
+diff --git a/recompui/src/renderer/ui_renderer.cpp b/recompui/src/renderer/ui_renderer.cpp
+index 5ca5349..54e271b 100644
+--- a/recompui/src/renderer/ui_renderer.cpp
++++ b/recompui/src/renderer/ui_renderer.cpp
+@@ -12,15 +12,23 @@
+ #include "rt64_texture_cache.h"
+ 
+ #include "RmlUi/Core/RenderInterfaceCompatibility.h"
++#include "RmlUi/Core/Core.h"
+ 
+ #include "ui_renderer.h"
+ 
++#if defined(RT64_WGSL)
++// WebGPU (RT64's WGSL build, always on with Emscripten): the shaders are WGSL only.
++#   include "InterfaceVS.hlsl.wgsl.h"
++#   include "InterfacePS.hlsl.wgsl.h"
++#else
+ // TODO: Forced game includes
+ #include "InterfaceVS.hlsl.spirv.h"
+ // TODO: Forced game includes
+ #include "InterfacePS.hlsl.spirv.h"
++#endif
+ 
+-#ifdef _WIN32
++#if defined(RT64_WGSL)
++#elif defined(_WIN32)
+ // TODO: Forced game includes
+ #   include "InterfaceVS.hlsl.dxil.h"
+ // TODO: Forced game includes
+@@ -32,7 +40,12 @@
+ #   include "InterfacePS.hlsl.metal.h"
+ #endif
+ 
+-#ifdef _WIN32
++#if defined(RT64_WGSL)
++#    define GET_SHADER_BLOB(name, format) \
++        ((format) == plume::RenderShaderFormat::WGSL ? name##BlobWGSL : nullptr)
++#    define GET_SHADER_SIZE(name, format) \
++        ((format) == plume::RenderShaderFormat::WGSL ? std::size(name##BlobWGSL) : 0)
++#elif defined(_WIN32)
+ #    define GET_SHADER_BLOB(name, format) \
+         ((format) == plume::RenderShaderFormat::SPIRV ? name##BlobSPIRV : \
+         (format) == plume::RenderShaderFormat::DXIL ? name##BlobDXIL : nullptr)
+@@ -99,6 +112,10 @@ class RmlRenderInterface_RT64_impl : public Rml::RenderInterfaceCompatibility {
+         uint32_t bytes_used_ = 0;
+         uint8_t* mapped_data_ = nullptr;
+         plume::RenderBufferFlags flags_ = plume::RenderBufferFlag::NONE;
++        // Where the buffer of a lost device mapped to nothing, what the menus write until RT64 replaces the device
++        // (replace_device()) goes here instead.
++        std::vector<uint8_t> lost_data_{};
++        bool mapped_lost_ = false;
+     };
+ 
+     static constexpr uint32_t per_frame_descriptor_set = 0;
+@@ -107,13 +124,22 @@ class RmlRenderInterface_RT64_impl : public Rml::RenderInterfaceCompatibility {
+     static constexpr uint32_t initial_upload_buffer_size = 1024 * 1024;
+     static constexpr uint32_t initial_vertex_buffer_size = 512 * sizeof(Rml::Vertex);
+     static constexpr uint32_t initial_index_buffer_size = 1024 * sizeof(int);
++#ifdef __EMSCRIPTEN__
++    // An image is uploaded a band of rows at a time, at most this many bytes of them (a row if one is more). The copy
++    // buffer is sized for the largest upload yet and kept, and on WebGPU plume keeps an upload buffer's memory in the
++    // heap: whole, a launcher's SVG background drawn for a 3840x2000 canvas (10723x6032, 247 MB) kept a 371 MB copy
++    // buffer there, and a page's heap is fixed.
++    static constexpr uint32_t copy_band_size = 16 * 1024 * 1024;
++#endif
+     static constexpr plume::RenderFormat RmlTextureFormat = plume::RenderFormat::R8G8B8A8_UNORM;
+     static constexpr plume::RenderFormat RmlTextureFormatBgra = plume::RenderFormat::B8G8R8A8_UNORM;
+-    static constexpr plume::RenderFormat SwapChainFormat = plume::RenderFormat::B8G8R8A8_UNORM;
+     static constexpr uint32_t RmlTextureFormatBytesPerPixel = RenderFormatSize(RmlTextureFormat);
+     static_assert(RenderFormatSize(RmlTextureFormatBgra) == RmlTextureFormatBytesPerPixel);
+     plume::RenderInterface* interface_;
+     plume::RenderDevice* device_;
++    // The swap chain's format, which the menus draw into: the device's preferred one, as RT64 creates it with (bgra8unorm
++    // natively; on a page the one the browser presents without a copy).
++    plume::RenderFormat swap_chain_format_;
+     int scissor_x_ = 0;
+     int scissor_y_ = 0;
+     int scissor_width_ = 0;
+@@ -158,18 +184,64 @@ class RmlRenderInterface_RT64_impl : public Rml::RenderInterfaceCompatibility {
+     std::unordered_map<std::string, ImageFromBytes> image_from_bytes_map;
+ public:
+     RmlRenderInterface_RT64_impl(plume::RenderInterface* interface, plume::RenderDevice* device) {
++        vertex_buffer_.flags_ = plume::RenderBufferFlag::VERTEX;
++        index_buffer_.flags_ = plume::RenderBufferFlag::INDEX;
++        create_device_objects(interface, device);
++    }
++
++    // Where RT64 replaces a lost device (its replace device hook): destroys everything made on the old device, RmlUi's
++    // textures included, which it loads again as it next draws with them, and keeps the rest (the images queued from
++    // bytes, the documents).
++    void release_device_objects() {
++        Rml::ReleaseTextures(GetAdaptedInterface());
++        textures_.clear();
++        for (DynamicBuffer *dynamic_buffer : { &upload_buffer_, &vertex_buffer_, &index_buffer_ }) {
++            dynamic_buffer->buffer_.reset();
++            dynamic_buffer->size_ = 0;
++            dynamic_buffer->bytes_used_ = 0;
++            dynamic_buffer->mapped_data_ = nullptr;
++            dynamic_buffer->mapped_lost_ = false;
++        }
++
++        stale_buffers_.clear();
++        copy_command_fence_.reset();
++        copy_command_list_.reset();
++        copy_command_queue_.reset();
++        copy_buffer_.reset();
++        copy_buffer_size_ = 0;
++        screen_vertex_buffer_.reset();
++        screen_descriptor_set_.reset();
++        screen_framebuffer_.reset();
++        screen_texture_.reset();
++        screen_texture_ms_.reset();
++        pipeline_ms_.reset();
++        pipeline_.reset();
++        layout_.reset();
++        texture_set_builder_.reset();
++        sampler_set_.reset();
++        pixel_shader_.reset();
++        vertex_shader_.reset();
++        linearSampler_.reset();
++        nearestSampler_.reset();
++        multisampling_ = plume::RenderMultisampling();
++        window_width_ = 0;
++        window_height_ = 0;
++        list_ = nullptr;
++        interface_ = nullptr;
++        device_ = nullptr;
++    }
++
++    void create_device_objects(plume::RenderInterface* interface, plume::RenderDevice* device) {
+         interface_ = interface;
+         device_ = device;
++        swap_chain_format_ = device->getCapabilities().preferredSwapChainFormat;
+ 
+         // Enable 4X MSAA if supported by the device.
+         const plume::RenderSampleCounts desired_sample_count = plume::RenderSampleCount::COUNT_8;
+-        if (device_->getSampleCountsSupported(SwapChainFormat) & desired_sample_count) {
++        if (device_->getSampleCountsSupported(swap_chain_format_) & desired_sample_count) {
+             multisampling_.sampleCount = desired_sample_count;
+         }
+ 
+-        vertex_buffer_.flags_ = plume::RenderBufferFlag::VERTEX;
+-        index_buffer_.flags_ = plume::RenderBufferFlag::INDEX;
+-
+         // Create the texture upload buffer, vertex buffer and index buffer
+         resize_dynamic_buffer(upload_buffer_, initial_upload_buffer_size, false);
+         resize_dynamic_buffer(vertex_buffer_, initial_vertex_buffer_size, false);
+@@ -242,7 +314,7 @@ public:
+             .dstBlendAlpha = plume::RenderBlend::INV_SRC_ALPHA,
+             .blendOpAlpha = plume::RenderBlendOperation::ADD,
+         };
+-        pipeline_desc.renderTargetFormat[0] = SwapChainFormat; // TODO: Use whatever format the swap chain was created with.
++        pipeline_desc.renderTargetFormat[0] = swap_chain_format_;
+         pipeline_desc.renderTargetCount = 1;
+         pipeline_desc.cullMode = plume::RenderCullMode::NONE;
+         pipeline_desc.inputSlots = &vertex_slot_;
+@@ -268,11 +340,13 @@ public:
+             screen_vertex_buffer_size_ = sizeof(Rml::Vertex) * 3;
+             screen_vertex_buffer_ = device_->createBuffer(plume::RenderBufferDesc::VertexBuffer(screen_vertex_buffer_size_, plume::RenderHeapType::UPLOAD));
+             Rml::Vertex *vertices = (Rml::Vertex *)(screen_vertex_buffer_->map());
+-            const Rml::ColourbPremultiplied white(255, 255, 255, 255);
+-            vertices[0] = Rml::Vertex{ Rml::Vector2f(-1.0f, 1.0f), white, Rml::Vector2f(0.0f, 0.0f) };
+-            vertices[1] = Rml::Vertex{ Rml::Vector2f(-1.0f, -3.0f), white, Rml::Vector2f(0.0f, 2.0f) };
+-            vertices[2] = Rml::Vertex{ Rml::Vector2f(3.0f, 1.0f), white, Rml::Vector2f(2.0f, 0.0f) };
+-            screen_vertex_buffer_->unmap();
++            if (vertices != nullptr) {
++                const Rml::ColourbPremultiplied white(255, 255, 255, 255);
++                vertices[0] = Rml::Vertex{ Rml::Vector2f(-1.0f, 1.0f), white, Rml::Vector2f(0.0f, 0.0f) };
++                vertices[1] = Rml::Vertex{ Rml::Vector2f(-1.0f, -3.0f), white, Rml::Vector2f(0.0f, 2.0f) };
++                vertices[2] = Rml::Vertex{ Rml::Vector2f(3.0f, 1.0f), white, Rml::Vector2f(2.0f, 0.0f) };
++                screen_vertex_buffer_->unmap();
++            }
+         }
+ 
+         copy_command_queue_ = device->createCommandQueue(plume::RenderCommandListType::COPY);
+@@ -280,22 +354,53 @@ public:
+         copy_command_fence_ = device->createCommandFence();
+     }
+ 
++    // Unmaps an upload buffer the CPU wrote the first `written` bytes of. On WebGPU unmap() copies what it is told was
++    // written into the buffer (writeBuffer), all of it if not told: the 1 MB upload buffer at every frame, and the copy
++    // buffer, as large as the largest band of an image's rows yet (copy_band_size), at every band the menus load.
++    static void unmap_written(plume::RenderBuffer *buffer, uint64_t written) {
++#ifdef __EMSCRIPTEN__
++        const plume::RenderRange range(0, written);
++        buffer->unmap(0, &range);
++#else
++        (void)written;
++        buffer->unmap();
++#endif
++    }
++
++    // A lost device's buffer maps to nothing: the menus write into lost_data_ until it is replaced.
++    static void map_dynamic_buffer(DynamicBuffer &dynamic_buffer) {
++        dynamic_buffer.mapped_data_ = reinterpret_cast<uint8_t*>(dynamic_buffer.buffer_->map());
++        dynamic_buffer.mapped_lost_ = (dynamic_buffer.mapped_data_ == nullptr);
++        if (dynamic_buffer.mapped_lost_) {
++            dynamic_buffer.lost_data_.resize(dynamic_buffer.size_);
++            dynamic_buffer.mapped_data_ = dynamic_buffer.lost_data_.data();
++        }
++    }
++
++    static void unmap_dynamic_buffer(DynamicBuffer &dynamic_buffer) {
++        if (!dynamic_buffer.mapped_lost_) {
++            unmap_written(dynamic_buffer.buffer_.get(), dynamic_buffer.bytes_used_);
++        }
++
++        dynamic_buffer.mapped_data_ = nullptr;
++        dynamic_buffer.mapped_lost_ = false;
++    }
++
+     void reset_dynamic_buffer(DynamicBuffer &dynamic_buffer) {
+         assert(dynamic_buffer.mapped_data_ == nullptr);
+         dynamic_buffer.bytes_used_ = 0;
+-        dynamic_buffer.mapped_data_ = reinterpret_cast<uint8_t*>(dynamic_buffer.buffer_->map());
++        map_dynamic_buffer(dynamic_buffer);
+     }
+ 
+     void end_dynamic_buffer(DynamicBuffer &dynamic_buffer) {
+         assert(dynamic_buffer.mapped_data_ != nullptr);
+-        dynamic_buffer.buffer_->unmap();
+-        dynamic_buffer.mapped_data_ = nullptr;
++        unmap_dynamic_buffer(dynamic_buffer);
+     }
+ 
+     void resize_dynamic_buffer(DynamicBuffer &dynamic_buffer, uint32_t new_size, bool map = true) {
+         // Unmap the buffer if it's mapped
+         if (dynamic_buffer.mapped_data_ != nullptr) {
+-            dynamic_buffer.buffer_->unmap();
++            unmap_dynamic_buffer(dynamic_buffer);
+         }
+         
+         // If there's already a buffer, move it into the stale buffers so it persists until the start of next frame.
+@@ -309,7 +414,7 @@ public:
+         dynamic_buffer.bytes_used_ = 0;
+ 
+         if (map) {
+-            dynamic_buffer.mapped_data_ = reinterpret_cast<uint8_t*>(dynamic_buffer.buffer_->map());
++            map_dynamic_buffer(dynamic_buffer);
+         }
+     }
+ 
+@@ -492,66 +597,70 @@ public:
+             device_->createTexture(plume::RenderTextureDesc::Texture2D(source_dimensions.x, source_dimensions.y, 1, bgra ? RmlTextureFormatBgra : RmlTextureFormat));
+ 
+         if (texture != nullptr) {
+-            uint32_t image_size_bytes = source_dimensions.x * source_dimensions.y * RmlTextureFormatBytesPerPixel;
+-
+             // Calculate the texture padding for alignment purposes.
+             uint32_t row_pitch = source_dimensions.x * RmlTextureFormatBytesPerPixel;
+             uint32_t row_byte_width, row_byte_padding;
+             CalculateTextureRowWidthPadding(row_pitch, row_byte_width, row_byte_padding);
+             uint32_t row_width = row_byte_width / RmlTextureFormatBytesPerPixel;
+ 
+-            // Calculate the real number of bytes to upload including padding.
+-            uint32_t uploaded_size_bytes = row_byte_width * source_dimensions.y;
++            // The rows uploaded at a time: all of them, or with Emscripten a band of copy_band_size.
++            uint32_t band_rows = source_dimensions.y;
++#ifdef __EMSCRIPTEN__
++            band_rows = std::clamp<uint32_t>(copy_band_size / row_byte_width, 1, source_dimensions.y);
++#endif
++            for (uint32_t first_row = 0; first_row < uint32_t(source_dimensions.y); first_row += band_rows) {
++                const uint32_t rows = std::min<uint32_t>(band_rows, source_dimensions.y - first_row);
+ 
+-            // Allocate room in the upload buffer for the uploaded data.
+-            if (uploaded_size_bytes > copy_buffer_size_) {
+-                copy_buffer_size_ = (uploaded_size_bytes * 3) / 2;
+-                copy_buffer_ = device_->createBuffer(plume::RenderBufferDesc::UploadBuffer(copy_buffer_size_));
+-            }
++                // Calculate the real number of bytes to upload including padding.
++                uint32_t uploaded_size_bytes = row_byte_width * rows;
+ 
+-            // Copy the source data into the upload buffer.
+-            uint8_t* dst_data = (uint8_t *)(copy_buffer_->map());
+-            if (row_byte_padding == 0) {
+-                // Copy row-by-row if the image is flipped.
+-                if (flip_y) {
+-                    for (int row = 0; row < source_dimensions.y; row++) {
+-                        memcpy(dst_data + row_byte_width * (source_dimensions.y - row - 1), source + row_byte_width * row, row_byte_width);
+-                    }
++                // Allocate room in the upload buffer for the uploaded data.
++                if (uploaded_size_bytes > copy_buffer_size_) {
++                    copy_buffer_size_ = (uploaded_size_bytes * 3) / 2;
++                    copy_buffer_ = device_->createBuffer(plume::RenderBufferDesc::UploadBuffer(copy_buffer_size_));
+                 }
+-                // Directly copy if no padding is needed and the image isn't flipped.
+-                else {
+-                    memcpy(dst_data, source, image_size_bytes);
++
++                // Copy the source data into the upload buffer.
++                uint8_t* dst_data = (uint8_t *)(copy_buffer_->map());
++
++                // A lost device's buffer maps to nothing: the image is loaded again once the device is replaced.
++                if (dst_data == nullptr) {
++                    break;
+                 }
+-            }
+-            // Otherwise pad each row as necessary.
+-            else {
+-                const Rml::byte *src_data = flip_y ? source + row_pitch * (source_dimensions.y - 1) : source;
+-                uint32_t src_stride = flip_y ? -row_pitch : row_pitch;
+ 
+-                for (int row = 0; row < source_dimensions.y; row++) {
+-                    memcpy(dst_data, src_data, row_pitch);
+-                    src_data += src_stride;
+-                    dst_data += row_byte_width;
++                if ((row_byte_padding == 0) && !flip_y) {
++                    // Directly copy if no padding is needed and the image isn't flipped.
++                    memcpy(dst_data, source + row_pitch * first_row, row_pitch * rows);
++                }
++                // Otherwise copy row-by-row, padding each row as necessary, from the bottom up if the image is flipped.
++                else {
++                    for (uint32_t row = first_row; row < first_row + rows; row++) {
++                        const uint32_t src_row = flip_y ? (source_dimensions.y - row - 1) : row;
++                        memcpy(dst_data + row_byte_width * (row - first_row), source + row_pitch * src_row, row_pitch);
++                    }
+                 }
+-            }
+ 
+-            copy_buffer_->unmap();
++                unmap_written(copy_buffer_.get(), uploaded_size_bytes);
++
++                // Reset the command list.
++                copy_command_list_->begin();
++
++                // Prepare the texture to be a destination for copying.
++                if (first_row == 0) {
++                    copy_command_list_->barriers(plume::RenderBarrierStage::COPY, plume::RenderTextureBarrier(texture.get(), plume::RenderTextureLayout::COPY_DEST));
++                }
+ 
+-            // Reset the command list.
+-            copy_command_list_->begin();
++                // Copy the upload buffer into the texture's rows.
++                copy_command_list_->copyTextureRegion(
++                    plume::RenderTextureCopyLocation::Subresource(texture.get()),
++                    plume::RenderTextureCopyLocation::PlacedFootprint(copy_buffer_.get(), RmlTextureFormat, source_dimensions.x, rows, 1, row_width),
++                    0, first_row, 0);
+ 
+-            // Prepare the texture to be a destination for copying.
+-            copy_command_list_->barriers(plume::RenderBarrierStage::COPY, plume::RenderTextureBarrier(texture.get(), plume::RenderTextureLayout::COPY_DEST));
+-            
+-            // Copy the upload buffer into the texture.
+-            copy_command_list_->copyTextureRegion(
+-                plume::RenderTextureCopyLocation::Subresource(texture.get()),
+-                plume::RenderTextureCopyLocation::PlacedFootprint(copy_buffer_.get(), RmlTextureFormat, source_dimensions.x, source_dimensions.y, 1, row_width));
+-            
+-            // End the command list, execute it and wait.
+-            copy_command_list_->end();
+-            copy_command_queue_->executeCommandLists(copy_command_list_.get(), copy_command_fence_.get());
+-            copy_command_queue_->waitForCommandFence(copy_command_fence_.get());
++                // End the command list, execute it and wait.
++                copy_command_list_->end();
++                copy_command_queue_->executeCommandLists(copy_command_list_.get(), copy_command_fence_.get());
++                copy_command_queue_->waitForCommandFence(copy_command_fence_.get());
++            }
+ 
+             // Create a descriptor set with this texture in it.
+             std::unique_ptr<plume::RenderDescriptorSet> set = texture_set_builder_->create(device_);
+@@ -588,8 +697,8 @@ public:
+         if (multisampling_.sampleCount > 1) {
+             if (window_width_ != image_width || window_height_ != image_height) {
+                 screen_framebuffer_.reset();
+-                screen_texture_ = device_->createTexture(plume::RenderTextureDesc::ColorTarget(image_width, image_height, SwapChainFormat));
+-                screen_texture_ms_ = device_->createTexture(plume::RenderTextureDesc::ColorTarget(image_width, image_height, SwapChainFormat, multisampling_));
++                screen_texture_ = device_->createTexture(plume::RenderTextureDesc::ColorTarget(image_width, image_height, swap_chain_format_));
++                screen_texture_ms_ = device_->createTexture(plume::RenderTextureDesc::ColorTarget(image_width, image_height, swap_chain_format_, multisampling_));
+                 const plume::RenderTexture *color_attachment = screen_texture_ms_.get();
+                 screen_framebuffer_ = device_->createFramebuffer(plume::RenderFramebufferDesc(&color_attachment, 1));
+                 screen_descriptor_set_->setTexture(0, screen_texture_.get(), plume::RenderTextureLayout::SHADER_READ);
+@@ -695,6 +804,17 @@ void recompui::RmlRenderInterface_RT64::init(plume::RenderInterface* interface,
+     impl = std::make_unique<RmlRenderInterface_RT64_impl>(interface, device);
+ }
+ 
++void recompui::RmlRenderInterface_RT64::replace_device(plume::RenderInterface* interface, plume::RenderDevice* device) {
++    assert(static_cast<bool>(impl));
++
++    if (device == nullptr) {
++        impl->release_device_objects();
++    }
++    else {
++        impl->create_device_objects(interface, device);
++    }
++}
++
+ Rml::RenderInterface* recompui::RmlRenderInterface_RT64::get_rml_interface() {
+     if (impl) {
+         return impl->GetAdaptedInterface();
+diff --git a/recompui/src/renderer/ui_renderer.h b/recompui/src/renderer/ui_renderer.h
+index 99912a3..869bfb2 100644
+--- a/recompui/src/renderer/ui_renderer.h
++++ b/recompui/src/renderer/ui_renderer.h
+@@ -26,6 +26,9 @@ namespace recompui {
+         ~RmlRenderInterface_RT64();
+         void reset();
+         void init(plume::RenderInterface* interface, plume::RenderDevice* device);
++        // With nullptrs, destroys what was made on the device, and with a new device, makes it again on that one: RT64's
++        // replace device hook, where a lost device is replaced.
++        void replace_device(plume::RenderInterface* interface, plume::RenderDevice* device);
+         Rml::RenderInterface* get_rml_interface();
+         
+         void start(plume::RenderCommandList* list, int image_width, int image_height);
+diff --git a/recompui/src/util/file.cpp b/recompui/src/util/file.cpp
+index 7ee84ed..098d3d1 100644
+--- a/recompui/src/util/file.cpp
++++ b/recompui/src/util/file.cpp
+@@ -1,7 +1,9 @@
+ #include "file.h"
+ 
+ #include <SDL.h>
++#ifndef __EMSCRIPTEN__
+ #include "nfd.h"
++#endif
+ #include "RmlUi/Core.h"
+ 
+ #include "recompui/program_config.h"
+@@ -17,9 +19,117 @@
+ #include <pwd.h>
+ #elif defined(__APPLE__)
+ #include "apple/rt64_apple.h"
++#elif defined(__EMSCRIPTEN__)
++#include <atomic>
++#include <cmath>
++#include <thread>
++#include <emscripten.h>
++#include <emscripten/threading.h>
+ #endif
+ 
+ namespace recompui {
++#if defined(__EMSCRIPTEN__)
++    // A browser has no file dialogs, only the page's file picker (an <input type="file">), and it hands over a file's
++    // bytes, not its path. So the main thread, where the page is, opens the picker, writes what is picked to
++    // /tmp/picked-<n>/ in the in-memory file system, and wakes the thread that asked, which gets those paths: the same
++    // as a native dialog that blocks until it closes. A browser only opens a picker on a click or a key the player
++    // has just pressed. If the click on the menu's button no longer counts as one by the time the request reaches the
++    // page, the page shows a button of its own for it.
++    EM_JS(void, recompui_web_pick_files, (int multiple, const char *folder_ptr, int32_t *state_ptr), {
++        const folder = UTF8ToString(folder_ptr), state = state_ptr >> 2;
++        const input = document.createElement('input');
++        const finish = (result) => {
++            Module.pickerInputs.delete(input);
++            Atomics.store(HEAP32, state, result);
++            Atomics.notify(HEAP32, state);
++        };
++        // Chrome holds an open picker's input only weakly: one nothing else holds is collected by a GC while the picker
++        // is open, and what is picked then never reaches it (no change, no cancel), so the thread that asked would wait
++        // for good and every later request be ignored. So it is held until it is answered.
++        Module.pickerInputs = Module.pickerInputs || new Set();
++        Module.pickerInputs.add(input);
++        input.type = 'file';
++        input.multiple = !!multiple;
++        input.addEventListener('cancel', () => finish(2));
++        input.addEventListener('change', async () => {
++            FS.mkdirTree(folder);
++            for (const file of input.files) {
++                FS.writeFile(folder + '/' + file.name, new Uint8Array(await file.arrayBuffer()));
++            }
++            finish(input.files.length > 0 ? 1 : 2);
++        });
++        if (!navigator.userActivation || navigator.userActivation.isActive) {
++            input.click();
++            return;
++        }
++        const prompt = document.createElement('div');
++        prompt.style.cssText = 'position:fixed;inset:0;display:flex;gap:1em;align-items:center;justify-content:center;' +
++            'background:rgba(0,0,0,0.6);z-index:1000';
++        const button = (text, action) => {
++            const b = document.createElement('button');
++            b.textContent = text;
++            b.style.cssText = 'font-size:1.2em;padding:0.6em 1.2em';
++            b.onclick = () => { prompt.remove(); action(); };
++            prompt.appendChild(b);
++        };
++        button(multiple ? 'Choose files' : 'Choose a file', () => input.click());
++        button('Cancel', () => finish(2));
++        document.body.appendChild(prompt);
++    });
++
++    static std::list<std::filesystem::path> pick_files(bool multiple) {
++        static int pick_count = 0;
++        const std::string folder = "/tmp/picked-" + std::to_string(++pick_count);
++        std::atomic<int32_t> state{0}; // 1 picked, 2 cancelled
++        emscripten_async_run_in_main_runtime_thread(EM_FUNC_SIG_VIII, recompui_web_pick_files, int(multiple), folder.c_str(),
++            reinterpret_cast<int32_t *>(&state));
++        while (state.load() == 0) {
++            emscripten_futex_wait(&state, 0, INFINITY);
++        }
++        std::list<std::filesystem::path> paths;
++        if (state.load() == 1) {
++            for (const auto& entry : std::filesystem::directory_iterator(folder)) {
++                paths.push_back(entry.path());
++            }
++        }
++        return paths;
++    }
++
++    // The menus ask for a file on the thread that draws them, and a native dialog holds that thread until it closes. On
++    // a page that thread would wait for the picker and then for whatever the callback does with the file: the launcher's
++    // Load ROM copies a ROM into memory, reads, hashes and stores it, several hundred ms for a 64 MB one, in which the
++    // launcher presented nothing. So the picker and the callback run on a thread of their own and the menus draw on (the
++    // callbacks open the UI context they change themselves); a request while a picker is open is ignored.
++    static std::atomic<bool> picking{false};
++
++    static void perform_file_dialog_operation(const std::function<void(bool, const std::filesystem::path&)>& callback) {
++        if (picking.exchange(true)) {
++            return;
++        }
++        std::thread([callback]() {
++            std::list<std::filesystem::path> paths = pick_files(false);
++            callback(!paths.empty(), paths.empty() ? std::filesystem::path{} : paths.front());
++            for (const auto& path : paths) {
++                std::filesystem::remove(path); // a copy in memory, of a file the callback has read or copied by now
++            }
++            picking = false;
++        }).detach();
++    }
++
++    static void perform_file_dialog_operation_multiple(const std::function<void(bool, const std::list<std::filesystem::path>&)>& callback) {
++        if (picking.exchange(true)) {
++            return;
++        }
++        std::thread([callback]() {
++            std::list<std::filesystem::path> paths = pick_files(true);
++            callback(!paths.empty(), paths);
++            for (const auto& path : paths) {
++                std::filesystem::remove(path);
++            }
++            picking = false;
++        }).detach();
++    }
++#else
+     static void perform_file_dialog_operation(const std::function<void(bool, const std::filesystem::path&)>& callback) {
+         nfdnchar_t* native_path = nullptr;
+         nfdresult_t result = NFD_OpenDialogN(&native_path, nullptr, 0, nullptr);
+@@ -57,6 +167,7 @@ namespace recompui {
+ 
+         callback(success, paths);
+     }
++#endif
+ 
+     std::filesystem::path file::get_app_folder_path() {
+         // directly check for portable.txt (windows and native linux binary)
+@@ -83,7 +194,8 @@ namespace recompui {
+         }
+ 
+         CoTaskMemFree(known_path);
+-#elif defined(__linux__) || defined(__APPLE__)
++#elif defined(__linux__) || defined(__APPLE__) || defined(__EMSCRIPTEN__)
++        // In a browser, HOME is /home/web_user, which the page keeps in its IndexedDB.
+         // check for APP_FOLDER_PATH env var
+         if (getenv("APP_FOLDER_PATH") != nullptr) {
+             return std::filesystem::path{getenv("APP_FOLDER_PATH")};
+diff --git a/recompui/src/util/window_size.cpp b/recompui/src/util/window_size.cpp
+new file mode 100644
+index 0000000..8d9f138
+--- /dev/null
++++ b/recompui/src/util/window_size.cpp
+@@ -0,0 +1,40 @@
++#include <algorithm>
++
++#include "SDL.h"
++#include "ultramodern/config.hpp"
++#include "recompui/recompui.h"
++
++namespace recompui {
++    // The size a game's window opens at when nothing (a --window) gave one, for its create_window to pass to
++    // SDL_CreateWindow. Aspect Ratio Expand widens the picture to the window, so a 4:3 window shows a 4:3 picture with
++    // Expand on: under Expand the window opens at the desktop's shape (16:9 on a 16:9 screen, 4:3 at least), under
++    // Original at 4:3, as tall as 1200 at most and inside the display's usable area either way, with room for the
++    // title bar and the frame (1600x1200 runs past a 1080p screen's bottom). The graphics config is the one the
++    // frontend's config loading set, which the runtime has done before it calls create_window. Leaves width and
++    // height as they are where SDL can't say what the display is, and on the web, where the page sizes the canvas.
++    void opening_window_size(int& width, int& height) {
++    #ifndef __EMSCRIPTEN__
++        SDL_Rect usable;
++        SDL_DisplayMode desktop;
++        if (SDL_GetDisplayUsableBounds(0, &usable) != 0 || SDL_GetDesktopDisplayMode(0, &desktop) != 0 ||
++            usable.w <= 0 || usable.h <= 0 || desktop.w <= 0 || desktop.h <= 0) {
++            return;
++        }
++        const float original = 4.0f / 3.0f;
++        const bool expand =
++            ultramodern::renderer::get_graphics_config().ar_option != ultramodern::renderer::AspectRatio::Original;
++        const float aspect = expand ? std::max(static_cast<float>(desktop.w) / desktop.h, original) : original;
++        float h = std::min(1200.0f, usable.h * 0.85f);
++        float w = h * aspect;
++        if (w > usable.w * 0.95f) {
++            w = usable.w * 0.95f;
++            h = w / aspect;
++        }
++        width = static_cast<int>(w + 0.5f);
++        height = static_cast<int>(h + 0.5f);
++    #else
++        (void)width;
++        (void)height;
++    #endif
++    }
++}

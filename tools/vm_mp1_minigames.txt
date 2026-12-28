@@ -1,0 +1,155 @@
+# MP1's minigames (mpu_vm_own): these instead of vm_mp1.txt's. The first list goes by MP2's twin (tmp/cos/mp1need.py).
+014614 s vm_data_read_temp
+0174c0 s vm_form_file
+0177f4 i
+0178e8 r func_8000B638_main
+017940 r func_8000B690_main
+0179c0 r func_8000B710_main
+0187d0 i
+01897c r func_8000B880_main
+018c50 r func_8000BB54_main
+018c90 r func_8000BB94_main
+018cf8 r func_8000BBFC_main
+018d44 r func_8000BC48_main
+018d84 r func_8000BCC8_main
+018dc4 r func_8000BD08_main
+018e0c r func_8000BD50_main
+018e50 r func_8000BD94_main
+018f18 r func_8000BE5C_main
+018f68 r func_8000BEAC_main
+018fbc r func_8000BF48_main
+019060 r InitEspriteSlot
+0191f8 r func_8000C184_main
+01cd00 r func_80011460_main
+01d658 r func_80012640_main
+01d934 r Hu3DCam3DToScreen
+01e360 r func_800147FC_main
+0202e8 r func_80016784_main
+02040c r func_800168A8_main
+020958 r func_80016FB4_main
+020cc4 r func_80017320_main
+020ea0 r func_80017358_main
+021308 i
+022390 r func_80017C10_main
+022450 r func_80017CD0_main
+02292c r func_800183A0_main
+022ad0 r func_80018544_main
+0236a4 r HuMemAllocTag
+023728 r HuMemFree
+026174 r func_8001CAA4_main
+027ac8 r func_8001E500_main
+027e48 r func_8001E888_main
+028180 r func_8001EBC0_main
+028510 r func_8001EF24_main
+028784 r func_8001F1FC_main
+02c37c r func_8002367C_main
+039970 r func_800332D4_main
+03a060 r func_800341D0_main
+05d4e0 r omSetObjPrio
+05d98c r func_80047C0C_main
+05eb1c i
+060234 r func_8004AA04_main
+0622bc r print8
+0670c4 s vm_sprite_sized1
+085a90 r guLookAt
+087280 r func_8007E040_main
+087c60 r func_8007B210_main
+089230 s vm_physical
+08b6a0 r osViBlack
+08c040 r bcopy
+09b618 r fmod
+09b6f0 r floor
+09b850 r strcmp
+# laid out otherwise in MP3, by its twin
+0145b0 s vm_data_read
+0211bc r func_8001F9E4_main
+02451c r func_8001AC8C_main
+067354 r HuSprScaleSet
+024198 s vm_empty_model
+024464 r func_8001ABD4_main
+025d90 r func_8001C718_main
+025dd8 r func_8001C760_main
+0289d0 r func_8001F450_main
+02890c r func_8001F38C_main
+0258ec s vm_model_flags
+023780 r HuMemBlockFree
+0237bc r HuMemFreeAllWithTag
+023888 r func_80019C00_main
+023668 r HuMemAlloc
+0369fc r func_8002FC7C_main
+038178 r func_80031A60_main
+038194 r func_80031A60_main
+039084 s vm_pictures
+05992c r HuMemMemoryFree
+0599dc r HuMemMemoryRealloc
+05db84 r func_80047DFC_main
+06503c r func_800528EC_main
+06761c r func_80055548_main
+06765c r func_80055588_main
+06768c r func_800555B8_main
+076ff4 i
+05cf30 s vm_init_minigame
+# the clock (the processor's own: no such thing here)
+093780 s vm_count
+# sprites
+066df4 s vm_sprite_at1
+0671dc r func_80054FF8_main
+067310 r func_80055194_main
+067328 r func_800551AC_main
+0673b0 r func_800552DC_main
+0675f4 s vm_sprite1
+# sound: MP1's own effects' player runs as it is, on the library's player that MP3 has too and never uses (ultimate_vm.c)
+0602ac i
+060540 i
+060468 i
+060618 i
+06071c i
+060758 i
+060440 i
+06035c i
+060398 i
+060bc8 i
+0607c4 i
+0603f0 i
+06073c i
+01249c i
+00afa0 s vm_sndp_memory
+00ad80 s vm_sndp_read
+0643d0 s vm_sndp_new
+08a800 s vm_sndp_allocate
+08a8c0 s vm_sndp_deallocate
+08a910 s vm_sndp_set
+08a920 s vm_sndp_play
+08a980 s vm_sndp_get
+08a990 s vm_sndp_stop
+08a9e0 s vm_sndp_state
+08aa00 s vm_sndp_pitch
+08aa50 s vm_sndp_priority
+08aa80 s vm_sndp_volume
+08aad0 s vm_sndp_pan
+08ab20 s vm_sndp_mix
+08b160 r alCents2Ratio
+# music
+00bebc s vm_nothing
+00c144 s vm_song_state
+00c5c4 s vm_nothing
+00c64c s vm_nothing
+00c748 s vm_nothing
+060198 s vm_song_stop
+060214 r func_8004A9DC_main
+060268 r func_8004AA38_main
+060288 r func_8004AA60_main
+05d384 s vm_object
+05df44 s vm_goto
+05e36c s vm_ovl_his
+01dd24 r func_80012D0C_main
+05dcd8 r func_80047F50_main
+06db3c s vm_win_picture
+0214fc i
+021794 i
+06e288 r func_8005C02C_main
+018cd0 r func_8000BBD4_main
+05b7e8 s vm_text_load
+060088 i
+0607e8 i
+05fd5c r func_80049F98_main

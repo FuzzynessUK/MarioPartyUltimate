@@ -1,0 +1,332 @@
+[
+ {
+  "id": 1,
+  "overlay": 0,
+  "name": "Memory Match",
+  "type": 8
+ },
+ {
+  "id": 3,
+  "overlay": 2,
+  "name": "Slot Machine",
+  "type": 8
+ },
+ {
+  "id": 4,
+  "overlay": 3,
+  "name": "Buried Treasure",
+  "type": 0
+ },
+ {
+  "id": 5,
+  "overlay": 4,
+  "name": "Treasure Divers",
+  "type": 0
+ },
+ {
+  "id": 6,
+  "overlay": 5,
+  "name": "Shell Game",
+  "type": 8
+ },
+ {
+  "id": 8,
+  "overlay": 7,
+  "name": "Hot Bob-omb",
+  "type": 0,
+  "remade": true
+ },
+ {
+  "id": 10,
+  "overlay": 9,
+  "name": "Pipe Maze",
+  "type": 1
+ },
+ {
+  "id": 11,
+  "overlay": 10,
+  "name": "Ghost Guess",
+  "type": 8
+ },
+ {
+  "id": 12,
+  "overlay": 11,
+  "name": "Musical Mushroom",
+  "type": 0
+ },
+ {
+  "id": 13,
+  "overlay": 12,
+  "name": "Pedal Power",
+  "type": 8
+ },
+ {
+  "id": 14,
+  "overlay": 13,
+  "name": "Crazy Cutter",
+  "type": 0,
+  "remade": true
+ },
+ {
+  "id": 15,
+  "overlay": 14,
+  "name": "Face Lift",
+  "type": 0,
+  "remade": true
+ },
+ {
+  "id": 16,
+  "overlay": 15,
+  "name": "Whack-a-Plant",
+  "type": 8
+ },
+ {
+  "id": 17,
+  "overlay": 16,
+  "name": "Bash 'n' Cash",
+  "type": 1
+ },
+ {
+  "id": 18,
+  "overlay": 17,
+  "name": "Bowl Over",
+  "type": 1,
+  "remade": true
+ },
+ {
+  "id": 19,
+  "overlay": 18,
+  "name": "Ground Pound",
+  "type": 8
+ },
+ {
+  "id": 20,
+  "overlay": 19,
+  "name": "Balloon Burst",
+  "type": 0,
+  "remade": true
+ },
+ {
+  "id": 21,
+  "overlay": 20,
+  "name": "Coin Block Blitz",
+  "type": 0
+ },
+ {
+  "id": 22,
+  "overlay": 21,
+  "name": "Coin Block Bash",
+  "type": 1
+ },
+ {
+  "id": 23,
+  "overlay": 22,
+  "name": "Skateboard Scamper",
+  "type": 0,
+  "remade": true
+ },
+ {
+  "id": 24,
+  "overlay": 23,
+  "name": "Box Mountain Mayhem",
+  "type": 0
+ },
+ {
+  "id": 25,
+  "overlay": 24,
+  "name": "Platform Peril",
+  "type": 0,
+  "remade": true
+ },
+ {
+  "id": 26,
+  "overlay": 25,
+  "name": "Teetering Towers",
+  "type": 8
+ },
+ {
+  "id": 27,
+  "overlay": 26,
+  "name": "Mushroom Mix-Up",
+  "type": 0
+ },
+ {
+  "id": 28,
+  "overlay": 52,
+  "name": "Bumper Ball Maze 1",
+  "type": 8
+ },
+ {
+  "id": 29,
+  "overlay": 28,
+  "name": "Grab Bag",
+  "type": 0,
+  "remade": true
+ },
+ {
+  "id": 30,
+  "overlay": 29,
+  "name": "Bobsled Run",
+  "type": 2,
+  "remade": true
+ },
+ {
+  "id": 31,
+  "overlay": 30,
+  "name": "Bumper Balls",
+  "type": 0,
+  "remade": true
+ },
+ {
+  "id": 32,
+  "overlay": 31,
+  "name": "Tightrope Treachery",
+  "type": 1
+ },
+ {
+  "id": 33,
+  "overlay": 32,
+  "name": "Knock Block Tower",
+  "type": 8
+ },
+ {
+  "id": 34,
+  "overlay": 33,
+  "name": "Tipsy Tourney",
+  "type": 0,
+  "remade": true
+ },
+ {
+  "id": 35,
+  "overlay": 34,
+  "name": "Bombs Away",
+  "type": 0,
+  "remade": true
+ },
+ {
+  "id": 36,
+  "overlay": 35,
+  "name": "Crane Game",
+  "type": 1,
+  "remade": true
+ },
+ {
+  "id": 37,
+  "overlay": 52,
+  "name": "Bumper Ball Maze 2",
+  "type": 8
+ },
+ {
+  "id": 38,
+  "overlay": 37,
+  "name": "Slot Car Derby",
+  "type": 0,
+  "remade": true
+ },
+ {
+  "id": 39,
+  "overlay": 38,
+  "name": "Mario Bandstand",
+  "type": 0,
+  "remade": true
+ },
+ {
+  "id": 40,
+  "overlay": 39,
+  "name": "Desert Dash",
+  "type": 2
+ },
+ {
+  "id": 41,
+  "overlay": 40,
+  "name": "Shy Guy Says",
+  "type": 0,
+  "remade": true
+ },
+ {
+  "id": 42,
+  "overlay": 41,
+  "name": "Limbo Dance",
+  "type": 8
+ },
+ {
+  "id": 43,
+  "overlay": 42,
+  "name": "Bombsketball",
+  "type": 2
+ },
+ {
+  "id": 44,
+  "overlay": 43,
+  "name": "Cast Aways",
+  "type": 0
+ },
+ {
+  "id": 45,
+  "overlay": 44,
+  "name": "Key-pa-Way",
+  "type": 0
+ },
+ {
+  "id": 46,
+  "overlay": 45,
+  "name": "Running of the Bulb",
+  "type": 0
+ },
+ {
+  "id": 47,
+  "overlay": 46,
+  "name": "Hot Rope Jump",
+  "type": 0,
+  "remade": true
+ },
+ {
+  "id": 48,
+  "overlay": 47,
+  "name": "Handcar Havoc",
+  "type": 2,
+  "remade": true
+ },
+ {
+  "id": 50,
+  "overlay": 48,
+  "name": "Deep Sea Divers",
+  "type": 2
+ },
+ {
+  "id": 51,
+  "overlay": 49,
+  "name": "Piranha's Pursuit",
+  "type": 1
+ },
+ {
+  "id": 52,
+  "overlay": 50,
+  "name": "Tug o' War",
+  "type": 1
+ },
+ {
+  "id": 53,
+  "overlay": 51,
+  "name": "Paddle Battle",
+  "type": 1
+ },
+ {
+  "id": 54,
+  "overlay": 52,
+  "name": "Bumper Ball Maze 3",
+  "type": 8
+ },
+ {
+  "id": 55,
+  "overlay": 36,
+  "name": "Coin Shower Flower",
+  "type": 1
+ },
+ {
+  "id": 56,
+  "overlay": 27,
+  "name": "Hammer Drop",
+  "type": 0
+ }
+]

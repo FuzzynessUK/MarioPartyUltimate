@@ -1,0 +1,4173 @@
+diff --git a/cmake/rollback.cmake b/cmake/rollback.cmake
+new file mode 100644
+index 0000000..716334d
+--- /dev/null
++++ b/cmake/rollback.cmake
+@@ -0,0 +1,25 @@
++# Rollback in matches (src/netplay/rollback.h), for a game's desktop build on Windows or Linux x86-64. A game's CMakeLists.txt,
++# after its program's sources are set:   include(.../cmake/rollback.cmake)   mp_rollback(<program>)
++# The processes are built both ways, on threads (src/process_threads.cpp) and as coroutines (src/process_coroutines.cpp),
++# under names of their own; src/netplay/rollback.cpp has the engine's and picks.
++function(mp_rollback target)
++    set(engine ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/..)
++    target_sources(${target} PRIVATE ${engine}/src/process_coroutines.cpp ${engine}/src/netplay/rollback.cpp)
++    target_compile_definitions(${target} PRIVATE MP_ROLLBACK)
++    foreach (way threads coroutines)
++        set(names)
++        foreach (name recomp_prc_resume recomp_prc_yield recomp_prc_exit recomp_prc_reset mp_prc_started mp_prc_end mp_prc_end_all)
++            list(APPEND names ${name}=${way}_${name})
++        endforeach()
++        file(REAL_PATH ${engine}/src/process_${way}.cpp source)
++        set_property(SOURCE ${engine}/src/process_${way}.cpp ${source} ${CMAKE_SOURCE_DIR}/lib/mario-party-engine/src/process_${way}.cpp
++            APPEND PROPERTY COMPILE_DEFINITIONS ${names})
++    endforeach()
++    foreach (recompiled RecompiledFuncs PatchesLib)
++        if (WIN32)
++            target_compile_options(${recompiled} PRIVATE "/FI${engine}/src/netplay/rollback_calls.h")
++        else()
++            target_compile_options(${recompiled} PRIVATE "SHELL:-include '${engine}/src/netplay/rollback_calls.h'")
++        endif()
++    endforeach()
++endfunction()
+diff --git a/cmake/rollback_proof.cmake b/cmake/rollback_proof.cmake
+index 8ac08fa..494ef16 100644
+--- a/cmake/rollback_proof.cmake
++++ b/cmake/rollback_proof.cmake
+@@ -1,4 +1,4 @@
+-# The rollback proof (src/netplay/rollback_proof.h), a test mode in a game's desktop build on Linux x86-64, off by
++# The rollback proof (src/netplay/rollback_proof.h), a test mode in a game's desktop build on Linux and Windows x86-64, off by
+ # default. A game's CMakeLists.txt, after its program's sources are set:
+ #
+ #   option(MP_ROLLBACK_PROOF "Build the rollback proof (a test: docs/netplay-rollback.md)" OFF)
+@@ -17,6 +17,12 @@ function(mp_rollback_proof target)
+     set_target_properties(${target} PROPERTIES SOURCES "${sources}")
+     target_sources(${target} PRIVATE ${engine}/src/process_coroutines.cpp ${engine}/src/netplay/rollback_proof.cpp)
+     target_compile_definitions(${target} PRIVATE MP_ROLLBACK_PROOF)
++    if (WIN32)
++        foreach (recompiled RecompiledFuncs PatchesLib)
++            target_compile_options(${recompiled} PRIVATE "/FI${engine}/src/netplay/rollback_calls.h")
++        endforeach()
++        return()
++    endif()
+     foreach (name
+             osRecvMesg_recomp osSendMesg_recomp osJamMesg_recomp osEPiStartDma_recomp osPiStartDma_recomp
+             osGetCount_recomp osGetTime_recomp
+diff --git a/patches/board_back.c b/patches/board_back.c
+index 05014ed..b8d9c12 100644
+--- a/patches/board_back.c
++++ b/patches/board_back.c
+@@ -138,10 +138,14 @@ static s32 last_mirrored;
+ typedef struct {
+     f32 left, top, scale;
+     s32 mirrored;
+-    s32 frame;
+     s32 set;
+ } PickedView;
+-static PickedView picked_latest, picked_before;
++#ifndef ROLLBACK_STATE
++#define ROLLBACK_STATE
++#endif
++// (They decide the tiles kept, so a rollback puts them back; the frame it was in is this copy's count.)
++ROLLBACK_STATE static PickedView picked_latest, picked_before;
++static s32 picked_frame;
+ // The next view cuts, whatever its move (board_back_cut).
+ static s32 cut_next;
+ // The process scheduler's frames, the last one a background said the picture is 4:3 in, and what src/hud.cpp was told.
+@@ -237,14 +241,14 @@ static void view_area(f32 left, f32 top, f32 scale, s32 mirrored, f32 side, f32
+ void board_back_area(f32 left, f32 top, f32 scale, s32 mirrored, f32 side, f32 area[4]) {
+     f32 last[4];
+ 
+-    if (picked_latest.set && (picked_latest.frame != frame)) {
++    if (picked_latest.set && (picked_frame != frame)) {
+         picked_before = picked_latest;
+     }
+     picked_latest.left = left;
+     picked_latest.top = top;
+     picked_latest.scale = scale;
+     picked_latest.mirrored = mirrored;
+-    picked_latest.frame = frame;
++    picked_frame = frame;
+     picked_latest.set = TRUE;
+ 
+     view_area(left, top, scale, mirrored, side, area);
+diff --git a/patches/camera_view.c b/patches/camera_view.c
+index b5fcf82..8422657 100644
+--- a/patches/camera_view.c
++++ b/patches/camera_view.c
+@@ -525,8 +525,17 @@ static f32 split_times(void) {
+     return times;
+ }
+ 
++// Where a sprite placed on a split piece's 3D goes: it stays in the game's memory, so in a match it is by the shape every
++// copy agreed (mp_play_aspect_ratio), not the window's.
++f32 mp_play_aspect_ratio(void);
+ f32 camera_view_split_x(f32 middle, f32 x) {
+-    return x + (middle - SCREEN_W / 2) * (split_times() - 1.0f);
++    f32 widest = board_back_widest();
++    f32 times = mp_play_aspect_ratio() / WIDEST_4X3;
++
++    if ((widest > WIDEST_4X3) && (widest / WIDEST_4X3 < times)) {
++        times = widest / WIDEST_4X3;
++    }
++    return x + (middle - SCREEN_W / 2) * (times - 1.0f);
+ }
+ 
+ // An edge of a split screen's piece as gEXSetScissor takes it: the origin as far across the window (its x from there
+diff --git a/src/hud.cpp b/src/hud.cpp
+index 94dfe61..bc02b96 100644
+--- a/src/hud.cpp
++++ b/src/hud.cpp
+@@ -2269,14 +2269,22 @@ namespace {
+ 
+     // Where a texture image (gDPSetTextureImage's address: a KSEG0 or physical one, or in a segment the same commands
+     // set, segments, each 0 where they didn't) lies in RDRAM, as an address MEM_BU reads; 0 for one in a segment not
+-    // known or past 8 MB.
++    // known or past 8 MB. One past 8 MB by its whole KSEG0 address (Mario Party Ultimate's minigames of the other two
++    // games keep their pictures up there) is that one: none of these games' own segment addresses has the top bit.
+     gpr image_address(uint32_t address, const uint32_t* segments) {
++        auto above = [](uint32_t a) { return (a >= 0x80800000u) && (a < 0xA0000000u); };
++        if (above(address)) {
++            return (gpr)(int32_t)address;
++        }
+         uint32_t segment = (address >> 24) & 0x0F;
+         if (segment != 0) {
+             if ((segments == nullptr) || (segments[segment] == 0)) {
+                 return 0;
+             }
+             address = segments[segment] + (address & 0x00FFFFFFu);
++            if (above(address)) {
++                return (gpr)(int32_t)address;
++            }
+         }
+         uint32_t physical = address & 0x00FFFFFFu;
+         return (physical < 0x800000u) ? (gpr)(int32_t)(0x80000000u | physical) : 0;
+@@ -5736,6 +5744,14 @@ extern "C" void mp_hud_strips_picture_start(uint8_t* rdram, gpr gfx, uint32_t ke
+     view_backdrop = false;
+     view_strips = (int32_t)MEM_W(0, gfx);
+ }
++// mp_hud_strips_backdrop_start: mp_hud_strips_picture_start for a picture drawn opaque behind everything, whose strips
++// go on under each other as a view's backdrop's do (join_strips' overlapped). Mario Party 2's Grab Bag draws its ring
++// at another size in every game frame as the camera zooms, each strip's edges rounded to whole lines: in the frames
++// between, a strip slid a line off the next, black across the window between them.
++extern "C" void mp_hud_strips_backdrop_start(uint8_t* rdram, gpr gfx, uint32_t key) {
++    mp_hud_strips_picture_start(rdram, gfx, key);
++    view_backdrop = true;
++}
+ 
+ // mp_hud_wide_strips_picture_start: mp_hud_strips_picture_start for a picture that fills the screen, stretched over
+ // the window in a picture wider than 4:3 (kept to 4:3 in a 4:3 one) until mp_hud_view_picture_end. RT64 by itself
+diff --git a/src/model_ids.cpp b/src/model_ids.cpp
+index d61200a..64c6f22 100644
+--- a/src/model_ids.cpp
++++ b/src/model_ids.cpp
+@@ -617,6 +617,8 @@
+ // is left untagged, for RT64 to pair as before, so the tags never take the room the game draws the rest of its frame
+ // in.
+ 
++#include <cstdio>
++#include <cstdlib>
+ #include <algorithm>
+ #include <cmath>
+ #include <cstring>
+@@ -626,6 +628,14 @@
+ #include "display_list.h"
+ #include "librecomp/helpers.hpp"
+ 
++// Whether a game's models go from place to place in one of its frames, set by the game for one that does: a part that
++// leaves its rest by a twentieth of its distance from the eye is put at its new place. Mario Party 2's Coffin Congestion
++// carries its prizes from coffin to coffin behind the lids, and the frames between drew them out on the floor.
++static bool models_carried = false;
++void mp_models_carried(bool carried) {
++    models_carried = carried;
++}
++
+ namespace {
+     constexpr int32_t SLOTS = 128;
+     constexpr int32_t CAMERAS = 8;
+@@ -1713,6 +1723,11 @@ namespace {
+         // The frame dealt_on last looked at the model in, and what it found.
+         int32_t dealt_frame = -1;
+         int32_t dealt = 0;
++        // The frame moved_as_one last looked at the model in, and what it found.
++        int32_t whole_frame = -1;
++        bool whole = false;
++        // Whether its step then was under a blink (a tenth of its distance from the eye): it set off, not leapt.
++        bool whole_near = false;
+     };
+     std::unordered_map<uint32_t, PartsDrawn> parts_drawn;
+ 
+@@ -1860,6 +1875,77 @@ namespace {
+         return d.dealt;
+     }
+ 
++    // Whether a model of many parts moved as one since the frame before: most of the parts queued for this draw stepped
++    // alike from where the frame before drew the same numbers, so that none was numbered as another. A character that
++    // sets off at once, as Mario Party 1's do into a jump, rises about as far in a frame as its parts lie apart, each
++    // further than a fiftieth of its distance off its way (at rest) and near where another was: Luigi's body was drawn
++    // as his arm in Knock Block Tower, and in the frames between upside down. At least WHOLE_PARTS of them, which ropes
++    // and chains whose numbers are dealt on along them don't have. Found once a frame for each model.
++    constexpr int32_t WHOLE_PARTS = 8;
++    bool moved_as_one(uint8_t* rdram, uint32_t id, int32_t place, int32_t frame) {
++        PartsDrawn& d = parts_drawn_of(id, frame);
++        if (d.whole_frame == frame) {
++            return d.whole;
++        }
++        d.whole_frame = frame;
++        d.whole = false;
++        const uint32_t base = id & ~(uint32_t)(PARTS - 1);
++        const uint32_t queued_base = queued[place] & ~(uint32_t)(PARTS - 1);
++        float steps[DEALT_PARTS][3];
++        float reach = 0.0f;
++        int32_t count = 0;
++        int32_t all = 0;
++        for (int32_t q = 0; q < queued_end; q++) {
++            if ((queued_at[q].queueing != queueing) || (queued_at[q].mtx == 0) || (queued_rank[q] != 0) ||
++                ((queued[q] & ~(uint32_t)(PARTS - 1)) != queued_base)) {
++                continue;
++            }
++            all++;
++            auto it = seen.find(base | (queued[q] & (uint32_t)(PARTS - 1)));
++            if ((it == seen.end()) || (count == DEALT_PARTS)) {
++                continue;
++            }
++            const Seen& w = it->second;
++            const float* there = (w.frame == frame - 1) ? w.origin :
++                                 (((w.frame == frame) && (w.before_frame == frame - 1)) ? w.before : nullptr);
++            if (there == nullptr) {
++                continue;
++            }
++            float r2 = 0.0f;
++            for (int c = 0; c < 3; c++) {
++                const float at = element(rdram, queued_at[q].mtx, 12 + c);
++                steps[count][c] = at - there[c];
++                r2 += at * at;
++            }
++            reach = std::max(reach, std::sqrt(r2));
++            count++;
++        }
++        if ((count < WHOLE_PARTS) || (count * 4 < all * 3)) {
++            return false;
++        }
++        // The middle step along each axis, and how many lie near it.
++        float middle[3];
++        for (int c = 0; c < 3; c++) {
++            float along[DEALT_PARTS];
++            for (int32_t k = 0; k < count; k++) {
++                along[k] = steps[k][c];
++            }
++            std::nth_element(along, along + count / 2, along + count);
++            middle[c] = along[count / 2];
++        }
++        int32_t alike = 0;
++        for (int32_t k = 0; k < count; k++) {
++            float d2 = 0.0f;
++            for (int c = 0; c < 3; c++) {
++                d2 += (steps[k][c] - middle[c]) * (steps[k][c] - middle[c]);
++            }
++            alike += (d2 <= (COPY_NEAR * reach * COPY_NEAR * reach)) ? 1 : 0;
++        }
++        d.whole = (alike * 4) >= (count * 3);
++        d.whole_near = std::sqrt(middle[0] * middle[0] + middle[1] * middle[1] + middle[2] * middle[2]) <= (BLINK * reach);
++        return d.whole;
++    }
++
+     // A walked part's ID as the part of its model (and copy) it goes on from, where the game drew the model's parts in
+     // another order (the header says how): where it lies more than a fiftieth of its distance from the eye off its own
+     // way, the ID of the part of the frame before it lies nearest, within a fiftieth and half as far as off its own way,
+@@ -1884,10 +1970,10 @@ namespace {
+         const float near = COPY_NEAR * reach + 0.01f;
+         const float own_off = own_before ? off_from(own->second, origin) : -1.0f;
+         near_on = own_before && (own_off <= (BLINK * reach));
+-        if (own_taken || (own_off > near)) {
++        if (own_taken || ((own_off > near) && !moved_as_one(rdram, id, place, frame))) {
+             const int32_t dealt = dealt_on(rdram, id, place, frame);
+-            if (dealt != 0) {
+-                const uint32_t n = (uint32_t)parts_drawn_of(id, frame).before.size();
++            const uint32_t n = (uint32_t)parts_drawn_of(id, frame).before.size();
++            if ((dealt != 0) && (n != 0)) { // (none drawn the frame before: Thwomp Pull, a division by nothing)
+                 const uint32_t from = (id & ~(uint32_t)(PARTS - 1)) | (((id & (uint32_t)(PARTS - 1)) + (uint32_t)dealt) % n);
+                 auto it = seen.find(from);
+                 if ((from != id) && (it != seen.end()) && (it->second.frame == frame - 1)) {
+@@ -2384,6 +2470,10 @@ namespace {
+                 } else {
+                     jumped = next.set_off ? STILL : (known ? STARTED : JUMPED);
+                 }
++                // In a game that hides its models by carrying them from place to place (mp_models_carried).
++                if (jump && known && models_carried && (step >= (LEAPING * reach))) {
++                    jumped = FLUNG;
++                }
+                 next.hopped = !far_enough && !next.set_off &&
+                               ((step / cosine) >= (JUMPING * std::fmax(before, 1e-6f)));
+             }
+@@ -3297,6 +3387,12 @@ extern "C" gpr mp_model_push(uint8_t* rdram, gpr at, int32_t place, gpr mtx, int
+     uint8_t jumped = STILL;
+     bool spun = false;
+     bool keep = interpolated(id, now, origin, frame, paired, turned, went_on, moved, jumped, spun) && !cut[camera];
++    // A model that moved as one set off as one: each part judged by its own step, Luigi's body was drawn at its new place
++    // as he jumped and the rest of him halfway there.
++    if (paired && !models_carried && (jumped != STILL) && (jumped != STARTED) && !is_loose(queued[place]) && !is_course(queued[place]) &&
++        moved_as_one(rdram, id, place, frame) && parts_drawn_of(id, frame).whole_near) {
++        jumped = STARTED;
++    }
+     std::memcpy(seen[id].rows, here.rows, sizeof(here.rows));
+     // A part that set off from where it eased to a stop isn't put back (the header says why).
+     steady = steady && !seen[id].set_off;
+@@ -3477,6 +3573,16 @@ extern "C" gpr mp_model_push(uint8_t* rdram, gpr at, int32_t place, gpr mtx, int
+         group(rdram, at, id, kept, position_of(kept, turning_camera[camera], here.jumped), here.spun,
+               turning_camera[camera]);
+     }
++    static const bool say = std::getenv("MPU_LOG_PAIRS") != nullptr; // tests: parts that turn far in a game frame
++    if (say && here.stepped) {
++        float t = 0.0f;
++        for (int r = 0; r < 3; r++) {
++            const float *a = &here.was_rows[r * 3], *b = &here.rows[r * 3];
++            t += (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / std::max(1e-6f, std::sqrt((a[0] * a[0] + a[1] * a[1] + a[2] * a[2]) * (b[0] * b[0] + b[1] * b[1] + b[2] * b[2])));
++        }
++        if (t < 1.6f) fprintf(stderr, "[pair] %d place %d part %08X id %08X wrap %08X tr %.2f jumped %d spun %d kept %d | %.0f %.0f %.0f < %.0f %.0f %.0f\n", frame, place, queued[place], id, here.wrap_id, t, here.jumped, here.spun, kept,
++            here.origin[0], here.origin[1], here.origin[2], here.was[0], here.was[1], here.was[2]);
++    }
+     at += 16;
+     if (placed_count < PLACED) {
+         part_placed = (int32_t)placed_count;
+diff --git a/src/netplay/engine_native.cpp b/src/netplay/engine_native.cpp
+index c648e11..50999a2 100644
+--- a/src/netplay/engine_native.cpp
++++ b/src/netplay/engine_native.cpp
+@@ -43,8 +43,12 @@
+ #include "relaunch.h"
+ #ifdef MP_ROLLBACK_PROOF
+ #include "rollback_proof.h"
++#elif defined(MP_ROLLBACK)
++#include "rollback.h"
++#define MP_ROLLS 1
+ #endif
+ #include "sha256.h"
++#include "udp.h"
+ #include "webrtc.h"
+ 
+ namespace mp_display_list {
+@@ -69,7 +73,9 @@ std::atomic<bool> start_over_asked = false;      // restart_into_match, until th
+ std::atomic<bool> restarts_kept = false;         // the runtime keeps the boot (allow_restarts)
+ std::atomic<bool> match_on = false;              // a match is on, for other threads
+ uint32_t flushes = 0;                            // since the boot
+-uint32_t repairs_seen = 0;
++constexpr int64_t OUT_OF_STEP_MS = 10000;        // games this long out of step are told of
++int64_t apart_said = 0;
++std::atomic<uint32_t> roll_delay_now = 0;        // rollback_delay
+ uint32_t agreed_age = 0;  // facts_age
+ netplay::PadSource pads;  // MPNET_PADS: the harness's emulated player, in place of controller 1
+ int64_t fast_us = 0;      // MPNET_FAST_US: test, this copy's clock runs this much fast a frame
+@@ -239,10 +245,26 @@ void play_on_save(const std::vector<uint8_t>& given) {
+     ultramodern::change_save_file(id, u8"online");
+ }
+ 
++// The processes on the game's list, in its order: each one's address, its stack and the function it started at.
++std::vector<uint32_t> processes_of(const uint8_t* mem, uint32_t top) {
++    auto word = [mem](uint32_t at) {
++        uint32_t v = 0;
++        at &= 0x1FFFFFFF;
++        if (at <= 0x7FFFFC) std::memcpy(&v, mem + (at & ~3u), 4);
++        return v;
++    };
++    std::vector<uint32_t> all;
++    for (uint32_t p = word(top); p != 0 && all.size() < 3 * 512; p = word(p)) {
++        all.insert(all.end(), { p, word(p + 0x28), word(p + 0x30) });
++    }
++    return all;
++}
++
+ netplay::Game make_game() {
+     Hooks& h = hooks();
+     netplay::Game g;
+     g.id = u8_to_string(recomp::current_game_id());
++    g.frame_rate = 30.0;  // (Mario Party 3 plays 30 frames a second, menus and minigames too)
+     g.rdram_size = netplay::RDRAM_8MB;
+     g.noise = h.noise;
+     if (h.patch_state) {
+@@ -279,6 +301,14 @@ netplay::Game make_game() {
+     }
+     g.save = own_save;
+     g.use_save = play_on_save;
++    if (h.process_top != 0) {
++        g.can_take = [top = h.process_top](const uint8_t* now, const uint8_t* after) {
++            return processes_of(now, top) == processes_of(after, top);
++        };
++    }
++#ifdef MP_ROLLS
++    g.memory_at = mp_rollback::memory_at;
++#endif
+     g.turn_save = h.turn_save;
+     g.restart = h.restart;
+     g.window_aspect = mp_display_list::picture_aspect;
+@@ -288,7 +318,7 @@ netplay::Game make_game() {
+         if (hold) hold(waiting);
+     };
+     g.show_message = [show = h.show_message](const std::string& title, const std::string& text) {
+-        mp_netplay_menu::message(title, text);
++        if (!hooks().own_messages) mp_netplay_menu::message(title, text);
+         if (show) show(title, text);
+     };
+     return g;
+@@ -315,7 +345,7 @@ bool start() {
+     }
+     if (match) {
+         new_save = match->new_save;
+-        current = std::make_unique<netplay::Session>(make_game(), match->config);
++        current = std::make_unique<netplay::Session>(make_game(), (match->config.go_on = hooks().go_on, match->config.golf = bool(hooks().turn), match->config));
+         current->use_socket(std::move(match->socket), std::move(match->drop));
+         forward = std::move(match->forward);
+     } else {
+@@ -327,6 +357,8 @@ bool start() {
+         if (cfg.role == netplay::Role::Off) {
+             return false;
+         }
++        cfg.go_on = hooks().go_on;
++        cfg.golf = bool(hooks().turn);
+         current = std::make_unique<netplay::Session>(make_game(), cfg);
+     }
+     if (!current->connect()) {
+@@ -355,12 +387,20 @@ bool start_over([[maybe_unused]] uint8_t* rdram) {
+ #ifdef LIBRECOMP_RESTART_GAME
+     return recomp::restart_game(rdram, [] {
+         mp_prc_end_all();
++#ifdef MP_ROLLS
++        mp_rollback::over();
++        {
++            std::lock_guard<std::mutex> lock(pending_mutex);
++            mp_rollback::want_coroutines(pending != nullptr && bool(hooks().rolling));
++        }
++#endif
++        if (hooks().starting_over) hooks().starting_over();
+         // What was saved last reaches its file, and the player's own save is the game's again (own_save reads its file).
+         ultramodern::change_save_file(u8"", recomp::current_game_id());
+         current.reset();
+         forward.reset();
+         pads = netplay::PadSource();
+-        repairs_seen = 0;
++        apart_said = 0;
+         agreed_age = 0;
+         flushes = 0;
+         match_on = false;
+@@ -446,6 +486,8 @@ Hooks& hooks() {
+ 
+ netplay::Session* session() { return current.get(); }
+ 
++uint32_t rollback_delay() { return match_on ? roll_delay_now.load() : 0; }
++
+ bool playing() {
+ #ifdef MP_ROLLBACK_PROOF
+     if (mp_rollback::on()) return true;
+@@ -457,8 +499,12 @@ uint32_t facts_age() { return phase == Phase::On && current ? agreed_age : 0; }
+ 
+ void register_game() {
+     is_registered = true;
++#ifdef MP_ROLLS
++    // (a match of the environment's, a test's or a handed-over one, begins at the first boot)
++    mp_rollback::want_coroutines(bool(hooks().rolling) && (std::getenv("MPNET_HOST") || std::getenv("MPNET_JOIN") || std::getenv("MPNET_MATCH")));
++#endif
+ #ifdef LIBRECOMP_RESTART_GAME
+-    if (netplay::online_menu_on() || restart_test().left) {
++    { // (Ultimate has Online on its own title: always)
+         recomp::allow_restarts();  // before the game starts: the runtime keeps its boot
+         restarts_kept = true;
+     }
+@@ -529,21 +575,83 @@ extern "C" void mp_netplay_flush(uint8_t* rdram, recomp_context* ctx) {
+         _return<uint32_t>(ctx, 0);
+         return;
+     }
+-    netplay::Inputs local, agreed;
+-    local.facts = uint32_t(MEM_W(0, io));
+-    for (int p = 0; p < netplay::PORTS; p++) {
+-        for (int r = 0; r < netplay::READS; r++) {
+-            local.pads[p][r] = uint32_t(MEM_W((1 + p * netplay::READS + r) * 4, io));
++    auto read_local = [&](netplay::Inputs& local) {
++        local.facts = uint32_t(MEM_W(0, io));
++        for (int p = 0; p < netplay::PORTS; p++) {
++            for (int r = 0; r < netplay::READS; r++) {
++                local.pads[p][r] = uint32_t(MEM_W((1 + p * netplay::READS + r) * 4, io));
++            }
++            local.err[p] = uint32_t(MEM_W((1 + netplay::PORTS * netplay::READS + p) * 4, io));
+         }
+-        local.err[p] = uint32_t(MEM_W((1 + netplay::PORTS * netplay::READS + p) * 4, io));
+-    }
+-    if (pads.active()) {
+-        local.pads[0][0] = local.pads[0][1] = pads.pad(current->frame_number() + uint32_t(current->delay()));
+-        local.err[0] = 0;
++        if (pads.active()) {
++            local.pads[0][0] = local.pads[0][1] = pads.pad(current->frame_number() + uint32_t(current->delay()));
++            local.err[0] = 0;
++            // MPNET_PADS2, MPNET_PADS3: more people at this computer (its controllers 2 and 3), the same kinds of source
++            static netplay::PadSource more[2];
++            static const bool opened = [] {
++                std::string error;
++                const char* names[2] = { "MPNET_PADS2", "MPNET_PADS3" };
++                for (int k = 0; k < 2; k++) {
++                    const char* spec = std::getenv(names[k]);
++                    if (spec != nullptr && *spec) more[k].open(spec, k + 1, error);
++                }
++                return true;
++            }();
++            for (int k = 0; opened && k < 2; k++) {
++                if (!more[k].active()) continue;
++                local.pads[k + 1][0] = local.pads[k + 1][1] = more[k].pad(current->frame_number() + uint32_t(current->delay()));
++                local.err[k + 1] = 0;
++            }
++        }
++        if (hooks().before) hooks().before(local);
++    };
++    netplay::Inputs agreed;
++    netplay::Result result;
++#ifdef MP_ROLLS
++    const bool rolls = mp_rollback::ready() && hooks().rolling && hooks().turn;
++    if (rolls) {
++        mp_rollback::Match& m = mp_rollback::now_playing();
++        if (m.session != current.get()) {
++            mp_rollback::over();
++            m.session = current.get();
++            {
++                netplay::Game game = make_game();
++                m.rdram_size = game.rdram_size;
++                m.noise = game.noise;
++            }
++            m.mode = [rdram] {
++                mp_rollback::Mode mode;
++                mode.rolling = hooks().rolling(rdram);
++                mode.port = hooks().turn(rdram);
++                return mode;
++            };
++            m.inputs = [](uint32_t frame, uint32_t* words) {
++                netplay::Inputs in = current->used(frame);
++                agreed_age = in.age;
++                if (hooks().after) hooks().after(in);
++                words[0] = in.facts;
++                for (int p = 0; p < netplay::PORTS; p++) {
++                    for (int r = 0; r < netplay::READS; r++) words[1 + p * netplay::READS + r] = in.pads[p][r];
++                    words[1 + netplay::PORTS * netplay::READS + p] = in.err[p];
++                }
++            };
++        }
++        m.read_local = read_local;
++        mp_rollback::flush(rdram, ctx, uint32_t(io));
++        result = m.result;
++    } else
++#endif
++    {
++        netplay::Inputs local;
++        read_local(local);
++        if (hooks().turn) current->set_turn(hooks().turn(rdram));
++        result = current->frame(rdram, local, agreed);
+     }
+-    netplay::Result result = current->frame(rdram, local, agreed);
+     move_clock((paced ? current->pace_us() : 0) - fast_us);
+     if (result == netplay::Result::Ended) {
++#ifdef MP_ROLLS
++        mp_rollback::over();
++#endif
+         phase = Phase::Off;  // the game plays on alone
+         match_on = false;
+         forward.reset();     // the router stops forwarding the port
+@@ -553,12 +661,24 @@ extern "C" void mp_netplay_flush(uint8_t* rdram, recomp_context* ctx) {
+     if (result == netplay::Result::Restarted) {
+         mp_netplay_menu::note("The games differed, so the match went back to the start of the turn.");
+     }
+-    uint32_t repairs = current->stats().repairs_ok;
+-    if (repairs != repairs_seen) {
+-        repairs_seen = repairs;
+-        mp_netplay_menu::note("The games differed for a moment, and were mended.");
++    // (a difference that was mended isn't worth a word: only one that keeps coming back)
++    const netplay::Stats& st = current->stats();
++#ifdef MP_ROLLS
++    roll_delay_now = rolls ? st.roll_delay : 0;
++#endif
++    if (st.apart_last - st.apart_from > OUT_OF_STEP_MS && netplay::now_ms() - st.apart_last < 3000 && netplay::now_ms() - apart_said > 5000) {
++        apart_said = netplay::now_ms();
++        std::fprintf(stderr, "[netplay] out of sync for %d s: told\n", int((st.apart_last - st.apart_from) / 1000));
++        mp_netplay_menu::note("Out of sync: the games have not matched for a while.");
++    }
++#ifdef MP_ROLLS
++    if (rolls) {  // the frame's inputs are in io already (Match::inputs)
++        _return<uint32_t>(ctx, result == netplay::Result::Restarted ? 2 : 1);
++        return;
+     }
++#endif
+     agreed_age = agreed.age;
++    if (hooks().after) hooks().after(agreed);
+     MEM_W(0, io) = int32_t(agreed.facts);
+     for (int p = 0; p < netplay::PORTS; p++) {
+         for (int r = 0; r < netplay::READS; r++) {
+diff --git a/src/netplay/engine_native.h b/src/netplay/engine_native.h
+index 9c09833..d63e90c 100644
+--- a/src/netplay/engine_native.h
++++ b/src/netplay/engine_native.h
+@@ -39,6 +39,17 @@ struct Option {
+ };
+ 
+ struct Hooks {
++    // Golf (netplay::Session::set_turn): the port whose turn the frame about to be played is, from the game's memory (-1:
++    // everyone's). None: every frame is everyone's.
++    std::function<int(uint8_t* rdram)> turn;
++    // Rollback (netplay::Session::set_mode, rollback.h): whether the frame about to be played is in a window played on
++    // guesses, from the game's memory. None: never. Needs a build with MP_ROLLBACK, and turn.
++    std::function<bool(uint8_t* rdram)> rolling;
++    bool go_on = false;  // a match goes on without a guest who leaves (netplay::Config::go_on)
++    // This copy's pads before they are reported, and everyone's as agreed before the game has them (the same on
++    // every copy: what after makes of them is to be too).
++    std::function<void(netplay::Inputs& local)> before;
++    std::function<void(netplay::Inputs& agreed)> after;
+     std::vector<netplay::NoiseRange> noise;  // with MPNET_NOISE, that file's ranges are added
+     // Bytes of game state the game's patches keep at the start of their own memory (the runtime's patch_rdram_start,
+     // 0x80801000, past the 8 MB): statics two copies must share, which the patches' linker script puts first (a
+@@ -46,6 +57,9 @@ struct Hooks {
+     // back after every repair, which copied only the 8 MB. 0: none. At most 0x7000 (the 32 KB area past the 8 MB).
+     uint32_t patch_state = 0;
+     std::function<void(const uint8_t* rdram, std::vector<netplay::Range>& dynamic, uint32_t& noise_mask)> dynamic_noise;
++    // The address of the game's list of processes (patches/process.c's PRC_TOP). A process's state is on a native stack too
++    // (process_threads.cpp), so a repair is only taken when both copies run the same ones. 0: not looked at.
++    uint32_t process_top = 0;
+     // The play options a match uses the host's of (they are never a reason to refuse), and taking them up. A guest's
+     // apply_options gets only keys options() lists, each once; their values are the host's words, so it takes a value
+     // only when it is one that option can have.
+@@ -59,6 +73,9 @@ struct Hooks {
+     std::function<void(const std::vector<uint8_t>&)> restart;
+     std::function<void(bool waiting)> hold_screen;
+     std::function<void(const std::string& title, const std::string& text)> show_message;
++    // The game starts over in place (restart_into_match): what the program keeps of it outside its memory goes back too.
++    std::function<void()> starting_over;
++    bool own_messages = false;  // show_message is all: no box of the engine's over the game
+ };
+ 
+ Hooks& hooks();
+@@ -70,6 +87,9 @@ netplay::Session* session();
+ // rollback_proof.h).
+ bool playing();
+ 
++// Rollback's delay in frames in the match being played, 0 with none (any thread).
++uint32_t rollback_delay();
++
+ // How many frames before this one the agreed facts mp_netplay_flush last gave were taken (netplay::Inputs::age): the
+ // same on every copy. A game's patch that asks whether something started after the facts were taken counts back by
+ // this, not by Session::delay (this copy's own). 0 with no match.
+diff --git a/src/netplay/lobby.cpp b/src/netplay/lobby.cpp
+index 17750ac..544dff4 100644
+--- a/src/netplay/lobby.cpp
++++ b/src/netplay/lobby.cpp
+@@ -19,13 +19,13 @@ namespace netplay {
+ namespace {
+ 
+ constexpr uint32_t MAGIC = 0x424C504Du;  // "MPLB"
+-constexpr uint8_t VERSION = 3;  // 2: the cookie, and the guest's id back in ROOM and BYE; 3: LINK, the guests' own links
++constexpr uint8_t VERSION = 4;  // 4: extra, info, Streamer Mode; 2: the cookie, and the guest's id back in ROOM and BYE; 3: LINK, the guests' own links
+ enum Type : uint8_t { HI = 1, SET, ROOM, BYE, COOKIE, LINK };
+ constexpr size_t MAX_PACKET = 1400;
+ constexpr size_t SET_PIECE = 1100;
+ constexpr size_t MAX_SET = 64 * 1024;
+-constexpr size_t MAX_NAME = 24;
+-constexpr size_t MAX_LINES_BYTES = 900;
++constexpr size_t MAX_NAME = 12;
++constexpr size_t MAX_LINES_BYTES = 480;
+ constexpr int64_t TICK_MS = 100;
+ constexpr size_t LINK_SIZE = 16 + 8 + 2;   // the head, the pair's secret, the two seats
+ constexpr int64_t LINK_HEARD_MS = 1000;    // a guest heard from this recently is linked to
+@@ -76,11 +76,13 @@ struct Reader {
+     }
+ };
+ 
+-// A name as the others see it: printable, trimmed, never empty.
++// A name as the others see it: letters, numbers, spaces, - and _ (it comes over the network and is shown), trimmed,
++// never empty.
+ std::string clean_name(const std::string& in) {
+     std::string out;
+     for (unsigned char c : in) {
+-        if (c >= 0x20 && c != 0x7F && out.size() < MAX_NAME) out.push_back(char(c));
++        bool plain = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == ' ' || c == '-' || c == '_';
++        if (plain && out.size() < MAX_NAME) out.push_back(char(c));
+     }
+     while (!out.empty() && out.back() == ' ') out.pop_back();
+     while (!out.empty() && out.front() == ' ') out.erase(out.begin());
+@@ -143,10 +145,13 @@ struct Lobby::State {
+         std::vector<std::string> lines;  // what differs, for it
+         int match_seat = -1;      // once started
+         int64_t since = 0;        // in the room since
++        bool asking = false, hidden = false;  // Streamer Mode
++        std::string extra;
+         uint8_t hears = 0;        // the other guests whose LINK it heard in the last second (bits by seat)
+     };
+     Guest guests[MAX_SEATS];
+     uint64_t pair_secret[MAX_SEATS][MAX_SEATS] = {};  // each two guests' LINK secret, new when either takes its seat
++    std::vector<uint32_t> removed;  // the addresses of those the host removed: not in this room again
+     bool go = false;
+     int64_t go_at = 0;
+     int match_seats = 0;
+@@ -210,6 +215,22 @@ struct Lobby::State {
+ 
+     // ---- the host ----
+ 
++    std::string hidden_name(int seat) const {
++        for (int port = 0; port < PORTS; port++) {
++            int s = -1, k = 0;
++            if (parse_port(v.ports[port], s, k) && s == seat) return "Player " + std::to_string(port + 1);
++        }
++        return "Someone";
++    }
++    void first_port(int seat) {
++        for (auto& port : v.ports) {
++            if (port == "-") {
++                port = std::to_string(seat) + ".0";
++                break;
++            }
++        }
++    }
++
+     void host_refresh() {
+         v.players.clear();
+         LobbyPlayer me;
+@@ -218,13 +239,17 @@ struct Lobby::State {
+         me.ready = true;
+         me.check = Check::Same;
+         me.you = true;
++        me.extra = opt.extra;
+         v.players.push_back(me);
+         for (int s = 1; s < MAX_SEATS; s++) {
+             Guest& g = guests[s];
+             if (!g.in) continue;
+             LobbyPlayer p;
+             p.seat = s;
+-            p.name = g.name;
++            p.name = g.hidden ? hidden_name(s) : g.name;
++            p.asking = g.asking;
++            p.hidden = g.hidden;
++            p.extra = g.extra;
+             p.ping_ms = g.ping;
+             p.ready = g.ready;
+             p.check = !g.checked ? Check::Waiting : g.lines.empty() ? Check::Same : Check::Different;
+@@ -239,7 +264,8 @@ struct Lobby::State {
+         if (v.players.size() < 2) v.not_yet = "Waiting for players to join.";
+         for (auto& p : v.players) {
+             if (!v.not_yet.empty()) break;
+-            if (p.check == Check::Waiting) v.not_yet = "Checking " + p.name + "'s game.";
++            if (p.asking) v.not_yet = p.name + " wants to join.";
++            else if (p.check == Check::Waiting) v.not_yet = "Checking " + p.name + "'s game.";
+             else if (p.check == Check::Different) v.not_yet = p.name + "'s game differs from yours.";
+             else if (!p.ready) v.not_yet = "Waiting for " + p.name + " to be ready.";
+         }
+@@ -279,12 +305,9 @@ struct Lobby::State {
+             guests[s].addr = from;
+             guests[s].since = now_ms();
+             for (int k = 1; k < MAX_SEATS; k++) pair_secret[s][k] = pair_secret[k][s] = random64();
+-            for (auto& port : v.ports) {
+-                if (port == "-") {
+-                    port = std::to_string(s) + ".0";
+-                    break;
+-                }
+-            }
++            guests[s].asking = opt.streamer;
++            guests[s].hidden = false; // the host sees who asks
++            if (!opt.streamer) first_port(s);
+             return s;
+         }
+         return -1;
+@@ -327,6 +350,10 @@ struct Lobby::State {
+                 send(from, w);
+                 return;
+             }
++            if (std::find(removed.begin(), removed.end(), from.ip) != removed.end()) {
++                host_bye(sock, from, id, "The host removed you from the room.");
++                return;
++            }
+             r.at = 16 + 8;  // the head and the id: the HI again
+             s = seat_for(id, from);
+             if (s < 0) {
+@@ -345,7 +372,9 @@ struct Lobby::State {
+             uint32_t set_size = r.u32();
+             r.u64();  // the cookie, said already
+             uint8_t hears = r.u8();
++            std::string extra = r.text();
+             if (r.bad) return;
++            g.extra = extra.substr(0, MAX_EXTRA);
+             g.hears = uint8_t(hears & ~(1u << s) & ~1u & ((1u << MAX_SEATS) - 1));
+             g.clock = clock;
+             g.clock_at = now;
+@@ -394,7 +423,10 @@ struct Lobby::State {
+             w.u16(uint16_t(std::min<uint32_t>(p.ping_ms, 65535)));
+             w.u8(uint8_t(p.ready));
+             w.u8(uint8_t(p.check));
++            w.u8(uint8_t(p.asking | p.hidden << 1));
++            w.text(p.extra, MAX_EXTRA);
+         }
++        w.text(v.info, MAX_INFO);
+         for (auto& port : v.ports) w.text(port, 8);
+         w.u8(uint8_t(v.delay));
+         w.u8(uint8_t(v.new_save));
+@@ -485,9 +517,14 @@ struct Lobby::State {
+             p.ping_ms = r.u16();
+             p.ready = r.u8() != 0;
+             p.check = Check(std::min<uint8_t>(r.u8(), uint8_t(Check::Different)));
++            uint8_t flags = r.u8();
++            p.asking = flags & 1;
++            p.hidden = flags & 2;
++            p.extra = r.text().substr(0, MAX_EXTRA);
+             p.you = p.seat == seat;
+             players.push_back(p);
+         }
++        std::string info = r.text();
+         std::string ports[PORTS];
+         for (auto& port : ports) port = r.text();
+         int delay = r.u8();
+@@ -533,6 +570,7 @@ struct Lobby::State {
+         set_have = have;
+         v.players = std::move(players);
+         for (int p = 0; p < PORTS; p++) v.ports[p] = ports[p];
++        v.info = std::move(info);
+         v.delay = delay;
+         v.new_save = new_save;
+         others = std::move(others_);
+@@ -567,6 +605,7 @@ struct Lobby::State {
+             if (o.heard && now - o.heard < LINK_HEARD_MS) hears |= uint8_t(1u << o.seat);
+         }
+         w.u8(hears);
++        w.text(opt.extra, MAX_EXTRA);
+         send(host_addr, w);
+         // each other guest's LINK: 26 bytes to each of at most 3, every 100 ms
+         if (my_seat > 0) {
+@@ -679,7 +718,7 @@ struct Lobby::State {
+                 int64_t since = heard ? heard : started_ms;
+                 if (now - since > int64_t(opt.give_up_ms)) {
+                     close(heard ? "The host stopped answering."
+-                                : "No answer from " + to_string(host_addr) +
++                                : std::string("No answer from the host") +
+                                       ". Check the address, and that the host's port is open (forwarded on the "
+                                       "router, or opened by UPnP).");
+                     break;
+@@ -723,12 +762,14 @@ std::unique_ptr<Lobby> Lobby::host(UdpSocket socket, LobbyOptions options) {
+     auto s = std::make_shared<State>();
+     s->sock = std::move(socket);
+     s->opt = std::move(options);
++    s->removed = s->opt.removed;
+     s->opt.name = clean_name(s->opt.name);
+     s->opt.max_players = std::clamp(s->opt.max_players, 2, MAX_SEATS);
+     s->host = true;
+     s->v.host = true;
+     s->v.stage = LobbyStage::InRoom;
+     s->v.port = s->sock.local_addr().port;
++    s->v.info = s->opt.info;
+     s->v.ports[0] = "0.0";
+     for (int p = 1; p < PORTS; p++) s->v.ports[p] = "-";
+     s->host_refresh();
+@@ -800,14 +841,60 @@ void Lobby::set_new_save(bool on) {
+     if (s_->host && !s_->go) s_->v.new_save = on;
+ }
+ 
++std::vector<uint32_t> Lobby::removed() const {
++    std::lock_guard<std::mutex> lock(s_->m);
++    return s_->removed;
++}
++
+ void Lobby::remove(int seat) {
+     std::lock_guard<std::mutex> lock(s_->m);
+     if (!s_->host || s_->go || seat < 1 || seat >= MAX_SEATS || !s_->guests[seat].in) return;
+     s_->host_bye(s_->sock, s_->guests[seat].addr, s_->guests[seat].id, "The host removed you from the room.");
+     s_->guests[seat].in = false;
++    s_->removed.push_back(s_->guests[seat].addr.ip);
++    s_->host_refresh();
++}
++
++void Lobby::set_info(const std::string& info) {
++    std::lock_guard<std::mutex> lock(s_->m);
++    if (s_->host && !s_->go) s_->v.info = info.substr(0, MAX_INFO);
++}
++
++void Lobby::set_streamer(bool on) {
++    std::lock_guard<std::mutex> lock(s_->m);
++    if (!s_->host || s_->go) return;
++    s_->opt.streamer = on;
++    for (int s = 1; s < MAX_SEATS; s++) {
++        auto& g = s_->guests[s];
++        if (!g.in) continue;
++        if (!on && g.asking) s_->first_port(s);
++        if (!on) g.asking = false;
++        if (!on) g.hidden = false;
++    }
++    s_->host_refresh();
++}
++
++void Lobby::let_in(int seat) {
++    std::lock_guard<std::mutex> lock(s_->m);
++    if (!s_->host || s_->go || seat < 1 || seat >= MAX_SEATS || !s_->guests[seat].in || !s_->guests[seat].asking) return;
++    s_->guests[seat].asking = false;
++    s_->first_port(seat);
+     s_->host_refresh();
+ }
+ 
++void Lobby::show_name(int seat, bool on) {
++    std::lock_guard<std::mutex> lock(s_->m);
++    if (!s_->host || s_->go || seat < 1 || seat >= MAX_SEATS || !s_->guests[seat].in) return;
++    s_->guests[seat].hidden = !on;
++    s_->host_refresh();
++}
++
++void Lobby::set_extra(const std::string& extra) {
++    std::lock_guard<std::mutex> lock(s_->m);
++    s_->opt.extra = extra.substr(0, MAX_EXTRA);
++    if (s_->host && !s_->go) s_->host_refresh();
++}
++
+ bool Lobby::start() {
+     std::lock_guard<std::mutex> lock(s_->m);
+     if (!s_->host || s_->go) return false;
+diff --git a/src/netplay/lobby.h b/src/netplay/lobby.h
+index 47e2181..aa70248 100644
+--- a/src/netplay/lobby.h
++++ b/src/netplay/lobby.h
+@@ -58,7 +58,14 @@ struct LobbyPlayer {
+     bool ready = false;      // the host is always ready
+     Check check = Check::Waiting;  // the game check against the host's (the host's own: Same)
+     bool you = false;
++    // Streamer Mode (the host's): whoever comes waits until the host lets them in (asking: no port, nothing to start
++    // for), under their own name; a name the host hides (hidden) is "Player N" on every screen.
++    bool asking = false;
++    bool hidden = false;
++    std::string extra;       // the game's own words for this player (set_extra: a character pick, say), MAX_EXTRA at most
+ };
++constexpr size_t MAX_EXTRA = 24;
++constexpr size_t MAX_INFO = 240;
+ 
+ enum class LobbyStage {
+     Connecting,  // a guest: waiting for the host's first answer
+@@ -83,6 +90,7 @@ struct LobbyView {
+     // Pairs of guests (seats, the lower first) that couldn't reach each other straight in the room's first 2 s
+     // together: in the match their pads go through the host, which costs them more input delay. Every player sees it.
+     std::vector<std::pair<int, int>> via_host;
++    std::string info;        // the host's words to every guest (set_info: the game's settings, say)
+ };
+ 
+ struct LobbyOptions {
+@@ -90,6 +98,10 @@ struct LobbyOptions {
+     GameSet set;             // this copy's game set (identity of the engine's netplay::Game)
+     uint64_t key = 0;        // the room's key; the match's too
+     int max_players = MAX_SEATS;
++    bool streamer = false;   // the host: Streamer Mode (LobbyPlayer::asking, hidden)
++    std::string extra;       // this player's first extra
++    std::string info;        // the host's first info
++    std::vector<uint32_t> removed;  // the host: addresses that are not let in (Lobby::removed of the room before)
+     uint32_t give_up_ms = 10000;  // nothing heard for this long: the other side is gone
+     // A room code's (room_code.h): the host's punches to its guests, on the room's socket and thread. tick on every
+     // pass (about every 10 ms); other gets each datagram that is not the room's.
+@@ -117,10 +129,17 @@ public:
+     void set_port(int port, const std::string& who);  // "seat.controller" or "-"
+     void set_delay(int frames);
+     void set_new_save(bool on);
+-    void remove(int seat);
++    void remove(int seat);        // and whoever is there can't come back into this room
++    std::vector<uint32_t> removed() const;  // the addresses of those removed
++    void set_info(const std::string& info);
++    void set_streamer(bool on);   // off: everyone waiting is let in, every name shown
++    void let_in(int seat);
++    void show_name(int seat, bool on);
+     bool start();  // false when it can't yet (view().not_yet)
+     // A guest's.
+     void set_ready(bool ready);
++    // Anyone's own.
++    void set_extra(const std::string& extra);
+     // Leaves (a guest) or closes the room (the host); the others are told.
+     void leave();
+ 
+diff --git a/src/netplay/menu.cpp b/src/netplay/menu.cpp
+index 73a4127..732343f 100644
+--- a/src/netplay/menu.cpp
++++ b/src/netplay/menu.cpp
+@@ -601,7 +601,7 @@ void overlay_show() {
+         Element* doc = ctx.get_root_element();
+         Container* box = ctx.create_element<Container>(doc, FlexDirection::Row, JustifyContent::Center);
+         box->set_position(Position::Absolute);
+-        box->set_top(24.0f);
++        box->set_top(56.0f);  // (under the frame rate's line, ultimate_stats.inl)
+         box->set_left(50.0f, Unit::Percent);
+         box->set_translate_2D(-50.0f, 0.0f, Unit::Percent);
+         box->set_padding(12.0f);
+diff --git a/src/netplay/netplay.h b/src/netplay/netplay.h
+index 60115d2..9e88399 100644
+--- a/src/netplay/netplay.h
++++ b/src/netplay/netplay.h
+@@ -61,8 +61,13 @@ struct Inputs {
+     uint32_t pads[PORTS][READS] = {};
+     uint32_t err[PORTS] = {};
+     uint32_t age = 0;
++    // Golf (Session::set_turn), in the report of the copy whose turn it is: what the other seats' controllers read by
++    // now, by game port, as it has heard of them. (Not in an agreed frame, whose pads have them.)
++    uint32_t carry[PORTS] = {};
+     bool operator==(const Inputs& o) const;
+ };
++constexpr uint32_t GONE = 0x0080u << 16;  // on the pads of a seat nobody plays any more (Config::go_on): no button of the N64's
++constexpr uint32_t GO_ON_AFTER_MS = 15000;
+ constexpr int INPUT_WORDS = 1 + PORTS * READS + PORTS + 1;
+ 
+ // What a game gives the core. Everything is optional but the RDRAM size.
+@@ -78,6 +83,12 @@ struct Game {
+     // This frame's own noise (lists the game keeps in memory, say) and its noise mask (the bits a noise line's
+     // when=N looks at), on the frame's thread, before the fingerprint.
+     std::function<void(const uint8_t* rdram, std::vector<Range>& dynamic, uint32_t& noise_mask)> dynamic_noise;
++    // A guest: whether a repair may put `after` in place of `now` (both the game's memory, noise blanked). No when the
++    // game keeps state outside its memory that goes with it, another set of processes say. None: always.
++    std::function<bool(const uint8_t* now, const uint8_t* after)> can_take;
++    // Rollback (Session::set_mode): the game's memory as it was at frame f's start, for the fingerprint of a frame whose
++    // inputs are only sure later (a game that rolls back must give it).
++    std::function<const uint8_t*(uint32_t f)> memory_at;
+     // What two copies must share (game_set.h). Without it, nothing is compared.
+     std::function<GameSet()> identity;
+     // A guest: the host's play options (key, value), for the match, before its first frame.
+@@ -125,6 +136,11 @@ struct Config {
+     bool repair = true;
+     // a guest, a test tool: reach the other guest in seat s at peer_via[s] (port 0: where the host says it is)
+     Addr peer_via[MAX_SEATS];
++    // The host: a guest who leaves, or isn't heard of for GO_ON_AFTER_MS, ends nothing: the others play on, and from the
++    // same frame everywhere that seat's pads read as untouched, with GONE on them.
++    bool go_on = false;
++    // The game says whose turn it is (Session::set_turn) before each frame.
++    bool golf = false;
+     uint32_t give_up_ms = 60000;  // without the frame for this long, the match ends (3x before the first frames)
+ };
+ 
+@@ -148,13 +164,21 @@ void split_save(const std::vector<uint8_t>& joined, std::vector<uint8_t>& game,
+ 
+ enum class Result { Playing, Restarted, Ended };
+ 
++// Rollback's delay in frames for a room whose worst ping is this, as a match picks it when it starts.
++uint32_t roll_delay_for(uint32_t ping_ms, double frame_rate);
++
+ struct Stats {
++    uint32_t roll_delay = 0;          // rollback's delay in frames, the whole match's
+     uint32_t mismatches = 0;          // host: frames a guest's fingerprint differed (repaired or not)
+     uint32_t first_difference = 0xFFFFFFFFu;
+     uint32_t repairs = 0, repairs_ok = 0, repair_bytes = 0;
++    // Differences since `apart_from` with never 10 s without one, the last at `apart_last` (now_ms; 0: none yet). A guest
++    // hears of one by the repair it is told of.
++    int64_t apart_from = 0, apart_last = 0;
+     uint32_t restarts = 0;
+     uint32_t waits = 0, wait_max_ms = 0;
+     uint32_t ping_ms = 0;             // the worst ping the delay was picked from
++    uint32_t rolled = 0, rolled_frames = 0, rolled_most = 0;  // wrong guesses, the frames played again for them, the most for one
+     uint32_t linked = 0;              // guest: the other guests (a bit by seat) whose straight link opened
+ };
+ 
+@@ -174,8 +198,41 @@ public:
+     // One game frame, at its start: rdram is fingerprinted, local (this copy's controllers and facts) reported, and
+     // the agreed inputs come back in agreed. Ended: the match is over (error() says why); agreed is local then.
+     Result frame(uint8_t* rdram, const Inputs& local, Inputs& agreed);
++    // Golf: the frame about to be asked for is the turn of the player of game port `port` (-1: everyone's), said from
++    // the game's own memory, so that every copy says the same for the same frame. In a turn the copy of that player plays
++    // on its own controllers as it reads them, with no delay, and doesn't wait for the others, who follow it as its
++    // reports come (half a round trip behind it) and whose own presses it takes in as they reach it. In everyone's
++    // frames it is the plain lockstep with each seat's delay. The copy that was ahead waits once at the change.
++    void set_turn(int port);
++    // Rollback (Config::golf too): as set_turn, and `rolling`: this frame and those after it are played on guesses. Each
++    // seat's controllers count a few frames after they were read (by the match's worst ping), on every copy; one that hasn't come yet is guessed (held
++    // as it was). Said, like the turn, from the game's own memory; only while every frame before is sure (settle(0)
++    // before a change). Before each frame of such a window the game calls settle, and goes back when it says so.
++    void set_mode(int port, bool rolling);
++    bool rolling() const;
++    // Takes in what has come. The first frame already played whose guess was wrong, or NO_WRONG: the game puts back its
++    // state at that frame's start and plays it and those after it again on used(f). most: waits until at most this
++    // many of the frames played are still unsure (or one was wrong, or the match is over).
++    static constexpr uint32_t NO_WRONG = 0xFFFFFFFFu;
++    uint32_t settle(uint32_t most);
++    // The most frames settle may be asked to leave unsure, and what the game should ask for before the next frame.
++    static constexpr uint32_t ROLL_MOST = 7;
++    uint32_t most_unsure() const;
++    uint32_t unsure() const;  // how many are
++    // The inputs a frame of the window was played on: the real ones, or the newest guess.
++    const Inputs& used(uint32_t frame) const;
+     // Says goodbye to the others (the match ends for them).
+     void leave();
++    // The host, with Config::go_on: this guest is out of the match (the others play on without it). Its address (0: it wasn't).
++    uint32_t drop(int seat);
++
++    // The tunnel: a program's own bytes over the match's socket, between the host and each guest (a guest's go to seat
++    // 0 only), as fast and as unsure as any datagram. in is called on the receiving thread, with whose they are; the
++    // same address and key as the match's packets are asked of them. An empty in stops it, and returns once none runs.
++    void set_tunnel(std::function<void(int seat, const uint8_t* data, size_t size)> in);
++    bool tunnel(int seat, const uint8_t* data, size_t size);
++    uint64_t key() const;
++    int port_controller(int port) const;  // which of its player's controllers has game port `port` (-1: none)
+ 
+     int seat() const;
+     int seats() const;
+diff --git a/src/netplay/punch.cpp b/src/netplay/punch.cpp
+index fc44ce6..c37b7ce 100644
+--- a/src/netplay/punch.cpp
++++ b/src/netplay/punch.cpp
+@@ -120,6 +120,12 @@ Candidates gather(UdpSocket& sock, const GatherOptions& opt) {
+     random_bytes(nb, sizeof nb);
+     c.nonce = get64(nb);
+ 
++    if (const char* local = std::getenv("MPNET_LOCAL"); local && *local == '1') {  // tests: this PC only (udp.cpp)
++        c.nat = NatKind::None;
++        c.addrs.push_back(Addr{0x7F000001u, sock.local_addr().port});
++        return c;
++    }
++
+     std::vector<Addr> servers = opt.stun_servers;
+     if (servers.empty()) {
+         for (const char* const* s = kDefaultStunServers; *s; s++) {
+diff --git a/src/netplay/rollback.cpp b/src/netplay/rollback.cpp
+new file mode 100644
+index 0000000..23ff6dd
+--- /dev/null
++++ b/src/netplay/rollback.cpp
+@@ -0,0 +1,802 @@
++// Rollback in a match (rollback.h says what it is). The driver and the caught calls are rollback_proof.cpp's, which says how
++// they work; the two are never in one build.
++#if (defined(__linux__) || defined(_WIN32)) && defined(__x86_64__) && defined(MP_ROLLBACK) && !defined(MP_ROLLBACK_PROOF)
++
++#include "rollback.h"
++#include "rollback_more.h"
++
++#ifdef _WIN32
++#define WIN32_LEAN_AND_MEAN
++#define NOMINMAX
++#include <windows.h>
++#else
++#include <sys/mman.h>
++#endif
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <map>
++#include <string>
++#include <thread>
++
++#include "librecomp/addresses.hpp"
++#include "librecomp/game.hpp"
++#include "librecomp/helpers.hpp"
++#include "../process_coroutines.h"
++#include "../process_threads.h"
++#include "ultramodern/extensions.h"
++
++namespace mp_rollback {
++
++namespace {
++
++using netplay::Range;
++using netplay::Session;
++using Clock = std::chrono::steady_clock;
++
++constexpr uint32_t KSEG0 = 0x80000000u;
++constexpr int WORDS = netplay::INPUT_WORDS - 1;  // io: the facts, the readings, the errors
++constexpr uint32_t FRAMES = Session::ROLL_MOST + 3;
++constexpr size_t DRIVER_STACK = 1024 * 1024;
++
++enum class Kind : uint8_t { Recv, Send, Jam, Dma, Count, Time };
++
++// A call the main thread (or a process on it) made to the runtime, and what it was answered.
++struct Call {
++    Kind kind = Kind::Recv;
++    uint32_t queue = 0;
++    uint32_t message = 0;
++    gpr r2 = 0, r3 = 0;
++    size_t words = 0;  // the outside words after the call, in Frame::words
++    size_t filled = 0, filled_end = 0;  // what came with the message, in Frame::filled
++};
++
++struct Stack {
++    uint8_t* from;
++    size_t at, size;  // in Frame::stacks
++};
++
++// The game at a frame's start (the flush as it came, before the frame's inputs), and the frame that followed it.
++struct Frame {
++    uint32_t number = 0xFFFFFFFFu;
++    uint8_t* memory = nullptr;
++    std::vector<uint8_t> stacks;
++    std::vector<Stack> stack_places;
++    std::vector<uint8_t> host;
++    More more;
++    mp_coroutine::Table table;
++    void* main_at = nullptr;
++    std::vector<Call> calls;
++    std::vector<uint32_t> words;
++    std::vector<Range> filled;
++    std::vector<size_t> filled_at;  // of each in turn, in filled_bytes
++    std::vector<uint8_t> filled_bytes;
++    bool whole = false;  // calls holds all the frame did: nothing in it that can't be done again
++    std::vector<Sound> sounds;
++};
++
++Match match;
++uint8_t* ram = nullptr;
++uint32_t io_at = 0;
++uint8_t* stack_base = nullptr;  // the main thread's: over its recomp_context
++void* main_at = nullptr;
++void* driver_at = nullptr;
++uint8_t* driver_stack = nullptr;
++Frame frames[FRAMES];
++uint8_t* latest = nullptr;  // the memory as it was when a correction began: the sound's and the scheduler's go on from it
++
++thread_local bool main_thread = false;
++enum class Run { First, Again };
++Run run = Run::First;
++Frame* running = nullptr;  // the frame whose calls are written down or answered
++size_t next_call = 0;
++bool lost = false;         // a frame run again did something its first run hadn't
++void* waiting_at = nullptr;  // a call that waits for the real inputs: where
++const char* waiting_for = nullptr;
++
++std::atomic<uint32_t> graphics_started{0}, sound_started{0};
++std::vector<Sound> to_do;   // sounds a correction found missing or wrong (sound_next)
++size_t to_do_next = 0;
++
++struct {
++    uint32_t live = 0, waits = 0;
++    double most = 0, sum = 0;
++    uint32_t n = 0;
++    std::map<std::string, uint32_t> why;
++} counts;
++
++double since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
++Frame& frame_at(uint32_t number) { return frames[number % FRAMES]; }
++uint32_t word(const uint8_t* memory, uint32_t address) {
++    uint32_t v;
++    std::memcpy(&v, memory + (address - KSEG0), 4);
++    return v;
++}
++void put_word(uint32_t address, uint32_t v) { std::memcpy(ram + (address - KSEG0), &v, 4); }
++
++// ---- The snapshot ----
++
++void save_stack(Frame& f, void* from, uint8_t* end) {
++    uint8_t* start = static_cast<uint8_t*>(from);
++    f.stack_places.push_back({start, f.stacks.size(), size_t(end - start)});
++    f.stacks.insert(f.stacks.end(), start, end);
++}
++
++// MPNET_STATE_LOG=<file> (tests): each frame's Rules::more_memory by 1 KB, as fingerprints, once nothing can go back to it: what the
++// checker doesn't compare between two copies.
++void log_state(const Frame& f) {
++    static const char* const name = std::getenv("MPNET_STATE_LOG");
++    static std::FILE* const file = name != nullptr ? std::fopen(name, "wb") : nullptr;
++    if (file == nullptr || f.number == 0xFFFFFFFFu) return;
++    auto mix = [](const uint8_t* p, size_t n) {
++        uint32_t h = 2166136261u;
++        for (size_t i = 0; i + 4 <= n; i += 4) {
++            uint32_t v;
++            std::memcpy(&v, p + i, 4);
++            h = (h ^ v) * 16777619u;
++        }
++        return h;
++    };
++    std::vector<uint32_t> out{0x524C4F47u, f.number, uint32_t(f.more.bytes.size() / 1024), mix(f.more.host.data(), f.more.host.size()), word(f.memory, 0x80097650u)};
++    for (size_t at = 0; at + 1024 <= f.more.bytes.size(); at += 1024) out.push_back(mix(f.more.bytes.data() + at, 1024));
++    std::fwrite(out.data(), 4, out.size(), file);
++    std::fflush(file);
++}
++
++void save(Frame& f, uint32_t number) {
++    if (f.number != number) log_state(f);
++    f.number = number;
++    std::memcpy(f.memory, ram, rules().memory_end);
++    f.table = mp_coroutine::table();
++    f.main_at = main_at;
++    f.stacks.clear();
++    f.stack_places.clear();
++    save_stack(f, main_at, stack_base);
++    for (size_t i = 0; i < mp_coroutine::SLOTS; i++) {
++        if (f.table.slots[i].key != 0) save_stack(f, f.table.slots[i].at, mp_coroutine::stack_top(i));
++    }
++    f.host.clear();
++    for (const Rules::Host& h : rules().host_state) {
++        const uint8_t* p = static_cast<const uint8_t*>(h.at);
++        f.host.insert(f.host.end(), p, p + h.size);
++    }
++    f.more.save(ram, rules());
++}
++
++void put_back(const Frame& f) {
++    std::memcpy(ram, f.memory, rules().memory_end);
++    mp_coroutine::table() = f.table;
++    main_at = f.main_at;
++    for (const Stack& s : f.stack_places) std::memcpy(s.from, f.stacks.data() + s.at, s.size);
++    size_t at = 0;
++    for (const Rules::Host& h : rules().host_state) {
++        std::memcpy(h.at, f.host.data() + at, h.size);
++        at += h.size;
++    }
++    f.more.put_back(ram, rules());
++}
++
++// What isn't the game's (the sound, the scheduler, the screen's buffers, the patches' own of this copy) goes on as it was.
++void noise_from_latest() {
++    auto copy = [](uint32_t start, uint32_t end) {
++        end = std::min(end, rules().memory_end);
++        if (start >= end) return;
++        // (halfwords: a word is in the host's order, so the N64's bytes 4n..4n+1 are the host's 4n+2..4n+3; what shares a
++        // word with the noise is the game's)
++        if (start & 2) {
++            std::memcpy(ram + start - 2, latest + start - 2, 2);
++            start += 2;
++        }
++        if (end & 2) {
++            if (end > start) std::memcpy(ram + end, latest + end, 2);
++            end -= 2;
++        }
++        if (start < end) std::memcpy(ram + start, latest + start, end - start);
++    };
++    for (const netplay::NoiseRange& n : match.noise) {
++        if (n.when < 0) copy(n.range.start, n.range.end);
++    }
++    static More kept;  // (the game's state among it stays as it is now)
++    kept.save(ram, rules());
++    copy(match.rdram_size, rules().memory_end);
++    kept.put_memory(ram);
++    if (rules().filling) {  // (as they are being filled at this moment, by the slots of this moment)
++        std::vector<Range> now;
++        rules().filling(latest, now);
++        for (const Range& r : now) std::memcpy(ram + r.start, latest + r.start, r.end - r.start);
++    }
++}
++
++void write_inputs(uint32_t number) {
++    uint32_t words[WORDS];
++    match.inputs(number, words);  // (a match's own: Hooks::after, the facts' age)
++    for (int i = 0; i < WORDS; i++) put_word(io_at + 4 * uint32_t(i), words[i]);
++}
++
++void wait_for_tasks() {
++    Clock::time_point t = Clock::now();
++    while (ultramodern::extensions::graphics_tasks_done() - graphics_started.load() > 0x80000000u ||
++           ultramodern::extensions::sound_tasks_done() - sound_started.load() > 0x80000000u) {
++        std::this_thread::sleep_for(std::chrono::microseconds(50));
++        if (since(t) > 200) {
++            // (a task made and thrown away, as a game that starts over does: from here on they are counted from now)
++            graphics_started = ultramodern::extensions::graphics_tasks_done();
++            sound_started = ultramodern::extensions::sound_tasks_done();
++        }
++    }
++}
++
++// ---- Going back ----
++
++void begin_frame(Frame& f, Run how) {
++    run = how;
++    running = &f;
++    next_call = 0;
++    lost = false;
++    waiting_for = nullptr;
++    f.sounds.clear();
++    if (how == Run::First) {
++        f.calls.clear();
++        f.words.clear();
++        f.filled.clear();
++        f.filled_at.clear();
++        f.filled_bytes.clear();
++        f.whole = true;
++    }
++}
++
++// What the corrected frames' sounds are against the ones that were played: started, stopped or known by another number.
++void compare_sounds(std::vector<Sound>& was, const std::vector<Sound>& now) {
++    std::vector<bool> used(was.size(), false);
++    std::vector<Sound> stops, moves, starts;  // in that order: a voice's number may go from one sound to another
++    for (const Sound& s : now) {
++        size_t i = 0;
++        while (i < was.size() && (used[i] || was[i].kind != s.kind || was[i].id != s.id || was[i].option != s.option)) i++;
++        if (i == was.size()) {
++            if (!s.played) starts.push_back(s);
++            continue;
++        }
++        used[i] = true;
++        if (!s.played && s.kind == Sound::Start && was[i].voice != s.voice) {
++            Sound move = s;
++            move.kind = Sound::Move;
++            move.id = was[i].voice;
++            moves.push_back(move);
++        }
++    }
++    for (size_t i = 0; i < was.size(); i++) {
++        if (used[i] || was[i].kind != Sound::Start) continue;
++        Sound stop = was[i];
++        stop.kind = Sound::Unheard;
++        stops.push_back(stop);
++    }
++    for (const auto* list : {&stops, &moves, &starts}) to_do.insert(to_do.end(), list->begin(), list->end());
++}
++
++// Frames `wrong` to `now` - 1 played again on their inputs as they are known now, up to frame `now`'s start. Some may
++// turn out wrong again while one of them waits for the real ones: from there on once more.
++void correct(uint32_t wrong, uint32_t now, std::vector<Sound>& heard) {
++    Clock::time_point t = Clock::now();
++    wait_for_tasks();
++    std::memcpy(latest, ram, rules().memory_end);
++    bool real_time = false;  // the scheduler's and the sound's own state is this moment's, not an old frame's
++    uint32_t k = wrong;
++    put_back(frame_at(k));
++    while (k < now) {
++        Frame& f = frame_at(k);
++        const bool again = f.whole && !real_time;
++        if (!again && !real_time) {
++            noise_from_latest();
++            real_time = true;
++        }
++        begin_frame(f, again ? Run::Again : Run::First);
++        counts.live += !again;
++        write_inputs(k);
++        mp_coroutine::mp_coroutine_switch(&driver_at, main_at);
++        while (waiting_for != nullptr) {
++            counts.why[waiting_for]++;
++            const uint32_t w = match.session->settle(0);
++            if (w <= k) {  // (NO_WRONG is past every frame)
++                wait_for_tasks();
++                std::memcpy(latest, ram, rules().memory_end);
++                mp_coroutine::abandon_running();
++                k = w;
++                break;
++            }
++            waiting_for = nullptr;
++            mp_coroutine::mp_coroutine_switch(&driver_at, std::exchange(waiting_at, nullptr));
++        }
++        if (waiting_for != nullptr) {
++            waiting_for = nullptr;
++            waiting_at = nullptr;
++            real_time = true;
++            put_back(frame_at(k));
++            noise_from_latest();
++            continue;
++        }
++        if (lost) {  // from its start once more, for real
++            mp_coroutine::abandon_running();
++            f.whole = false;
++            put_back(f);
++            continue;
++        }
++        k++;
++        save(frame_at(k), k);
++        if (real_time) {  // the frames after it can be answered from their first run again
++            wait_for_tasks();
++            std::memcpy(latest, ram, rules().memory_end);
++            real_time = false;
++        }
++    }
++    running = nullptr;
++    noise_from_latest();
++    std::vector<Sound> sounds;
++    for (uint32_t i = wrong; i < now; i++) {
++        const std::vector<Sound>& s = frame_at(i).sounds;
++        sounds.insert(sounds.end(), s.begin(), s.end());
++    }
++    compare_sounds(heard, sounds);
++    const double ms = since(t);
++    counts.most = std::max(counts.most, ms);
++    counts.sum += ms;
++    counts.n++;
++}
++
++std::vector<Sound> heard_from(uint32_t wrong, uint32_t to) {
++    std::vector<Sound> all;
++    for (uint32_t i = wrong; i < to; i++) {
++        const std::vector<Sound>& s = frame_at(i).sounds;
++        all.insert(all.end(), s.begin(), s.end());
++    }
++    return all;
++}
++
++void say_counts(uint32_t t) {
++    std::fprintf(stderr, "[rollback] frame %u: %u corrections, mean %.2f ms, most %.2f ms; %u frames played again for real;", t,
++                 counts.n, counts.n ? counts.sum / counts.n : 0.0, counts.most, counts.live);
++    for (const auto& [why, n] : counts.why) std::fprintf(stderr, " waited for %s %u;", why.c_str(), n);
++    std::fprintf(stderr, "\n");
++    counts = {};
++}
++
++// ---- The driver ----
++
++// MPNET_ROLL_LOG=1: tests: a line for each stop of 15 ms and more, what for and how long.
++void say_stop(uint32_t t, const char* what, double ms, uint32_t frames) {
++    static const bool on = std::getenv("MPNET_ROLL_LOG") != nullptr;
++    if (on && ms >= 15.0) std::fprintf(stderr, "[stop] frame %u: %.0f ms, %s, %u frames\n", t, ms, what, frames);
++}
++
++// A flush that came: the game is at frame t's start for the first time.
++void one_flush() {
++    running = nullptr;
++    Session& s = *match.session;
++    const uint32_t t = s.frame_number();
++    netplay::Inputs local;
++    match.read_local(local);
++    const bool was = s.rolling();
++    for (;;) {
++        const Mode want = match.mode();
++        const uint32_t most = was && !want.rolling ? 0 : s.most_unsure();
++        const Clock::time_point asked = Clock::now();
++        const uint32_t wrong = s.settle(most);
++        say_stop(t, was && !want.rolling ? "the window's end" : "the others too far behind", since(asked), 0);
++        if (wrong == Session::NO_WRONG) {
++            s.set_mode(want.port, want.rolling);
++            break;
++        }
++        std::vector<Sound> heard = heard_from(wrong, t);
++        const Clock::time_point from = Clock::now();
++        correct(wrong, t, heard);
++        say_stop(t, "played again", since(from), t - wrong);
++    }
++    if (was && !s.rolling()) say_counts(t);
++    netplay::Inputs agreed;
++    match.result = s.frame(ram, local, agreed);
++    if (s.rolling()) save(frame_at(t), t);  // (after it: a repair may have mended the memory)
++    if (match.result == netplay::Result::Playing) {
++        begin_frame(frame_at(t), Run::First);
++        if (!s.rolling()) running = nullptr;
++        write_inputs(t);
++    }
++}
++
++// A call of the frame being played can't be undone: every input up to this frame has to be real first.
++void one_wait() {
++    Session& s = *match.session;
++    const uint32_t t = s.frame_number() - 1;  // the frame being played
++    counts.waits++;
++    counts.why[waiting_for]++;
++    const char* const why = std::exchange(waiting_for, nullptr);
++    const Clock::time_point asked = Clock::now();
++    bool restarted = false;
++    for (;;) {
++        const uint32_t wrong = s.settle(0);
++        if (wrong == Session::NO_WRONG) break;
++        std::vector<Sound> heard = heard_from(wrong, t + 1);
++        if (!restarted) mp_coroutine::abandon_running();
++        restarted = true;
++        if (wrong < t) {
++            correct(wrong, t, heard);
++        } else {
++            wait_for_tasks();
++            std::memcpy(latest, ram, rules().memory_end);
++            put_back(frame_at(t));
++            noise_from_latest();
++            compare_sounds(heard, {});
++        }
++        // The frame itself from its start, on its real inputs. (Its sounds: those already heard aren't started again.)
++    }
++    say_stop(t, why, since(asked), 0);
++    if (restarted) {
++        begin_frame(frame_at(t), Run::First);
++        write_inputs(t);
++        waiting_at = nullptr;
++    }
++}
++
++void driver() {
++    for (;;) {
++        if (waiting_for != nullptr) {
++            one_wait();
++        } else {
++            one_flush();
++        }
++        void* to = waiting_at != nullptr ? std::exchange(waiting_at, nullptr) : main_at;
++        mp_coroutine::mp_coroutine_switch(&driver_at, to);
++    }
++}
++
++uint8_t* map(size_t size) {
++#ifdef _WIN32
++    void* p = VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
++#else
++    void* p = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++    if (p == MAP_FAILED) p = nullptr;
++#endif
++    if (p == nullptr) {
++        std::fprintf(stderr, "[rollback] no memory\n");
++        std::abort();
++    }
++    return static_cast<uint8_t*>(p);
++}
++
++// ---- The main thread's calls ----
++
++bool quiet = false;  // the game is doing what sound_next gave it: no part of the frame
++bool caught() { return main_thread && running != nullptr && !quiet; }
++
++[[noreturn]] void leave_run() {
++    lost = true;
++    void* never;
++    mp_coroutine::mp_coroutine_switch(&never, driver_at);
++    std::abort();
++}
++
++// Before something a snapshot doesn't hold.
++void only_once(const char* why) {
++    if (!caught()) return;
++    if (run == Run::Again) leave_run();
++    running->whole = false;
++    if (match.session->unsure() == 0) return;
++    waiting_for = why;
++    mp_coroutine::mp_coroutine_switch(&waiting_at, driver_at);
++}
++
++void write_down(Kind kind, uint32_t queue, uint32_t message, recomp_context* ctx) {
++    running->calls.push_back({kind, queue, message, ctx->r2, ctx->r3, running->words.size()});
++    for (uint32_t at : rules().outside_words) running->words.push_back(word(ram, at));
++}
++
++void write_down_filled(uint32_t queue, uint32_t message) {
++    if (!rules().filled) return;
++    Call& c = running->calls.back();
++    c.filled = running->filled.size();
++    rules().filled(ram, queue, message, running->filled);
++    c.filled_end = running->filled.size();
++    for (size_t k = c.filled; k < c.filled_end; k++) {
++        const Range& r = running->filled[k];
++        running->filled_at.push_back(running->filled_bytes.size());
++        running->filled_bytes.insert(running->filled_bytes.end(), ram + r.start, ram + r.end);
++    }
++}
++
++const Call& answer(Kind kind, uint32_t queue, recomp_context* ctx) {
++    if (next_call >= running->calls.size()) leave_run();
++    const Call& c = running->calls[next_call++];
++    if (c.kind != kind || c.queue != queue) leave_run();
++    ctx->r2 = c.r2;
++    if (kind == Kind::Time) ctx->r3 = c.r3;
++    return c;
++}
++
++// Last of a call answered: what other threads had written by then.
++void outside_again(const Call& c) {
++    size_t i = c.words;
++    for (uint32_t at : rules().outside_words) put_word(at, running->words[i++]);
++    for (size_t k = c.filled; k < c.filled_end; k++) {
++        const Range& r = running->filled[k];
++        std::memcpy(ram + r.start, running->filled_bytes.data() + running->filled_at[k], r.end - r.start);
++    }
++}
++
++bool own_queue(uint32_t queue) {
++    const std::vector<uint32_t>& own = rules().own_queues;
++    return std::find(own.begin(), own.end(), queue) != own.end();
++}
++
++// OSMesgQueue: validCount 0x8, first 0xC, msgCount 0x10, msg 0x14.
++struct Queue {
++    uint32_t at;
++    int32_t valid() const { return int32_t(word(ram, at + 0x8)); }
++    int32_t first() const { return int32_t(word(ram, at + 0xC)); }
++    int32_t size() const { return int32_t(word(ram, at + 0x10)); }
++    uint32_t slot(int32_t place) const { return word(ram, at + 0x14) + 4 * uint32_t(place % size()); }
++    void set_valid(int32_t v) { put_word(at + 0x8, uint32_t(v)); }
++    void set_first(int32_t v) { put_word(at + 0xC, uint32_t(v % size())); }
++};
++
++// The queue as the call left it: a message that came in between and was taken went through it.
++void received_again(const Call& c, uint32_t into) {
++    Queue q{c.queue};
++    if (int32_t(c.r2) != 0 || q.size() <= 0) return;
++    if (q.valid() > 0) {
++        q.set_valid(q.valid() - 1);
++    } else {
++        put_word(q.slot(q.first()), c.message);
++    }
++    q.set_first(q.first() + 1);
++    if (into != 0) put_word(into, c.message);
++}
++
++// Left in the queue, if it has room: no one is woken for it.
++void sent_again(const Call& c, uint32_t message, bool jam) {
++    Queue q{c.queue};
++    if (int32_t(c.r2) != 0 || q.size() <= 0 || q.valid() >= q.size()) return;
++    if (jam) q.set_first(q.first() + q.size() - 1);
++    put_word(q.slot(q.first() + (jam ? 0 : q.valid())), message);
++    q.set_valid(q.valid() + 1);
++}
++
++// A ROM read again, with no message for it: its queue's is answered from the first run.
++void read_again(uint32_t to, uint32_t device, uint32_t size, uint32_t direction) {
++    uint32_t physical = (device | recomp::rom_base) & 0x1FFFFFFFu;
++    if (direction == 0) recomp::do_rom_read(ram, int32_t(to), physical, size);
++}
++
++}  // namespace
++
++Rules& rules() {
++    static Rules r;
++    return r;
++}
++
++Match& now_playing() { return match; }
++
++void flush(uint8_t* rdram, recomp_context* ctx, uint32_t io) {
++    ram = rdram;
++    io_at = io;
++    stack_base = reinterpret_cast<uint8_t*>(ctx + 1);
++    main_thread = true;
++    if (driver_stack == nullptr) {
++        driver_stack = map(DRIVER_STACK);
++        latest = map(rules().memory_end);
++        for (Frame& f : frames) f.memory = map(rules().memory_end);
++    }
++    if (driver_at == nullptr) driver_at = mp_coroutine::start_on(driver_stack + DRIVER_STACK, driver);
++    mp_coroutine::mp_coroutine_switch(&main_at, driver_at);
++}
++
++const uint8_t* memory_at(uint32_t number) {
++    const Frame& f = frame_at(number);
++    return f.number == number ? f.memory : nullptr;
++}
++
++void over() {
++    quiet = false;
++    running = nullptr;
++    waiting_for = nullptr;
++    waiting_at = nullptr;
++    driver_at = nullptr;
++    to_do.clear();
++    to_do_next = 0;
++    match.session = nullptr;
++    for (Frame& f : frames) f.number = 0xFFFFFFFFu;
++}
++
++bool again() { return caught() && run == Run::Again; }
++
++void wait_for_real(const char* why) { only_once(why); }
++
++void sound(const Sound& s) {
++    if (!caught()) return;
++    running->sounds.push_back(s);
++    running->sounds.back().played = run == Run::First;
++}
++
++bool sound_next(Sound& out) {
++    if (!main_thread || (running != nullptr && run == Run::Again)) return false;
++    if (to_do_next >= to_do.size()) {
++        to_do.clear();
++        to_do_next = 0;
++        quiet = false;
++        return false;
++    }
++    quiet = true;
++    out = to_do[to_do_next++];
++    return true;
++}
++
++}  // namespace mp_rollback
++
++// ---- Which way the processes run: as coroutines in a match, which can go back, else on threads as ever ----
++
++namespace mp_rollback {
++namespace {
++std::atomic<bool> coroutines_wanted{false};
++bool coroutines = false;
++}
++void want_coroutines(bool on) { coroutines_wanted = on; }
++bool ready() { return coroutines; }
++}  // namespace mp_rollback
++
++#define BOTH(name)                                               \
++    extern "C" void threads_##name(uint8_t*, recomp_context*);   \
++    extern "C" void coroutines_##name(uint8_t*, recomp_context*); \
++    extern "C" void name(uint8_t* rdram, recomp_context* ctx)
++BOTH(recomp_prc_resume) { (mp_rollback::coroutines ? coroutines_recomp_prc_resume : threads_recomp_prc_resume)(rdram, ctx); }
++BOTH(recomp_prc_yield) { (mp_rollback::coroutines ? coroutines_recomp_prc_yield : threads_recomp_prc_yield)(rdram, ctx); }
++BOTH(recomp_prc_exit) { (mp_rollback::coroutines ? coroutines_recomp_prc_exit : threads_recomp_prc_exit)(rdram, ctx); }
++std::vector<uint32_t> threads_mp_prc_started();
++std::vector<uint32_t> coroutines_mp_prc_started();
++void threads_mp_prc_end(uint32_t key);
++void coroutines_mp_prc_end(uint32_t key);
++void threads_mp_prc_end_all();
++void coroutines_mp_prc_end_all();
++std::vector<uint32_t> mp_prc_started() { return mp_rollback::coroutines ? coroutines_mp_prc_started() : threads_mp_prc_started(); }
++void mp_prc_end(uint32_t key) { mp_rollback::coroutines ? coroutines_mp_prc_end(key) : threads_mp_prc_end(key); }
++void mp_prc_end_all() { mp_rollback::coroutines ? coroutines_mp_prc_end_all() : threads_mp_prc_end_all(); }
++// The game's own start, when no process runs: the one place to change over.
++BOTH(recomp_prc_reset) {
++    mp_prc_end_all();
++    mp_rollback::coroutines = mp_rollback::coroutines_wanted;
++    (mp_rollback::coroutines ? coroutines_recomp_prc_reset : threads_recomp_prc_reset)(rdram, ctx);
++}
++
++using namespace mp_rollback;
++
++// The runtime's own; the recompiled code calls the __wrap_ ones (rollback_calls.h).
++#define REAL(name) name
++#define CAUGHT(name)                                          \
++    extern "C" void REAL(name)(uint8_t*, recomp_context*);    \
++    extern "C" void __wrap_##name(uint8_t* rdram, recomp_context* ctx)
++
++CAUGHT(osRecvMesg_recomp) {
++    uint32_t queue = uint32_t(ctx->r4), into = uint32_t(ctx->r5);
++    if (!caught()) return REAL(osRecvMesg_recomp)(rdram, ctx);
++    if (run == Run::Again) {
++        const Call& c = answer(Kind::Recv, queue, ctx);
++        received_again(c, into);
++        return outside_again(c);
++    }
++    if (!own_queue(queue)) {
++        static const bool on = std::getenv("MPNET_ROLL_LOG") != nullptr;
++        if (on) std::fprintf(stderr, "[queue] frame %u: %08X, block %d\n", match.session->frame_number() - 1, queue, int32_t(ctx->r6));
++        only_once("a message from another thread");
++    }
++    REAL(osRecvMesg_recomp)(rdram, ctx);
++    uint32_t message = 0;
++    if (int32_t(ctx->r2) == 0) {
++        // With nowhere to put it, the message is still in its slot, which the queue only moved past.
++        Queue q{queue};
++        message = word(rdram, into != 0 ? into : q.slot(q.first() + q.size() - 1));
++    }
++    write_down(Kind::Recv, queue, message, ctx);
++    if (int32_t(ctx->r2) == 0) write_down_filled(queue, message);
++}
++CAUGHT(osSendMesg_recomp) {
++    uint32_t queue = uint32_t(ctx->r4), message = uint32_t(ctx->r5);
++    if (!caught()) return REAL(osSendMesg_recomp)(rdram, ctx);
++    if (run == Run::Again) {
++        const Call& c = answer(Kind::Send, queue, ctx);
++        sent_again(c, message, false);
++        return outside_again(c);
++    }
++    REAL(osSendMesg_recomp)(rdram, ctx);
++    write_down(Kind::Send, queue, message, ctx);
++}
++
++CAUGHT(osJamMesg_recomp) {
++    uint32_t queue = uint32_t(ctx->r4), message = uint32_t(ctx->r5);
++    if (!caught()) return REAL(osJamMesg_recomp)(rdram, ctx);
++    if (run == Run::Again) {
++        const Call& c = answer(Kind::Jam, queue, ctx);
++        sent_again(c, message, true);
++        return outside_again(c);
++    }
++    REAL(osJamMesg_recomp)(rdram, ctx);
++    write_down(Kind::Jam, queue, message, ctx);
++}
++
++// r5: OSIoMesg, its reply queue at 0x4, then where to, the ROM address and the size from 0x8.
++CAUGHT(osEPiStartDma_recomp) {
++    if (!caught()) return REAL(osEPiStartDma_recomp)(rdram, ctx);
++    uint32_t block = uint32_t(ctx->r5), direction = uint32_t(ctx->r6), queue = word(rdram, block + 0x4);
++    if (run == Run::Again) {
++        outside_again(answer(Kind::Dma, queue, ctx));
++        return read_again(word(rdram, block + 0x8), word(rdram, block + 0xC), word(rdram, block + 0x10), direction);
++    }
++    if (!own_queue(queue) || direction != 0) only_once("a read or a save");
++    REAL(osEPiStartDma_recomp)(rdram, ctx);
++    write_down(Kind::Dma, queue, 0, ctx);
++}
++
++CAUGHT(osPiStartDma_recomp) {
++    if (!caught()) return REAL(osPiStartDma_recomp)(rdram, ctx);
++    uint32_t sp = uint32_t(ctx->r29), direction = uint32_t(ctx->r6), device = uint32_t(ctx->r7);
++    uint32_t queue = word(rdram, sp + 0x18);
++    if (run == Run::Again) {
++        outside_again(answer(Kind::Dma, queue, ctx));
++        return read_again(word(rdram, sp + 0x10), device, word(rdram, sp + 0x14), direction);
++    }
++    if (!own_queue(queue) || direction != 0) only_once("a read or a save");
++    REAL(osPiStartDma_recomp)(rdram, ctx);
++    write_down(Kind::Dma, queue, 0, ctx);
++}
++
++#define CLOCK(name, kind)                                 \
++    CAUGHT(name) {                                        \
++        if (!caught()) return REAL(name)(rdram, ctx);  \
++        if (run == Run::Again) {                          \
++            outside_again(answer(kind, 0, ctx));          \
++            return;                                       \
++        }                                                 \
++        REAL(name)(rdram, ctx);                        \
++        write_down(kind, 0, 0, ctx);                      \
++    }
++CLOCK(osGetCount_recomp, Kind::Count)
++CLOCK(osGetTime_recomp, Kind::Time)
++
++// The screen's settings and the picture it shows: the present's stand.
++#define NOT_AGAIN(name)                             \
++    CAUGHT(name) {                                  \
++        if (caught() && run == Run::Again) return;  \
++        REAL(name)(rdram, ctx);                  \
++    }
++NOT_AGAIN(osViBlack_recomp)
++NOT_AGAIN(osViSwapBuffer_recomp)
++NOT_AGAIN(osViSetMode_recomp)
++NOT_AGAIN(osViSetSpecialFeatures_recomp)
++NOT_AGAIN(osViRepeatLine_recomp)
++NOT_AGAIN(osViSetXScale_recomp)
++NOT_AGAIN(osViSetYScale_recomp)
++
++// What a snapshot doesn't hold.
++#define BARRIER(name, why)          \
++    CAUGHT(name) {                  \
++        only_once(why);           \
++        REAL(name)(rdram, ctx);  \
++    }
++BARRIER(osCreateThread_recomp, "an OS thread made")
++BARRIER(osStartThread_recomp, "an OS thread started")
++BARRIER(osStopThread_recomp, "an OS thread stopped")
++BARRIER(osDestroyThread_recomp, "an OS thread ended")
++BARRIER(osSetThreadPri_recomp, "an OS thread's priority set")
++BARRIER(osSetEventMesg_recomp, "an event's queue set")
++BARRIER(osViSetEvent_recomp, "the refresh's queue set")
++BARRIER(osSetTimer_recomp, "a timer set")
++BARRIER(osStopTimer_recomp, "a timer stopped")
++BARRIER(recomp_load_overlays, "an overlay loaded")
++
++// The tasks: a correction waits until those started are done.
++CAUGHT(osSpTaskStartGo_recomp) {
++    if (word(rdram, uint32_t(ctx->r4)) == 2) sound_started++;  // M_AUDTASK
++    else graphics_started++;
++    REAL(osSpTaskStartGo_recomp)(rdram, ctx);
++}
++
++#endif
+diff --git a/src/netplay/rollback.h b/src/netplay/rollback.h
+new file mode 100644
+index 0000000..21b59d2
+--- /dev/null
++++ b/src/netplay/rollback.h
+@@ -0,0 +1,85 @@
++// Rollback in a match: in the windows a game says are safe for it (Hooks::rolling, a minigame), its frames are played at once
++// on guesses of the other players' pads, and played again from a snapshot when a guess was wrong (netplay.h's
++// Session::settle says when). docs/netplay-rollback.md is the study it comes from; its proof, rollback_proof.h, says what
++// a snapshot holds and how the runtime's calls are answered in a frame played again.
++//
++// In a match the game's processes run as coroutines (process_coroutines.cpp), whose stacks can be put back; out of one on
++// threads as ever (process_threads.cpp). Which is chosen where the game starts (recomp_prc_reset).
++//
++// What can't be undone (a scene loaded, a song started, an OS thread) first waits until every input up to that frame is
++// real. A frame that does something its first run hadn't is played again for real, at the screen's pace.
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <functional>
++#include <vector>
++
++#include "digest.h"
++#include "netplay.h"
++#include "recomp.h"
++
++namespace mp_rollback {
++
++struct Rules {
++    std::vector<uint32_t> outside_words;  // words of game memory another thread writes that the game's main thread reads
++    std::vector<uint32_t> own_queues;     // queues whose messages a frame played again can be given as they came
++    struct Host {
++        void* at;
++        size_t size;
++    };
++    std::vector<Host> host_state;         // the program's own memory that is game state, plain data
++    uint32_t memory_end = 0x00900000u;    // the end of the memory to save, past the patches' statics, as an offset
++    // More of the game's state (rollback_more.h): memory past memory_end, or inside what is this copy's own below it, as
++    // offsets, which may come and go only where nothing is guessed (wait_for_real); and state that isn't plain data.
++    // Buffers other threads are filling now (a board's tiles), which go on as they are; and what one of them filled before it
++    // sent a message of own_queues, given back with it to a frame played again (rollback_proof.h's).
++    std::function<void(const uint8_t* rdram, std::vector<netplay::Range>& out)> filling;
++    std::function<void(const uint8_t* rdram, uint32_t queue, uint32_t message, std::vector<netplay::Range>& out)> filled;
++    std::function<void(std::vector<netplay::Range>& out)> more_memory;
++    std::function<void(std::vector<uint8_t>& out)> host_save;
++    std::function<void(const uint8_t* from, size_t size)> host_load;
++};
++Rules& rules();
++
++struct Mode {
++    int port = -1;         // golf's (Hooks::turn)
++    bool rolling = false;
++};
++// What engine_native.cpp gives for the match.
++struct Match {
++    netplay::Session* session = nullptr;
++    uint32_t rdram_size = 0;
++    std::vector<netplay::NoiseRange> noise;
++    std::function<Mode()> mode;                           // of the frame about to be played, from the game's memory
++    std::function<void(netplay::Inputs&)> read_local;     // this copy's inputs, from the flush's words
++    std::function<void(uint32_t, uint32_t*)> inputs;      // a frame's inputs as the game has them: io's words
++    netplay::Result result = netplay::Result::Playing;    // of the frame just asked for
++};
++Match& now_playing();
++
++// One flush of a match, on the game's main thread. Match::result says how it went.
++void flush(uint8_t* rdram, recomp_context* ctx, uint32_t io);
++const uint8_t* memory_at(uint32_t frame);
++void over();  // the match has ended: nothing is kept
++
++// For a game's own code and patches, on its main thread.
++bool again();                          // this frame is being played again: nothing may leave the game's memory
++void wait_for_real(const char* why);   // before what can't be undone
++// Sound effects: a game says each it starts or stops (in a frame played again, instead of doing it), and once a frame
++// takes what a correction found missing.
++struct Sound {
++    enum Kind : int32_t { Start = 1, Stop = 2, Move = 3, Unheard = 4 };
++    int32_t kind = Start;
++    int32_t id = 0;      // Start: the sound's number. Move: the voice it had
++    int32_t option = 0;  // the game's own
++    int32_t voice = 0;   // the voice's number in the game
++    bool played = false;
++};
++void sound(const Sound& s);
++bool sound_next(Sound& out);
++
++void want_coroutines(bool on);  // from the game's next start
++bool ready();                   // the processes are coroutines now
++
++}  // namespace mp_rollback
+diff --git a/src/netplay/rollback_calls.h b/src/netplay/rollback_calls.h
+new file mode 100644
+index 0000000..5aebaf2
+--- /dev/null
++++ b/src/netplay/rollback_calls.h
+@@ -0,0 +1,28 @@
++// Forced into the recompiled code (cmake/rollback_proof.cmake) where the linker has no --wrap: its calls to the runtime go
++// to rollback_proof.cpp's __wrap_ functions, which call the runtime's own.
++#pragma once
++#define osRecvMesg_recomp __wrap_osRecvMesg_recomp
++#define osSendMesg_recomp __wrap_osSendMesg_recomp
++#define osJamMesg_recomp __wrap_osJamMesg_recomp
++#define osEPiStartDma_recomp __wrap_osEPiStartDma_recomp
++#define osPiStartDma_recomp __wrap_osPiStartDma_recomp
++#define osGetCount_recomp __wrap_osGetCount_recomp
++#define osGetTime_recomp __wrap_osGetTime_recomp
++#define osViBlack_recomp __wrap_osViBlack_recomp
++#define osViSwapBuffer_recomp __wrap_osViSwapBuffer_recomp
++#define osViSetMode_recomp __wrap_osViSetMode_recomp
++#define osViSetSpecialFeatures_recomp __wrap_osViSetSpecialFeatures_recomp
++#define osViRepeatLine_recomp __wrap_osViRepeatLine_recomp
++#define osViSetXScale_recomp __wrap_osViSetXScale_recomp
++#define osViSetYScale_recomp __wrap_osViSetYScale_recomp
++#define osCreateThread_recomp __wrap_osCreateThread_recomp
++#define osStartThread_recomp __wrap_osStartThread_recomp
++#define osStopThread_recomp __wrap_osStopThread_recomp
++#define osDestroyThread_recomp __wrap_osDestroyThread_recomp
++#define osSetThreadPri_recomp __wrap_osSetThreadPri_recomp
++#define osSetEventMesg_recomp __wrap_osSetEventMesg_recomp
++#define osViSetEvent_recomp __wrap_osViSetEvent_recomp
++#define osSetTimer_recomp __wrap_osSetTimer_recomp
++#define osStopTimer_recomp __wrap_osStopTimer_recomp
++#define recomp_load_overlays __wrap_recomp_load_overlays
++#define osSpTaskStartGo_recomp __wrap_osSpTaskStartGo_recomp
+diff --git a/src/netplay/rollback_more.h b/src/netplay/rollback_more.h
+new file mode 100644
+index 0000000..3a72062
+--- /dev/null
++++ b/src/netplay/rollback_more.h
+@@ -0,0 +1,46 @@
++// What else a snapshot holds, by a game's own say (Rules::more_memory, host_save, host_load): memory past what is always
++// saved, or inside what is this copy's own there (the patches' statics), and the program's own state that isn't plain
++// data. The same for a match's rollback and its proof.
++#pragma once
++
++#include <algorithm>
++#include <cstdint>
++#include <cstring>
++#include <vector>
++
++#include "digest.h"
++
++namespace mp_rollback {
++
++struct More {
++    std::vector<netplay::Range> at;
++    std::vector<uint8_t> bytes, host;
++
++    template <class R> void save(const uint8_t* ram, const R& rules) {
++        at.clear();
++        if (rules.more_memory) rules.more_memory(at);
++        size_t size = 0;
++        for (const netplay::Range& r : at) size += r.end - r.start;
++        bytes.resize(size);
++        size_t to = 0;
++        for (const netplay::Range& r : at) {
++            std::memcpy(bytes.data() + to, ram + r.start, r.end - r.start);
++            to += r.end - r.start;
++        }
++        host.clear();
++        if (rules.host_save) rules.host_save(host);
++    }
++    void put_memory(uint8_t* ram) const {
++        size_t from = 0;
++        for (const netplay::Range& r : at) {
++            std::memcpy(ram + r.start, bytes.data() + from, r.end - r.start);
++            from += r.end - r.start;
++        }
++    }
++    template <class R> void put_back(uint8_t* ram, const R& rules) const {
++        put_memory(ram);
++        if (rules.host_load) rules.host_load(host.data(), host.size());
++    }
++};
++
++}  // namespace mp_rollback
+diff --git a/src/netplay/rollback_proof.cpp b/src/netplay/rollback_proof.cpp
+index 6a47656..0958dbf 100644
+--- a/src/netplay/rollback_proof.cpp
++++ b/src/netplay/rollback_proof.cpp
+@@ -12,12 +12,20 @@
+ // The calls are caught by the linker (--wrap: cmake/rollback_proof.cmake lists them). Empty anywhere but on Linux on
+ // x86-64: a game's check that every netplay source compiles takes this one too.
+ 
+-#if defined(__linux__) && defined(__x86_64__)
++#if (defined(__linux__) || defined(_WIN32)) && defined(__x86_64__)
+ 
+ #include "rollback_proof.h"
+-
++#include "rollback_more.h"
++
++#ifdef _WIN32
++#define WIN32_LEAN_AND_MEAN
++#define NOMINMAX
++#include <windows.h>
++#include <process.h>
++#else
+ #include <sys/mman.h>
+ #include <unistd.h>
++#endif
+ 
+ #include <algorithm>
+ #include <atomic>
+@@ -36,6 +44,9 @@
+ #include "librecomp/helpers.hpp"
+ #include "netplay.h"
+ #include "../process_coroutines.h"
++#ifdef _WIN32
++#include "ultramodern/extensions.h"
++#endif
+ 
+ namespace mp_rollback {
+ 
+@@ -76,6 +87,7 @@ struct Frame {
+     std::vector<uint8_t> stacks;
+     std::vector<Stack> stack_places;
+     std::vector<uint8_t> host;
++    More more;
+     mp_coroutine::Table table;
+     void* main_at = nullptr;
+     Mask mask;
+@@ -171,6 +183,7 @@ void save(Frame& f) {
+         const uint8_t* p = static_cast<const uint8_t*>(h.at);
+         f.host.insert(f.host.end(), p, p + h.size);
+     }
++    f.more.save(ram, rules());
+ }
+ 
+ // Of [start, end), what no script writes.
+@@ -195,6 +208,7 @@ void put_back(const Frame& f) {
+         std::memcpy(h.at, f.host.data() + at, h.size);
+         at += h.size;
+     }
++    f.more.put_back(ram, rules());
+ }
+ 
+ // The native stacks against the first run's; where one differs is counted by its distance from its stack's top.
+@@ -276,6 +290,65 @@ bool compare(const Frame& f, uint32_t again, bool quiet = false) {
+     return false;
+ }
+ 
++// The rest of the game's state (Rules::more_memory, host_save) against the first run's.
++bool more_as(const Frame& f, uint32_t again, bool quiet = false) {
++    static More now;
++    now.save(ram, rules());
++    if (now.bytes == f.more.bytes && now.host == f.more.host) return true;
++    if (quiet) return false;
++    uint32_t words = 0;
++    std::string first;
++    size_t from = 0;
++    for (const Range& r : f.more.at) {
++        for (uint32_t at = r.start; at < r.end && from + 4 <= now.bytes.size(); at += 4, from += 4) {
++            uint32_t a, b;
++            std::memcpy(&a, f.more.bytes.data() + from, 4);
++            std::memcpy(&b, now.bytes.data() + from, 4);
++            if (a == b) continue;
++            places[{f.scene, (at & ~63u) + KSEG0}]++;
++            if (words++ < 6) {
++                char text[64];
++                std::snprintf(text, sizeof text, " %08x: %08x, again %08x;", at + KSEG0, a, b);
++                first += text;
++            }
++        }
++    }
++    if (reports++ < MAX_REPORTS) {
++        size_t h = 0;
++        while (h < f.more.host.size() && h < now.host.size() && f.more.host[h] == now.host[h]) h++;
++        std::fprintf(stderr, "[rollback] frame %u, scene 0x%02x, after %u again: the rest: %u words differ:%s the program's: %s at %zu of %zu\n",
++                     f.number, f.scene, again, words, first.c_str(), now.host == f.more.host ? "same" : "differs", h, f.more.host.size());
++    }
++    return false;
++}
++
++// MP_ROLLBACK_OWN=1: which pieces of Rules::own_memory change from one frame to the next.
++void look_at_own() {
++    static const bool wanted = std::getenv("MP_ROLLBACK_OWN") != nullptr;
++    static std::vector<std::vector<uint8_t>> was;
++    static std::map<uint32_t, uint32_t> changed;
++    if (!wanted) return;
++    std::vector<Range> more;
++    if (rules().more_memory) rules().more_memory(more);
++    was.resize(rules().own_memory.size());
++    for (size_t i = 0; i < was.size(); i++) {
++        const Range& r = rules().own_memory[i];
++        const bool first = was[i].empty();
++        if (first) was[i].assign(ram + r.start, ram + r.end);
++        for (uint32_t at = r.start; !first && at < r.end; at += 64) {
++            if (std::memcmp(was[i].data() + (at - r.start), ram + at, 64) == 0) continue;
++            std::memcpy(was[i].data() + (at - r.start), ram + at, 64);
++            bool its = false;
++            for (const Range& m : more) its = its || (at >= m.start && at < m.end);
++            if (!its) changed[at + KSEG0]++;
++        }
++    }
++    if (now_frame % 600 != 599) return;
++    for (const auto& [at, n] : changed) std::fprintf(stderr, "[own] %08x %u\n", at, n);
++    std::fprintf(stderr, "[own] -- frame %u\n", now_frame);
++    changed.clear();
++}
++
+ // The registers a call keeps, of the main thread (Rules::saved_from) and of every process: with the memory they are all
+ // the game's code goes on from. The native stacks hold nothing else of the game's, only the host's places and
+ // leftovers, which stacks_as counts.
+@@ -392,7 +465,7 @@ bool run_again(uint32_t from, bool guessing, bool wrong = false) {
+         }
+         if (guessing) continue;
+         if (wrong) {
+-            if (next_call != f.calls.size() || !compare(frame_at(k + 1), k + 1 - from, true)) return false;
++            if (next_call != f.calls.size() || !compare(frame_at(k + 1), k + 1 - from, true) || !more_as(frame_at(k + 1), k + 1 - from, true)) return false;
+             continue;
+         }
+         t_run.add(took);
+@@ -401,6 +474,7 @@ bool run_again(uint32_t from, bool guessing, bool wrong = false) {
+         t = Clock::now();
+         bool same = compare(frame_at(k + 1), k + 1 - from);
+         same = registers_as(frame_at(k + 1), k + 1 - from) && same;
++        same = more_as(frame_at(k + 1), k + 1 - from) && same;
+         t_check.add(since(t));
+         if (same && next_call != f.calls.size()) {
+             lost_why["fewer calls than the first run"]++;
+@@ -479,7 +553,17 @@ void report() {
+ 
+ void wait_for_tasks() {
+     Clock::time_point t = Clock::now();
+-    while (graphics_done.load() != graphics_started.load() || sound_done.load() != sound_started.load()) {
++#ifdef _WIN32
++    auto count_done = [] {
++        graphics_done = ultramodern::extensions::graphics_tasks_done();
++        sound_done = ultramodern::extensions::sound_tasks_done();
++        return true;
++    };
++#else
++    auto count_done = [] { return true; };
++#endif
++    while (count_done() &&
++           (graphics_done.load() != graphics_started.load() || sound_done.load() != sound_started.load())) {
+         std::this_thread::sleep_for(std::chrono::microseconds(50));
+         if (since(t) > 5000) {
+             std::fprintf(stderr, "[rollback] the tasks never ended: graphics %u of %u, sound %u of %u\n",
+@@ -525,6 +609,7 @@ void one_flush() {
+     wait_for_tasks();
+     Frame& f = frame_at(now_frame);
+     take_snapshot(f);
++    look_at_own();
+     Count& count = scenes[f.scene];
+     count.frames++;
+ 
+@@ -570,13 +655,28 @@ void driver() {
+     }
+ }
+ 
+-void* map(size_t size, int flags) {
++#ifdef _WIN32
++constexpr int POPULATE = 0;
++#else
++constexpr int POPULATE = MAP_POPULATE;
++#endif
++
++void* map(size_t size, [[maybe_unused]] int flags) {
++#ifdef _WIN32
++    void* mem = VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
++    if (mem == nullptr) {
++        std::fprintf(stderr, "[rollback] no memory\n");
++        std::abort();
++    }
++    return mem;
++#else
+     void* p = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | flags, -1, 0);
+     if (p == MAP_FAILED) {
+         std::perror("[rollback] memory");
+         std::abort();
+     }
+     return p;
++#endif
+ }
+ 
+ void begin(uint8_t* rdram, recomp_context* ctx, const std::function<Setup()>& setup) {
+@@ -585,7 +685,7 @@ void begin(uint8_t* rdram, recomp_context* ctx, const std::function<Setup()>& se
+     stack_base = reinterpret_cast<uint8_t*>(ctx + 1);
+     main_thread = true;
+     for (int i = 0; i < depth + 2; i++) {
+-        frames[i].memory = static_cast<uint8_t*>(map(rules().memory_end, MAP_POPULATE));
++        frames[i].memory = static_cast<uint8_t*>(map(rules().memory_end, POPULATE));
+     }
+     driver_at = mp_coroutine::start_on(static_cast<uint8_t*>(map(DRIVER_STACK, 0)) + DRIVER_STACK, driver);
+     // A re-run that spins on a word only another thread would change never comes back.
+@@ -699,6 +799,7 @@ Rules& rules() {
+ }
+ 
+ void cant_run_again(const char* why) { add_barrier(why); }
++bool again() { return caught() && run != Run::First; }
+ 
+ bool on() {
+     // First asked on the game's threads, which run one at a time.
+@@ -725,19 +826,26 @@ void flush(uint8_t* rdram, recomp_context* ctx, uint32_t io, const std::function
+ 
+ using namespace mp_rollback;
+ 
++// The runtime's own. On Windows, whose linker has no --wrap, the recompiled code is compiled to call the __wrap_ ones
++// (rollback_calls.h).
++#ifdef _WIN32
++#define REAL(name) name
++#else
++#define REAL(name) __real_##name
++#endif
+ #define CAUGHT(name)                                          \
+-    extern "C" void __real_##name(uint8_t*, recomp_context*); \
++    extern "C" void REAL(name)(uint8_t*, recomp_context*);    \
+     extern "C" void __wrap_##name(uint8_t* rdram, recomp_context* ctx)
+ 
+ CAUGHT(osRecvMesg_recomp) {
+     uint32_t queue = uint32_t(ctx->r4), into = uint32_t(ctx->r5);
+-    if (!caught()) return __real_osRecvMesg_recomp(rdram, ctx);
++    if (!caught()) return REAL(osRecvMesg_recomp)(rdram, ctx);
+     if (run != Run::First) {
+         const Call& c = answer(Kind::Recv, queue, ctx);
+         received_again(c, into);
+         return outside_again(c);
+     }
+-    __real_osRecvMesg_recomp(rdram, ctx);
++    REAL(osRecvMesg_recomp)(rdram, ctx);
+     uint32_t message = 0;
+     if (int32_t(ctx->r2) == 0) {
+         // With nowhere to put it, the message is still in its slot, which the queue only moved past.
+@@ -756,60 +864,60 @@ CAUGHT(osRecvMesg_recomp) {
+ 
+ CAUGHT(osSendMesg_recomp) {
+     uint32_t queue = uint32_t(ctx->r4), message = uint32_t(ctx->r5);
+-    if (!caught()) return __real_osSendMesg_recomp(rdram, ctx);
++    if (!caught()) return REAL(osSendMesg_recomp)(rdram, ctx);
+     if (run != Run::First) {
+         const Call& c = answer(Kind::Send, queue, ctx);
+         sent_again(c, message, false);
+         return outside_again(c);
+     }
+-    __real_osSendMesg_recomp(rdram, ctx);
++    REAL(osSendMesg_recomp)(rdram, ctx);
+     write_down(Kind::Send, queue, message, ctx);
+ }
+ 
+ CAUGHT(osJamMesg_recomp) {
+     uint32_t queue = uint32_t(ctx->r4), message = uint32_t(ctx->r5);
+-    if (!caught()) return __real_osJamMesg_recomp(rdram, ctx);
++    if (!caught()) return REAL(osJamMesg_recomp)(rdram, ctx);
+     if (run != Run::First) {
+         const Call& c = answer(Kind::Jam, queue, ctx);
+         sent_again(c, message, true);
+         return outside_again(c);
+     }
+-    __real_osJamMesg_recomp(rdram, ctx);
++    REAL(osJamMesg_recomp)(rdram, ctx);
+     write_down(Kind::Jam, queue, message, ctx);
+ }
+ 
+ // r5: OSIoMesg, its reply queue at 0x4, then where to, the ROM address and the size from 0x8.
+ CAUGHT(osEPiStartDma_recomp) {
+-    if (!caught()) return __real_osEPiStartDma_recomp(rdram, ctx);
++    if (!caught()) return REAL(osEPiStartDma_recomp)(rdram, ctx);
+     uint32_t block = uint32_t(ctx->r5), direction = uint32_t(ctx->r6), queue = word(rdram, block + 0x4);
+     if (run != Run::First) {
+         outside_again(answer(Kind::Dma, queue, ctx));
+         return read_again(word(rdram, block + 0x8), word(rdram, block + 0xC), word(rdram, block + 0x10), direction);
+     }
+-    __real_osEPiStartDma_recomp(rdram, ctx);
++    REAL(osEPiStartDma_recomp)(rdram, ctx);
+     write_down(Kind::Dma, queue, 0, ctx);
+ }
+ 
+ CAUGHT(osPiStartDma_recomp) {
+-    if (!caught()) return __real_osPiStartDma_recomp(rdram, ctx);
++    if (!caught()) return REAL(osPiStartDma_recomp)(rdram, ctx);
+     uint32_t sp = uint32_t(ctx->r29), direction = uint32_t(ctx->r6), device = uint32_t(ctx->r7);
+     uint32_t queue = word(rdram, sp + 0x18);
+     if (run != Run::First) {
+         outside_again(answer(Kind::Dma, queue, ctx));
+         return read_again(word(rdram, sp + 0x10), device, word(rdram, sp + 0x14), direction);
+     }
+-    __real_osPiStartDma_recomp(rdram, ctx);
++    REAL(osPiStartDma_recomp)(rdram, ctx);
+     write_down(Kind::Dma, queue, 0, ctx);
+ }
+ 
+ #define CLOCK(name, kind)                                 \
+     CAUGHT(name) {                                        \
+-        if (!caught()) return __real_##name(rdram, ctx);  \
++        if (!caught()) return REAL(name)(rdram, ctx);  \
+         if (run != Run::First) {                          \
+             outside_again(answer(kind, 0, ctx));          \
+             return;                                       \
+         }                                                 \
+-        __real_##name(rdram, ctx);                        \
++        REAL(name)(rdram, ctx);                        \
+         write_down(kind, 0, 0, ctx);                      \
+     }
+ CLOCK(osGetCount_recomp, Kind::Count)
+@@ -819,7 +927,7 @@ CLOCK(osGetTime_recomp, Kind::Time)
+ #define NOT_AGAIN(name)                             \
+     CAUGHT(name) {                                  \
+         if (caught() && run != Run::First) return;  \
+-        __real_##name(rdram, ctx);                  \
++        REAL(name)(rdram, ctx);                  \
+     }
+ NOT_AGAIN(osViBlack_recomp)
+ NOT_AGAIN(osViSwapBuffer_recomp)
+@@ -833,7 +941,7 @@ NOT_AGAIN(osViSetYScale_recomp)
+ #define BARRIER(name, why)          \
+     CAUGHT(name) {                  \
+         add_barrier(why);           \
+-        __real_##name(rdram, ctx);  \
++        REAL(name)(rdram, ctx);  \
+     }
+ BARRIER(osCreateThread_recomp, "an OS thread made")
+ BARRIER(osStartThread_recomp, "an OS thread started")
+@@ -852,9 +960,10 @@ CAUGHT(osSpTaskStartGo_recomp) {
+         bool sound = word(rdram, uint32_t(ctx->r4)) == 2;  // M_AUDTASK
+         (sound ? sound_started : graphics_started)++;
+     }
+-    __real_osSpTaskStartGo_recomp(rdram, ctx);
++    REAL(osSpTaskStartGo_recomp)(rdram, ctx);
+ }
+ 
++#ifndef _WIN32  // there the runtime counts them itself
+ // ultramodern::extensions::on_displaylist_completed(int32_t), the graphics thread's last word on a list, and
+ // ultramodern::rsp::run_task(uint8_t*, const OSTask*), which runs a sound task to its end.
+ extern "C" void __real__ZN11ultramodern10extensions24on_displaylist_completedEi(int32_t list);
+@@ -869,4 +978,6 @@ extern "C" bool __wrap__ZN11ultramodern3rsp8run_taskEPhPK6OSTask(uint8_t* rdram,
+     return ok;
+ }
+ 
+-#endif  // Linux on x86-64
++#endif  // not Windows
++
++#endif  // Linux or Windows on x86-64
+diff --git a/src/netplay/rollback_proof.h b/src/netplay/rollback_proof.h
+index e67850a..2531555 100644
+--- a/src/netplay/rollback_proof.h
++++ b/src/netplay/rollback_proof.h
+@@ -65,11 +65,21 @@ struct Rules {
+     std::function<uint32_t(const uint8_t* rdram)> scene;
+     // The end of the memory to save, past the patches' statics, as an offset.
+     uint32_t memory_end = 0x00900000u;
++    // More of the game's state (rollback_more.h): memory past memory_end, or inside what is this copy's own below it, as
++    // offsets, which may come and go only where nothing is guessed (wait_for_real); and state that isn't plain data.
++    std::function<void(std::vector<netplay::Range>& out)> more_memory;
++    std::function<void(std::vector<uint8_t>& out)> host_save;
++    std::function<void(const uint8_t* from, size_t size)> host_load;
++    // Tests: memory that is this copy's own as far as is known; with MP_ROLLBACK_OWN=1 the pieces of it a frame changes
++    // are counted, to find state that is the game's after all.
++    std::vector<netplay::Range> own_memory;
+ };
+ Rules& rules();
+ 
+ // From the game's main thread: this frame did something a snapshot doesn't hold.
+ void cant_run_again(const char* why);
++// Whether this frame is being run again.
++bool again();
+ 
+ // Whether MP_ROLLBACK is set.
+ bool on();
+diff --git a/src/netplay/room_code.cpp b/src/netplay/room_code.cpp
+index d466b41..b3124fa 100644
+--- a/src/netplay/room_code.cpp
++++ b/src/netplay/room_code.cpp
+@@ -6,6 +6,7 @@
+ #include "stun.h"  // random_bytes
+ #include "webrtc.h"
+ 
++#include <algorithm>
+ #include <cstdlib>
+ #include <cstring>
+ #include <set>
+@@ -57,6 +58,13 @@ RoomSecret new_room_secret() {
+     return s;
+ }
+ 
++RoomSecret next_room_secret(const RoomSecret& secret) {
++    auto h = derive(secret, "mpnet-next-room");
++    RoomSecret s;
++    std::copy_n(h.begin(), s.size(), s.begin());
++    return s;
++}
++
+ std::string room_code_text(const RoomSecret& secret) {
+     uint64_t v = 0;
+     for (uint8_t b : secret) v = v << 8 | b;
+@@ -252,7 +260,7 @@ std::unique_ptr<Lobby> host_by_code(LobbyOptions options, std::string& code, std
+         return nullptr;
+     }
+     Candidates mine = gather(sock, opt.gather);
+-    RoomSecret secret = new_room_secret();
++    RoomSecret secret = opt.same ? opt.secret : new_room_secret();
+     auto side = std::make_shared<HostSide>(secret, opt.mailbox, mine, opt.punch);
+     std::string detail;
+     if (!side->mailbox.post(note('h', mine), detail)) {
+diff --git a/src/netplay/room_code.h b/src/netplay/room_code.h
+index 6e2800d..adc5929 100644
+--- a/src/netplay/room_code.h
++++ b/src/netplay/room_code.h
+@@ -33,6 +33,8 @@ constexpr size_t kRoomSecret = 7;
+ using RoomSecret = std::array<uint8_t, kRoomSecret>;
+ 
+ RoomSecret new_room_secret();
++// The room everyone in this one goes to after its match: each copy works it out by itself.
++RoomSecret next_room_secret(const RoomSecret& secret);
+ std::string room_code_text(const RoomSecret& secret);  // "XXXX-XXXX-XXXX"
+ 
+ enum class CodeRead { Ok, NotACode, Typo };
+@@ -48,6 +50,8 @@ struct RoomCodeOptions {
+     std::string mailbox;        // the mailbox's server (mailbox_server()); "" turns room codes off
+     GatherOptions gather;       // its stun_servers: MPNET_STUN's, or punch.h's own
+     PunchOptions punch;
++    bool same = false;          // host_by_code: with `secret`, rather than a new one
++    RoomSecret secret{};
+     int host_line_ms = 15000;   // a guest: how long the host's line may take to come
+ };
+ // From the environment: MPNET_MAILBOX (mailbox.h) and MPNET_STUN (comma-separated host:port, in place of punch.h's).
+diff --git a/src/netplay/room_overlay.cpp b/src/netplay/room_overlay.cpp
+index a2877d1..76f4408 100644
+--- a/src/netplay/room_overlay.cpp
++++ b/src/netplay/room_overlay.cpp
+@@ -167,7 +167,7 @@ uint32_t held_buttons() {
+ 
+ // Something of recompui's is over the room and has the players' buttons: the settings, a question, a button being bound.
+ bool covered() {
+-    return recompinput::all_input_disabled() || is_prompt_open() || is_context_shown(config::get_config_context_id());
++    return recompinput::all_input_disabled() || is_prompt_open() || config::is_open();
+ }
+ 
+ // Every copy starts the game again into the match. It takes a second, so not on the UI's thread.
+diff --git a/src/netplay/session.cpp b/src/netplay/session.cpp
+index 82f61aa..e2836b7 100644
+--- a/src/netplay/session.cpp
++++ b/src/netplay/session.cpp
+@@ -59,7 +59,7 @@ bool Inputs::operator==(const Inputs& o) const {
+         return false;
+     }
+     for (int p = 0; p < PORTS; p++) {
+-        if (err[p] != o.err[p]) {
++        if (err[p] != o.err[p] || carry[p] != o.carry[p]) {
+             return false;
+         }
+         for (int r = 0; r < READS; r++) {
+@@ -74,7 +74,7 @@ bool Inputs::operator==(const Inputs& o) const {
+ namespace {
+ 
+ constexpr uint32_t MAGIC = 0x504E504Du;  // "MPNP"
+-constexpr uint8_t VERSION = 5;  // 3: the seat's secret in the key; 4: a report's facts' age; 5: PEER
++constexpr uint8_t VERSION = 11;  // 11: START says rollback's delay; 10: MP1's 1-player games on the item wheels; 9: the wheels draw anew, the Custom list; 8: the party has one more number; 7: rollback windows; 6: golf's carry; 3: the seat's secret in the key; 4: a report's facts' age; 5: PEER
+ constexpr uint32_t RING = 256;           // frames of reports, fingerprints and agreed frames kept
+ // Every packet repeats all the reports the other side hasn't confirmed (runs of one report, packed), as many as fit
+ // in one datagram, and up to 30 fingerprints (8 bytes each).
+@@ -107,6 +107,12 @@ constexpr int64_t HOLD_AFTER_MS = 50;    // a wait this long shows the hold
+ constexpr int64_t HOLD_EVERY_MS = 16;
+ // Repair (his Lobby v2 group 7).
+ constexpr uint32_t RS_TRIES = 3;
++// A repair stops every copy, so it waits until this many compared frames in a row have differed: what parts for a moment and
++// comes together by itself (a repair finds nothing to send) is none's business.
++constexpr uint32_t RS_PATIENCE = 10;
++// Where the match goes on without a player who leaves (Config::go_on), nobody is put out of it for being out of step: after
++// its tries a repair rests this many frames and is tried again.
++constexpr uint32_t RS_REST = 600;
+ constexpr uint32_t RS_CHECK = 60;        // frames a repair must hold before its tries are given back
+ constexpr int64_t RS_GIVE_UP_MS = 20000;
+ constexpr uint32_t RS_MAX_AREAS = 100;   // more differ than this (3 MB): restart instead
+@@ -118,6 +124,24 @@ constexpr uint32_t RS_ASK = 30;          // pieces asked for in one RSYNC
+ constexpr uint32_t RS_ASKS_AT_ONCE = 4;  // RSYNCs asking for pieces each resend
+ constexpr uint32_t MAX_RESTARTS = 3;
+ constexpr uint32_t NO_FRAME = 0xFFFFFFFFu;
++// Golf (Session::set_turn): none in the first frames; how many frames the copy whose turn it is may be ahead of what the
++// others have sent it (it waits then); and how many of theirs may be waiting to be taken in, one a frame.
++constexpr uint32_t GOLF_FROM = 64;
++// Rollback: a frame plays what every seat's controllers read so many frames before, the same for every seat and the whole
++// match, by the worst ping as it starts: 1, 2 from 90 ms, 3 from 140 ms (at 30 frames a second; half as long a frame, twice).
++// The way there is half a ping, so three frames leave little to guess at 180.
++constexpr uint32_t ROLL_DELAY_MOST = 8;
++}  // namespace
++uint32_t roll_delay_for(uint32_t ping_ms, double frame_rate) {
++    const uint32_t steps = ping_ms >= 140 ? 3 : ping_ms >= 90 ? 2 : 1;
++    return steps == 1 ? 1 : frame_rate > 45 ? steps * 2 : steps;
++}
++namespace {
++constexpr uint32_t GOLF_LEAD = 45;
++constexpr uint32_t GOLF_BACKLOG = 2;
++constexpr uint32_t GOLF_SETTLE = 40;  // frames after a turn whose timing says nothing of the delays
++constexpr int32_t GOLF_CUSHION_US = 5000;  // how long before its frame the latest report of a turn should reach a copy that follows it
++constexpr int PACK_WORDS = INPUT_WORDS + PORTS;
+ constexpr size_t KEY_AT = 8;        // the key's place in the head
+ constexpr size_t MAX_INBOX = 4096;  // datagrams waiting for the frame's thread (a stalled game); more are dropped
+ 
+@@ -138,7 +162,7 @@ float aspect_of(uint32_t bits) {
+     return (a >= 4.0f / 3.0f - 0.001f && a <= 4.0f) ? a : 0.0f;
+ }
+ enum RsKind : uint8_t { RS_AREAS = 1, RS_DIFF, RS_ASK_PFP, RS_PFP, RS_ASK_PCS, RS_PCS };
+-enum EndCode : uint8_t { END_NONE = 0, END_LEFT = 1, END_TIMEOUT = 2, END_DESYNC = 3 };
++enum EndCode : uint8_t { END_NONE = 0, END_LEFT = 1, END_TIMEOUT = 2, END_DESYNC = 3, END_REMOVED = 4 };
+ constexpr uint16_t TOO_MANY = 0xFFFF;
+ 
+ struct Writer {
+@@ -258,12 +282,15 @@ void input_words(const Inputs& in, uint32_t* w) {
+         w[i++] = in.err[p];
+     }
+     w[i++] = in.age;
++    for (int p = 0; p < PORTS; p++) {
++        w[i++] = in.carry[p];
++    }
+ }
+ 
+ size_t packed_size(const Inputs& in) {
+-    uint32_t w[INPUT_WORDS];
++    uint32_t w[PACK_WORDS];
+     input_words(in, w);
+-    size_t n = 2;
++    size_t n = 4;
+     for (uint32_t v : w) {
+         n += v ? 4 : 0;
+     }
+@@ -271,23 +298,23 @@ size_t packed_size(const Inputs& in) {
+ }
+ 
+ void write_packed(Writer& w, const Inputs& in) {
+-    static_assert(INPUT_WORDS <= 16, "the mask is 16 bits");
+-    uint32_t v[INPUT_WORDS];
++    static_assert(PACK_WORDS <= 32, "the mask is 32 bits");
++    uint32_t v[PACK_WORDS];
+     input_words(in, v);
+-    uint16_t mask = 0;
+-    for (int i = 0; i < INPUT_WORDS; i++) {
+-        mask |= v[i] ? uint16_t(1u << i) : 0;
++    uint32_t mask = 0;
++    for (int i = 0; i < PACK_WORDS; i++) {
++        mask |= v[i] ? 1u << i : 0;
+     }
+-    w.u16(mask);
+-    for (int i = 0; i < INPUT_WORDS; i++) {
++    w.u32(mask);
++    for (int i = 0; i < PACK_WORDS; i++) {
+         if (v[i]) w.u32(v[i]);
+     }
+ }
+ 
+ Inputs read_packed(Reader& r) {
+-    uint16_t mask = r.u16();
+-    uint32_t v[INPUT_WORDS] = {};
+-    for (int i = 0; i < INPUT_WORDS; i++) {
++    uint32_t mask = r.u32();
++    uint32_t v[PACK_WORDS] = {};
++    for (int i = 0; i < PACK_WORDS; i++) {
+         if (mask & (1u << i)) v[i] = r.u32();
+     }
+     Inputs in;
+@@ -302,6 +329,9 @@ Inputs read_packed(Reader& r) {
+         in.err[p] = v[i++];
+     }
+     in.age = v[i++];
++    for (int p = 0; p < PORTS; p++) {
++        in.carry[p] = v[i++];
++    }
+     return in;
+ }
+ 
+@@ -448,6 +478,8 @@ struct Peer {
+     bool link_to = false, link_told = false;  // told: the log said it hasn't opened
+     // connecting (host)
+     std::vector<int64_t> pongs;
++    bool answers = false;        // guest: the host has answered once, at answers_at (now_ms's low half)
++    uint32_t answers_at = 0;
+     uint32_t ping = 0;
+     bool ping_known = false;
+     float aspect = 0.0f;  // its window's shape (0: none)
+@@ -462,6 +494,7 @@ struct Peer {
+     SumRing dig;
+     uint32_t dig_upto = 0;
+     uint32_t cmp_next = 0;
++    uint32_t apart_run = 0;  // host: how many compared frames in a row have differed, up to the last one compared
+     int64_t sent = 0;
+     // its timing. Host: its slack for each seat's reports (us, the least in its last window, NO_SLACK: none), and
+     // the frame that window ended on. Both: how far ahead this copy is when that copy's packets come (lead_in, the
+@@ -506,6 +539,25 @@ struct Session::State {
+     Reports reps[MAX_SEATS];   // every seat's reports, this one's own too
+     InputRing agreed;
+     uint32_t agreed_upto = 0;  // every agreed frame below this is made
++    // Golf: whose turn the frame `played` is (a seat; -1 everyone's) and the frame before was; the frame the last turn
++    // ended on and whose it was; how far the others' reports are taken in; whether this window had any of it
++    int turn = -1, turn_before = -1, turn_last = -1;
++    uint32_t turn_end = 0;
++    uint32_t turn_from = 0;    // the frame this turn (or everyone's frames) started on
++    uint32_t taken[MAX_SEATS] = {};
++    bool window_golf = false;
++    // Rollback: whether the frame `played` is in a window, where the window and the last one began and ended. In a window
++    // the frames below agreed_upto are sure, and agreed holds the guesses of those from there to `played`.
++    bool roll = false, window_roll = false;
++    uint32_t roll_from = 0, roll_end = 0;
++    uint32_t roll_delay = 1;  // the match's (START)
++    // How old a rolling frame's facts are: from a frame every copy has every report of by then, as facts are never guessed.
++    uint32_t roll_facts() const { return Session::ROLL_MOST + roll_delay + 1; }
++    std::vector<uint32_t> facts_of = std::vector<uint32_t>(RING, 0);  // the frame each rolling frame's facts were taken on
++    int32_t follow_slack = NO_SLACK;  // this window's least time from a report of the turn's to its frame
++    uint32_t turn_said = 0;
++    static constexpr uint32_t GOLF_MARKS = 0x00C0u << 16;  // (no buttons of the N64's: a game's own marks on a pad)
++    bool gone[MAX_SEATS] = {};  // host, Config::go_on: guests the match goes on without
+     uint32_t rep_acked = 0;    // guest: the host has its reports below this
+     SumRing my_dig;            // own fingerprints' sums by frame
+     uint32_t dig_made = 0, dig_acked = 0;
+@@ -831,6 +883,7 @@ struct Session::State {
+         stats.ping_ms = worst;
+         first_delays();
+         delay = want = start_delay;
++        roll_delay = stats.roll_delay = roll_delay_for(worst, game.frame_rate);
+         make_port_map();
+         // The widest window in the room: no player's picture is wider than the one the game keeps its cameras and
+         // stages for, so nobody sees past a map's edge.
+@@ -844,8 +897,8 @@ struct Session::State {
+         for (int s = 0; s < seats; s++) {
+             each += (s ? ", " : "") + std::to_string(want_delay[s]);
+         }
+-        say("everyone is in: worst ping %u ms, input delay %u frames to start, then %s by seat; play aspect %.4f, "
+-            "save %zu bytes", worst, start_delay, each.c_str(), play_aspect, save.size());
++        say("everyone is in: worst ping %u ms, input delay %u frames to start, then %s by seat, %u in rollback; play aspect %.4f, "
++            "save %zu bytes", worst, start_delay, each.c_str(), roll_delay, play_aspect, save.size());
+         // every two guests' secret, for the PEERs between them (the head's comment)
+         uint64_t pair[MAX_SEATS][MAX_SEATS] = {};
+         for (int a = 1; a < seats; a++) {
+@@ -861,6 +914,7 @@ struct Session::State {
+         for (int s = 1; s < seats; s++) {
+             std::vector<uint8_t> b;
+             b.push_back(uint8_t(delay));
++            b.push_back(uint8_t(roll_delay));
+             b.push_back(uint8_t(seats));
+             b.push_back(uint8_t(s));
+             for (int p = 0; p < PORTS; p++) {
+@@ -993,7 +1047,7 @@ struct Session::State {
+         h.known = true;
+         h.addr = cfg.host;
+         seat = cfg.want_seat > 0 && cfg.want_seat < MAX_SEATS ? cfg.want_seat : 0xFF;
+-        say("joining %s", to_string(cfg.host).c_str());
++        say("joining %s", shown(cfg.host).c_str());
+         int64_t t0 = now_ms(), last_hold = 0, said = 0;
+         bool holding = false;
+         int stage = 0;  // 0 ping, 1 set sent and waiting for the verdict, 2 accepted: waiting for START
+@@ -1035,7 +1089,7 @@ struct Session::State {
+                 send_blob(0, set_out, now);
+             }
+             if (now - t0 > int64_t(cfg.give_up_ms)) {
+-                error = "no answer from the host at " + to_string(cfg.host);
++                error = std::string("no answer from the host");
+                 break;
+             }
+             if (now - t0 > HOLD_AFTER_MS) {
+@@ -1049,10 +1103,11 @@ struct Session::State {
+             say("%s", error.c_str());
+             return false;
+         }
+-        // START: delay, seats, seat, ports, play aspect, options, save
++        // START: delay, rollback's, seats, seat, ports, play aspect, options, save
+         Reader r(start_in.data.data(), start_in.data.size());
+         start_delay = r.u8();
+         delay = want = start_delay;
++        roll_delay = stats.roll_delay = std::clamp<uint32_t>(r.u8(), 1, ROLL_DELAY_MOST);
+         period_us = game.frame_rate > 1 ? int64_t(1e6 / game.frame_rate) : 16667;
+         seats = r.u8();
+         seat = r.u8();
+@@ -1123,7 +1178,7 @@ struct Session::State {
+             p.addr = ok ? a : Addr{};
+             p.link_to = ok;
+             p.link_heard = p.link_sent = 0;
+-            say("seat %d's player: a straight link to %s", k, ok ? to_string(a).c_str() : "(no address to send to)");
++            say("seat %d's player: a straight link to %s", k, ok ? shown(a).c_str() : "(no address to send to)");
+         }
+         return true;
+     }
+@@ -1173,6 +1228,10 @@ struct Session::State {
+             r.reset(start_delay, start, now);
+         }
+         delay = want = start_delay;
++        turn = turn_before = turn_last = -1;
++        turn_end = turn_from = 0;
++        window_golf = window_roll = roll = false;
++        roll_from = roll_end = 0;
+         rep_acked = start_delay;
+         my_dig.clear();
+         dig_made = dig_acked = 0;
+@@ -1195,6 +1254,7 @@ struct Session::State {
+             p.dig.clear();
+             p.dig_upto = 0;
+             p.cmp_next = 0;
++            p.apart_run = 0;
+             p.rs_tries = 0;
+             p.rs_last = 0;
+             p.said_desync = false;
+@@ -1227,6 +1287,10 @@ struct Session::State {
+                     if (drop && drop(sock, buf, size_t(n))) {
+                         continue;
+                     }
++                    if (n > TUNNEL_HEAD && std::memcmp(buf, TUNNEL_MARK, 4) == 0) {
++                        take_tunnel(buf, size_t(n), from);
++                        continue;
++                    }
+                     Reader head(buf, size_t(n));
+                     if (head.u32() != MAGIC || head.u8() != VERSION) {
+                         continue;  // not the match's: nothing to keep it for
+@@ -1258,6 +1322,43 @@ struct Session::State {
+         }
+     }
+ 
++    // ---- the tunnel (Session::set_tunnel): "MPTN", the key of the seat that isn't the host, the program's bytes ----
++    static constexpr char TUNNEL_MARK[5] = "MPTN";
++    static constexpr int TUNNEL_HEAD = 12;
++    std::mutex tunnel_mu;
++    std::function<void(int, const uint8_t*, size_t)> tunnel_in;
++
++    // The guests' addresses as the frame's thread last told the relay; a guest knows the host's alone.
++    void take_tunnel(const uint8_t* p, size_t n, const Addr& from) {
++        uint64_t key = 0;
++        for (int i = 0; i < 8; i++) key |= uint64_t(p[4 + i]) << (8 * i);
++        int who = -1;
++        {
++            std::lock_guard<std::mutex> lock(fwd_mu);
++            for (int k = 0; k < MAX_SEATS; k++) {
++                if (fwd_known[k] && fwd_addr[k] == from && key == (cfg.key ^ fwd_secret[k])) who = k;
++            }
++        }
++        if (who < 0) return;
++        std::lock_guard<std::mutex> lock(tunnel_mu);
++        if (tunnel_in) tunnel_in(who, p + TUNNEL_HEAD, n - TUNNEL_HEAD);
++    }
++    bool send_tunnel(int to, const uint8_t* p, size_t n) {
++        Addr at;
++        uint64_t key;
++        {
++            std::lock_guard<std::mutex> lock(fwd_mu);
++            if (to < 0 || to >= MAX_SEATS || !fwd_known[to] || n > MAX_PACKET) return false;
++            at = fwd_addr[to];
++            key = cfg.key ^ fwd_secret[to];
++        }
++        std::vector<uint8_t> b(TUNNEL_HEAD + n);
++        std::memcpy(b.data(), TUNNEL_MARK, 4);
++        for (int i = 0; i < 8; i++) b[4 + i] = uint8_t(key >> (8 * i));
++        std::memcpy(b.data() + TUNNEL_HEAD, p, n);
++        return sock.send_to(at, b.data(), b.size());
++    }
++
+     // The host's relay, on the receiving thread: a guest's INPUT of this match, from the address the seat plays from,
+     // has its reports (the list INPUT starts with) passed on to every other guest as a RELAY, at once. The frame's
+     // thread handles the INPUT as ever (and FRAME carries the reports again).
+@@ -1306,10 +1407,10 @@ struct Session::State {
+     // The frame's thread tells the relay where the guests are now.
+     void sync_relay() {
+         std::lock_guard<std::mutex> lock(fwd_mu);
+-        fwd_on = started && !ended && seats > 2;
++        fwd_on = host && started && !ended && seats > 2;
+         fwd_gen = match_gen;
+         for (int s = 0; s < MAX_SEATS; s++) {
+-            fwd_known[s] = s > 0 && s < seats && peers[s].known;
++            fwd_known[s] = (host ? s > 0 && s < seats && !gone[s] : s == 0) && peers[s].known;
+             if (fwd_known[s]) {
+                 fwd_addr[s] = peers[s].addr;
+                 fwd_secret[s] = peers[s].secret;
+@@ -1349,9 +1450,7 @@ struct Session::State {
+                 handle(d.bytes.data(), d.bytes.size(), d.from);
+             }
+             cur_checked = false;
+-            if (host) {
+-                sync_relay();
+-            }
++            sync_relay(); // (a guest's too: the tunnel goes by it)
+             return;
+         }
+         uint8_t buf[MAX_PACKET + 64];
+@@ -1440,7 +1539,7 @@ struct Session::State {
+         read_reports(r, &reps[k], cur_at);
+         Peer& p = peers[k];
+         if (!p.link_heard || !p.link_to || from != p.addr) {
+-            say("seat %d's player: linked straight, at %s", k, to_string(from).c_str());
++            say("seat %d's player: linked straight, at %s", k, shown(from).c_str());
+             p.addr = from;
+             p.link_to = true;
+         }
+@@ -1475,6 +1574,9 @@ struct Session::State {
+     }
+ 
+     void host_handle(Reader& r, uint8_t type, int s, uint32_t gen, Addr from) {
++        if (s > 0 && s < MAX_SEATS && gone[s]) {
++            return;
++        }
+         int64_t now = now_ms();
+         if (type == HELLO) {
+             if (started) {
+@@ -1495,7 +1597,7 @@ struct Session::State {
+                     random_bytes(b, sizeof b);
+                     std::memcpy(&p.secret, b, sizeof b);
+                 }
+-                say("player at %s takes seat %d", to_string(from).c_str(), got);
++                say("player at %s takes seat %d", shown(from).c_str(), got);
+             }
+             p.heard = now;
+             Writer w;
+@@ -1513,7 +1615,7 @@ struct Session::State {
+         Peer& p = peers[s];
+         if (p.addr != from) {
+             // A router can give a player a new port in the middle of a match: its packets carry its seat's secret.
+-            say("seat %d now at %s (was %s)", s, to_string(from).c_str(), to_string(p.addr).c_str());
++            say("seat %d now at %s (was %s)", s, shown(from).c_str(), shown(p.addr).c_str());
+             p.addr = from;
+         }
+         p.heard = now;
+@@ -1602,7 +1704,7 @@ struct Session::State {
+                 }
+                 break;
+             case BYE:
+-                if (started && !ended) {
++                if (started && !ended && !drop_seat(s, "left the match")) {
+                     end_match(END_LEFT, "Player " + std::to_string(s + 1) + " left the match");
+                 }
+                 break;
+@@ -1672,7 +1774,11 @@ struct Session::State {
+             rs_seat = -1;
+             rs_have = false;
+             if (!rs_ok) {
+-                host_restart("a repair didn't take");
++                if (p.rs_tries < RS_TRIES && !ended) {
++                    start_repair(s);  // again, a little later: the two may run the same processes by then
++                } else if (!cfg.go_on) {
++                    host_restart("a repair didn't take", s);
++                }
+             }
+         } else if (rs_seat == s && rs_missed == rs_seq && rs_seq) {
+             say("seat %d was past frame %u when it heard of the repair: again, later", s, rs_at);
+@@ -1703,6 +1809,16 @@ struct Session::State {
+             seat = got;
+             seats = n;
+             h.secret = secret;
++            // What was sent before the host's first answer may have lain in its socket while its game was still starting:
++            // that wait is no ping (one of 0 ms read as 211). Only what is sent after that answer is timed.
++            if (!h.answers) {
++                h.answers = true;
++                h.answers_at = uint32_t(now_ms());
++                return;
++            }
++            if (int32_t(t - h.answers_at) < 0) {
++                return;
++            }
+             if (h.pongs.size() < size_t(HS_SAMPLES)) {
+                 h.pongs.push_back(std::max<int64_t>(0, int64_t(uint32_t(now_ms()) - t)));
+             }
+@@ -1710,7 +1826,7 @@ struct Session::State {
+         }
+         if (from != h.addr) {
+             // the host's router gave it a new port: its packets carry this seat's secret
+-            say("the host is now at %s (was %s)", to_string(from).c_str(), to_string(h.addr).c_str());
++            say("the host is now at %s (was %s)", shown(from).c_str(), shown(h.addr).c_str());
+             h.addr = from;
+         }
+         h.heard = now_ms();
+@@ -1800,8 +1916,9 @@ struct Session::State {
+                 if (started && !ended) {
+                     uint8_t code = r.u8();
+                     end_match(code == END_DESYNC ? END_DESYNC : END_LEFT,
+-                              code == END_DESYNC ? "The game went out of step and couldn't be repaired"
+-                                                 : "The host ended the match");
++                              code == END_DESYNC    ? "The game went out of step and couldn't be repaired"
++                              : code == END_REMOVED ? "The host removed you from the match"
++                                                    : "The host ended the match");
+                 }
+                 break;
+         }
+@@ -1843,6 +1960,7 @@ struct Session::State {
+                 g_rs_missed = seq;  // past it already: the host picks another
+             } else {
+                 g_rs_at = rs_at_frame;
++                apart_now();
+                 g_diff_known = false;
+             }
+         }
+@@ -1852,12 +1970,63 @@ struct Session::State {
+         }
+     }
+ 
++    // Host, Config::go_on: the match goes on without this guest. False: it doesn't.
++    bool drop_seat(int s, const char* how, EndCode code = END_LEFT) {
++        if (!host || !cfg.go_on || !started || ended || s < 1 || s >= seats) {
++            return false;
++        }
++        if (gone[s]) {
++            return true;
++        }
++        gone[s] = true;
++        say("seat %d %s: the match goes on without it from frame %u", s, how, reps[s].upto);
++        if (rs_seat == s) {
++            rs_seat = -1;
++            rs_have = false;
++        }
++        Writer w;
++        head(w, BYE);
++        w.u8(uint8_t(code));
++        for (int k = 0; k < 3; k++) {
++            send(s, w);
++        }
++        fill_gone();
++        return true;
++    }
++    // Their reports, made here: no buttons, GONE. They reach the other guests in FRAME like anyone's.
++    void fill_gone() {
++        for (int s = 1; s < seats; s++) {
++            if (!gone[s]) continue;
++            uint32_t to = std::min(played + max_delay() + 8, played + uint32_t(RING) / 2);
++            while (reps[s].upto < to) {
++                Inputs none = reps[s].get(reps[s].upto - 1);
++                for (int p = 0; p < PORTS; p++) {
++                    for (int k = 0; k < READS; k++) none.pads[p][k] = GONE;
++                    if (none.carry[p] != GONE) none.carry[p] = 0;
++                }
++                reps[s].take(reps[s].upto, none, now_us());
++            }
++        }
++    }
++
+     // ---- the lockstep ----
+     // Every copy: each frame whose reports are all in, made the same way everywhere: pads by the port map, facts
+     // OR'd. (The start reports make the frames before anyone's first report: every fact set, no pads.)
+     void make_frames() {
++        if (roll) {
++            return;  // settle() and frame() do
++        }
+         while (agreed_upto < played + RING / 2) {
+             uint32_t f = agreed_upto;
++            if (cfg.golf && f > played) {
++                return;  // whose turn it is isn't known before the frame
++            }
++            if (turn >= 0) {
++                if (!make_golf(f)) {
++                    return;
++                }
++                continue;
++            }
+             for (int s = 0; s < seats; s++) {
+                 if (reps[s].upto <= f) {
+                     return;
+@@ -1879,16 +2048,283 @@ struct Session::State {
+                     a.pads[p][k] = from.pads[c][k];
+                 }
+                 a.err[p] = from.err[c];
++                // Just after a turn: what the player whose turn it was did up to its end is played already (the reports
++                // for these frames were made before it), so the pad stays as the turn left it.
++                if (turn_last >= 0 && (pmap[p] - 1) / 4 == turn_last && f - from.age < turn_end && f >= turn_end) {
++                    const Inputs& left = agreed.get(turn_end - 1);
++                    for (int k = 0; k < READS; k++) {
++                        a.pads[p][k] = left.pads[p][k];
++                    }
++                }
++            }
++            // Just after a rollback window: what these reports hold up to its end is played already.
++            if (roll_end != 0) {
++                for (int p = 0; p < PORTS; p++) {
++                    const Inputs& from = reps[pmap[p] ? (pmap[p] - 1) / 4 : 0].get(f);
++                    if (pmap[p] && f - from.age + roll_delay < roll_end) {
++                        for (int k = 0; k < READS; k++) a.pads[p][k] = agreed.get(roll_end - 1).pads[p][k];
++                    }
++                }
+             }
+             agreed.put(f, a);
+             agreed_upto = f + 1;
+         }
+     }
+ 
++    // ---- rollback ----
++    // The newest report a seat made at its frame f or before, or null when it isn't sure yet that there is no newer one. (A
++    // frame's report is left out when a delay comes down, being the same as the one before it.)
++    const Inputs* made_by(int s, uint32_t f) const {
++        const Reports& r = reps[s];
++        if (r.upto == 0 || r.upto - 1 - r.get(r.upto - 1).age < f) {
++            return nullptr;
++        }
++        for (uint32_t i = r.upto - 1; r.has(i); i--) {
++            if (i - r.get(i).age <= f) return &r.get(i);
++            if (i == 0) break;
++        }
++        return nullptr;
++    }
++    // Rolling frame f: true when every pad in it is real; the others are guessed.
++    bool make_rolling(uint32_t f, Inputs& a) {
++        a = Inputs{};
++        const uint32_t before = f == roll_from ? f - 1 - agreed.get(f - 1).age : facts_of[(f - 1) % RING];
++        const uint32_t taken_on = std::max(before, f > roll_facts() ? f - roll_facts() : 0);
++        facts_of[f % RING] = taken_on;
++        a.age = f - taken_on;
++        const Inputs* from[MAX_SEATS] = {};
++        bool sure = true, facts_sure = true;
++        for (int s = 0; s < seats; s++) {
++            const Inputs* facts = made_by(s, taken_on);
++            facts_sure = facts_sure && facts;
++            if (facts) a.facts |= facts->facts;
++            from[s] = made_by(s, f - roll_delay);
++            if (!from[s]) {
++                sure = false;
++                from[s] = &reps[s].get(reps[s].upto - 1);
++            }
++        }
++        if (!facts_sure && !facts_said) {
++            facts_said = true;
++            say("frame %u: played on facts that aren't all here (settle wasn't asked first)", f);
++        }
++        for (int p = 0; p < PORTS; p++) {
++            if (!pmap[p]) {
++                a.err[p] = NO_CONTROLLER;
++                continue;
++            }
++            const int s = (pmap[p] - 1) / 4, c = (pmap[p] - 1) % 4;
++            for (int k = 0; k < READS; k++) a.pads[p][k] = from[s]->pads[c][k];
++            a.err[p] = from[s]->err[c];
++        }
++        return sure && facts_sure;
++    }
++    bool facts_said = false;
++    // Every frame played whose real inputs are here now: sure, or the first that was played on others. That one and those after it
++    // get their inputs anew.
++    uint32_t check_played() {
++        while (agreed_upto < played) {
++            const uint32_t f = agreed_upto;
++            Inputs real;
++            if (!make_rolling(f, real)) {
++                return Session::NO_WRONG;
++            }
++            if (real == agreed.get(f)) {
++                agreed_upto = f + 1;
++                continue;
++            }
++            bool sure = true;
++            for (uint32_t k = f; k < played; k++) {
++                sure = make_rolling(k, real) && sure;
++                agreed.put(k, real);
++                if (sure) agreed_upto = k + 1;
++            }
++            stats.rolled++;
++            stats.rolled_frames += played - f;
++            stats.rolled_most = std::max(stats.rolled_most, played - f);
++            return f;
++        }
++        return Session::NO_WRONG;
++    }
++    uint32_t settle(uint32_t most) {
++        if (!roll || !started || ended) {
++            return Session::NO_WRONG;
++        }
++        int64_t t0 = now_ms(), last_hold = 0;
++        bool holding = false;
++        uint32_t wrong = Session::NO_WRONG;
++        for (;;) {
++            pump(false);
++            wrong = check_played();
++            if (wrong != Session::NO_WRONG || played - agreed_upto <= most || ended || restart_pending) {
++                break;
++            }
++            const int64_t now = now_ms();
++            if (now - t0 > HOLD_AFTER_MS) {
++                if (!holding) stats.waits++;
++                holding = true;
++                hold(true, last_hold);
++            }
++            if (host && cfg.go_on && now - t0 > int64_t(std::min(cfg.give_up_ms, GO_ON_AFTER_MS))) {
++                for (int s = 1; s < seats; s++) {
++                    if (!gone[s] && !made_by(s, agreed_upto - roll_delay)) drop_seat(s, "stopped answering");
++                }
++                continue;
++            }
++            if (gave_up(t0)) {
++                end_match(END_TIMEOUT, host ? "A player stopped answering" : "The host stopped answering");
++                break;
++            }
++            sock_wait(WAIT_STEP_MS);
++        }
++        if (holding) {
++            hold(false, last_hold);
++            stats.wait_max_ms = std::max<uint32_t>(stats.wait_max_ms, uint32_t(now_ms() - t0));
++        }
++        return wrong;
++    }
++    uint32_t most_unsure() const {
++        const bool stop = (host && rs_seat >= 0 && played == rs_at) || (!host && g_rs_at && played == g_rs_at);
++        return stop ? 0 : Session::ROLL_MOST - 1;
++    }
++    void set_mode(int port, bool rolling) {
++        const uint32_t t = played;
++        rolling = rolling && cfg.golf && t >= GOLF_FROM;
++        if (rolling != roll) {
++            if (rolling) {
++                roll_from = t;
++                rolled_at_start = stats;
++            } else {
++                roll_end = t;
++                say("frame %u: the window from frame %u is over: %u wrong guesses, %u frames played again, at most %u at once "
++                    "(so far)", t, roll_from, stats.rolled - rolled_at_start.rolled,
++                    stats.rolled_frames - rolled_at_start.rolled_frames, stats.rolled_most);
++            }
++            if (turn_said < 200) say("frame %u: rollback %s", t, rolling ? "from here" : "ends");
++            // the turn first, as if the window were everyone's frames
++        }
++        set_turn(rolling ? -1 : port);
++        roll = rolling;
++    }
++    Stats rolled_at_start;
++    // The fingerprints of the frames whose every input before is sure.
++    void fingerprints(uint8_t* mem, uint32_t t) {
++        while (dig_made <= t && dig_made <= agreed_upto) {
++            const uint32_t f = dig_made;
++            const uint8_t* at = f == t ? mem : game.memory_at ? game.memory_at(f) : nullptr;
++            if (at) fingerprint(const_cast<uint8_t*>(at), f);
++            my_dig.put(f, digest.sum);
++            dig_made = f + 1;
++            if (host) {
++                peers[0].dig.put(f, digest.sum);
++                peers[0].dig_upto = f + 1;
++            }
++        }
++    }
++
++    // ---- golf ----
++    // The report a seat made at its frame f (each says how long before its frame it was made), or null: not here yet.
++    // A frame's report is left out when a delay comes down (report()), which the copy whose turn it is never does.
++    const Inputs* made_at(int s, uint32_t f) const {
++        for (uint32_t i = f; i < reps[s].upto; i++) {
++            const Inputs& in = reps[s].get(i);
++            if (reps[s].has(i) && i - in.age == f) {
++                return &in;
++            }
++        }
++        return nullptr;
++    }
++    // A frame of someone's turn: their controllers as they read them on that very frame, and the others' as they say.
++    bool make_golf(uint32_t f) {
++        const Inputs* from = made_at(turn, f);
++        if (!from) {
++            return false;
++        }
++        if (turn == seat) {
++            for (int s = 0; s < seats; s++) {
++                if (s != seat && reps[s].upto + GOLF_LEAD <= f) {
++                    return false;  // too far ahead of them
++                }
++            }
++        }
++        Inputs a;
++        a.facts = from->facts;
++        for (int p = 0; p < PORTS; p++) {
++            if (!pmap[p]) {
++                a.err[p] = NO_CONTROLLER;
++                continue;
++            }
++            const int s = (pmap[p] - 1) / 4, c = (pmap[p] - 1) % 4;
++            for (int k = 0; k < READS; k++) {
++                a.pads[p][k] = s == turn ? from->pads[c][k] : from->carry[p];
++            }
++            if (s != turn) {
++                continue;
++            }
++            a.err[p] = from->err[c];
++            if (f == turn_from && turn_before < 0) {
++                // The turn's first frame: the frame before it played what was read a delay earlier, and a button pressed
++                // since then is pressed now.
++                for (uint32_t i = f; i < reps[s].upto; i++) {
++                    const Inputs& in = reps[s].get(i);
++                    if (i - in.age >= f) break;
++                    for (int k = 0; k < READS; k++) {
++                        if (!(in.pads[c][k] & GOLF_MARKS)) a.pads[p][k] |= in.pads[c][k] & 0xFFFF0000u;
++                    }
++                }
++            }
++        }
++        agreed.put(f, a);
++        agreed_upto = f + 1;
++        return true;
++    }
++    // This copy's turn: the other seats' next reports, one a frame (each press is a press here too), the ones that say
++    // nothing new skipped when more wait.
++    void take_in(uint32_t t, Inputs& mine) {
++        for (int s = 0; s < seats; s++) {
++            if (s == seat || reps[s].upto == 0) continue;
++            uint32_t& at = taken[s];
++            const uint32_t upto = reps[s].upto;
++            if (at + RING / 2 < upto) at = upto - 1;
++            auto same = [&](const Inputs& x, const Inputs& y) {
++                for (int c = 0; c < PORTS; c++) if (x.pads[c][0] >> 16 != y.pads[c][0] >> 16) return false;
++                return true;
++            };
++            while (at + 1 + GOLF_BACKLOG < upto && at > 0 && same(reps[s].get(at), reps[s].get(at - 1))) at++;
++            const Inputs& in = reps[s].get(at < upto ? at : upto - 1);
++            if (at < upto) at++;
++            for (int p = 0; p < PORTS; p++) {
++                if (pmap[p] && (pmap[p] - 1) / 4 == s) mine.carry[p] = in.pads[(pmap[p] - 1) % 4][0];
++            }
++        }
++        (void)t;
++    }
++    void set_turn(int port) {
++        const uint32_t t = played;
++        int s = cfg.golf && port >= 0 && port < PORTS && pmap[port] && t >= GOLF_FROM ? (pmap[port] - 1) / 4 : -1;
++        if (s == turn) {
++            turn_before = turn;
++            return;
++        }
++        turn_before = turn;
++        if (turn >= 0) {
++            turn_last = turn;
++            turn_end = t;
++        }
++        turn = s;
++        turn_from = t;
++        if (turn == seat) {
++            // From everyone's frames, the others' reports go on from the next; from another's turn, from their newest.
++            for (int k = 0; k < seats; k++) taken[k] = turn_before < 0 ? std::min(t, reps[k].upto) : reps[k].upto ? reps[k].upto - 1 : 0;
++        }
++        if (turn_said++ < 200) say("frame %u: %s", t, turn < 0 ? "everyone's frames" : ("seat " + std::to_string(turn) + "'s turn").c_str());
++    }
++
+     // Host: each guest's fingerprints against its own, frame by frame.
+     void host_compare() {
+         const Peer& me = peers[0];
+         for (int s = 1; s < seats; s++) {
++            if (gone[s]) continue;
+             Peer& p = peers[s];
+             while (p.cmp_next < me.dig_upto && p.cmp_next < p.dig_upto) {
+                 uint32_t f = p.cmp_next++;
+@@ -1896,8 +2332,12 @@ struct Session::State {
+                     continue;  // (fell out of the ring: can't happen in step)
+                 }
+                 if (me.dig.get(f) != p.dig.get(f)) {
++                    p.apart_run++;
+                     mismatch(s, f);
+-                } else if (p.rs_tries && rs_seat != s && f > p.rs_last + RS_CHECK) {
++                    continue;
++                }
++                p.apart_run = 0;
++                if (p.rs_tries && rs_seat != s && f > p.rs_last + RS_CHECK) {
+                     say("seat %d: the repair at frame %u held for %u frames", s, p.rs_last, RS_CHECK);
+                     p.rs_tries = 0;  // a later difference is a new one, with three tries of its own
+                 }
+@@ -1905,8 +2345,14 @@ struct Session::State {
+         }
+     }
+ 
++    void apart_now() {
++        const int64_t now = now_ms();
++        if (stats.apart_from == 0 || now - stats.apart_last > 10000) stats.apart_from = now;
++        stats.apart_last = now;
++    }
+     void mismatch(int s, uint32_t f) {
+         Peer& p = peers[s];
++        apart_now();
+         stats.mismatches++;
+         stats.first_difference = std::min(stats.first_difference, f);
+         if (!p.said_desync || stats.mismatches <= 20 || stats.mismatches % 300 == 0) {
+@@ -1919,8 +2365,13 @@ struct Session::State {
+         if (f <= p.rs_last || rs_seat >= 0 || restart_pending || ended) {
+             return;  // a repair is on its way for it, or another seat's is running
+         }
++        if (cfg.repair && p.apart_run < RS_PATIENCE) return;
++        if (cfg.repair && cfg.go_on && p.rs_tries >= RS_TRIES) {
++            if (f > p.rs_last + RS_REST) start_repair(s);
++            return;
++        }
+         if (!cfg.repair || p.rs_tries >= RS_TRIES) {
+-            host_restart(cfg.repair ? "three repairs didn't hold" : "repair is off");
++            host_restart(cfg.repair ? "three repairs didn't hold" : "repair is off", s);
+             return;
+         }
+         start_repair(s);
+@@ -1942,12 +2393,16 @@ struct Session::State {
+         say("seat %d: repair %u (try %u of %u) at frame %u", s, rs_seq, p.rs_tries, RS_TRIES, rs_at);
+     }
+ 
+-    void host_restart(const std::string& why) {
++    // s: the seat whose game differs. Where the match can't start again but can go on without it, it does.
++    void host_restart(const std::string& why, int s) {
+         if (restart_pending || ended) {
+             return;
+         }
+         std::vector<uint8_t> save = game.turn_save ? game.turn_save() : std::vector<uint8_t>{};
+         if (!game.restart || save.empty() || stats.restarts >= MAX_RESTARTS) {
++            if (drop_seat(s, "went out of step for good", END_DESYNC)) {
++                return;
++            }
+             say("%s, and %s: the match ends", why.c_str(),
+                 !game.restart ? "the game can't restart" : save.empty() ? "there is no turn save yet" : "it restarted 3 times");
+             end_match(END_DESYNC, "The game went out of step and couldn't be repaired");
+@@ -1981,6 +2436,9 @@ struct Session::State {
+         if (game.show_message) {
+             game.show_message("The match is over", why);
+         }
++        // Nothing of the match stays open on this computer: not until the next one, not until the program ends.
++        stop_inbox();
++        sock.close();
+     }
+ 
+     void send_due(bool force) {
+@@ -1988,6 +2446,7 @@ struct Session::State {
+         uint32_t pos = pos_at(now_us());
+         if (host) {
+             for (int s = 1; s < seats; s++) {
++                if (gone[s]) continue;
+                 Peer& p = peers[s];
+                 send_blob(s, p.restart_out, now);
+                 // a report made here or come from another guest goes on at once
+@@ -2118,6 +2577,9 @@ struct Session::State {
+ 
+     void pump(bool force) {
+         receive();
++        if (host && cfg.go_on) {
++            fill_gone();
++        }
+         make_frames();
+         if (host) {
+             host_compare();
+@@ -2307,8 +2769,7 @@ struct Session::State {
+                 g_got_n++;
+                 g_rs_bytes += PIECE_SIZE;
+                 uint32_t lo = id * PIECE_SIZE;
+-                mask.write_outside(rdram, lo, q, PIECE_SIZE);  // never into this copy's noise
+-                std::memcpy(rs_mem.data() + lo, q, PIECE_SIZE);
++                std::memcpy(rs_mem.data() + lo, q, PIECE_SIZE);  // the game's own memory once they are all here
+             }
+         }
+     }
+@@ -2345,6 +2806,27 @@ struct Session::State {
+                 }
+                 say("repair %u: %zu areas, %u pieces (%u bytes) taken: %s", g_rs_seq, g_diff.size(), g_got_n,
+                     g_rs_bytes, ok ? "they match the host's now" : "they STILL differ");
++                if (ok && game.can_take) {
++                    std::vector<uint8_t> own_mem(rdram, rdram + game.rdram_size);
++                    mask.blank(own_mem.data());
++                    if (!game.can_take(own_mem.data(), rs_mem.data())) {
++                        ok = false;
++                        say("repair %u: the host's game runs other processes than this one now: not taken", g_rs_seq);
++                    }
++                }
++                if (ok) {
++                    // rs_mem is the host's memory now, its noise blanked. What is noise there goes by the host's own
++                    // heaps (their free blocks): where the two copies' blocks lie differently, this copy's list would
++                    // leave out headers of the host's blocks, and the game crashed on the broken chain.
++                    std::vector<Range> theirs;
++                    uint32_t theirs_mask = 0;
++                    if (game.dynamic_noise) {
++                        game.dynamic_noise(rs_mem.data(), theirs, theirs_mask);
++                    }
++                    Mask after;
++                    after.build(noise, theirs_mask, theirs, game.rdram_size);
++                    after.write_outside(rdram, 0, rs_mem.data(), game.rdram_size);
++                }
+                 break;
+             }
+             if (now - last >= 30) {
+@@ -2426,6 +2908,7 @@ struct Session::State {
+                 pump(false);
+                 bool done = true;
+                 for (int s = 1; s < seats; s++) {
++                    if (gone[s]) continue;
+                     send_blob(s, peers[s].restart_out, now_ms());
+                     done = done && peers[s].restart_out.done();
+                 }
+@@ -2489,7 +2972,10 @@ struct Session::State {
+             delay = goal;
+         }
+         Inputs mine = local;
+-        if (goal < delay && me.upto > t + 1) {
++        if (turn == seat) {
++            take_in(t, mine);
++        }
++        if (goal < delay && me.upto > t + 1 && turn != seat && !roll) {
+             Inputs last = me.get(me.upto - 1);
+             mine.age = last.age;  // the same as the last but for when its facts were taken
+             if (mine == last) {
+@@ -2514,12 +3000,24 @@ struct Session::State {
+             period_us = std::clamp<int64_t>(gaps[gaps.size() / 2], 2000, 200000);
+         }
+         gaps.clear();
++        const bool golf = std::exchange(window_golf, false), rolled = std::exchange(window_roll, false);
+         for (int s = 0; s < (host ? seats : 1); s++) {
+             if (host && s == 0) continue;
+             peers[s].lead_in_last = peers[s].lead_in;
+             peers[s].lead_in = NO_LEAD;
+         }
+-        if (host) {
++        if (golf) {
++            // One copy is ahead of the others, as it should be. Those that follow keep as far behind it as an unsteady
++            // connection needs, so that their frames don't wait: a little slower or faster until they are.
++            const int32_t least = std::exchange(follow_slack, NO_SLACK);
++            pace_left_us = 0;
++            if (turn >= 0 && turn != seat && least != NO_SLACK && t >= turn_from + WINDOW) {
++                const int64_t off = int64_t(GOLF_CUSHION_US) - least;
++                if (off > 0 || off < -int64_t(GOLF_CUSHION_US)) pace_left_us = std::clamp<int64_t>(off, -4 * period_us, 4 * period_us);
++            }
++            return;
++        }
++        if (host && !rolled) {
+             tune(t);
+         }
+         pace();
+@@ -2543,10 +3041,11 @@ struct Session::State {
+             }
+         }
+         for (int r = 0; r < seats; r++) {
++            if (gone[r]) continue;
+             int64_t m = INT64_MAX;
+             bool all = true;
+             for (int c = 0; c < seats; c++) {
+-                if (c == r) continue;
++                if (c == r || gone[c]) continue;
+                 bool known = c == 0 ? last_slack_known : peers[c].slack_known;
+                 uint32_t end = c == 0 ? last_slack_end : peers[c].slack_end;
+                 int32_t v = c == 0 ? last_slack[r] : peers[c].slack[r];
+@@ -2590,7 +3089,7 @@ struct Session::State {
+     void pace() {
+         int32_t ahead = INT32_MAX;
+         for (int s = 0; s < (host ? seats : 1); s++) {
+-            if (host && s == 0) continue;
++            if (host && (s == 0 || gone[s])) continue;
+             const Peer& p = peers[s];
+             if (p.lead_in_last == NO_LEAD || p.lead_out == NO_LEAD) {
+                 return;
+@@ -2602,7 +3101,9 @@ struct Session::State {
+ 
+     // ---- one frame ----
+     void fingerprint(uint8_t* mem, uint32_t t) {
+-        if (t == cfg.break_at && match_gen == 0 && cfg.break_offset + 4 <= game.rdram_size) {
++        // MPNET_BREAK_FOR=<frames>: test, the byte is changed again every 30 frames for so long (games apart for a while).
++        static const uint32_t break_for = uint32_t(std::getenv("MPNET_BREAK_FOR") ? std::atoi(std::getenv("MPNET_BREAK_FOR")) : 0);
++        if (((t == cfg.break_at) || (break_for && t > cfg.break_at && t - cfg.break_at < break_for && t % 30 == 0)) && match_gen == 0 && cfg.break_offset + 4 <= game.rdram_size) {
+             mem[cfg.break_offset] ^= 0x5A;  // a planted difference (MPNET_BREAK_AT), in the first match only
+             say("frame %u: changed a byte at 0x%08X on purpose (MPNET_BREAK_AT)", t, 0x80000000u + cfg.break_offset);
+         }
+@@ -2634,13 +3135,7 @@ struct Session::State {
+         if (cfg.role == Role::Replay) {
+             return replay_frame(mem, local, out);
+         }
+-        fingerprint(mem, t);
+-        my_dig.put(t, digest.sum);
+-        dig_made = t + 1;
+-        if (host) {
+-            peers[0].dig.put(t, digest.sum);
+-            peers[0].dig_upto = t + 1;
+-        }
++        fingerprints(mem, t);
+         if (dump_req && !dumped) {
+             dumped = true;
+             if (const uint8_t* m = snap_of(dump_req - 1)) {
+@@ -2662,20 +3157,44 @@ struct Session::State {
+         prev_ask_us = ask_us;
+         ask_us = asked;
+         ask_t = t;
++        if (turn >= 0 || (turn_last >= 0 && t < turn_end + GOLF_SETTLE)) {
++            window_golf = true;
++            if (turn < 0 || turn == seat || t < turn_from + WINDOW) pace_left_us = 0;
++        }
++        if (roll || (roll_end != 0 && t < roll_end + GOLF_SETTLE)) {
++            window_roll = true;
++        }
++        if (turn == seat) {
++            receive();  // what the others press goes into this frame's report
++        }
+         report(t, local);
+-        pace_now_us = std::min(pace_left_us, period_us / 10);  // a tenth of a frame at most
++        pace_now_us = std::clamp(pace_left_us, turn >= 0 ? -period_us / 10 : int64_t(0), period_us / 10);  // a tenth of a frame at most
+         pace_left_us -= pace_now_us;
+         // wait for frame t, in short steps (a packet wakes it at once)
+         int64_t t0 = now_ms(), last_hold = 0;
+         bool holding = false;
+         pump(false);
+-        while (agreed_upto <= t && !ended && !restart_pending) {
++        if (roll) {
++            Inputs a;
++            const bool sure = make_rolling(t, a);
++            agreed.put(t, a);
++            if (sure && agreed_upto == t) agreed_upto = t + 1;
++        }
++        while (!roll && agreed_upto <= t && !ended && !restart_pending) {
+             int64_t now = now_ms();
+             if (now - t0 > HOLD_AFTER_MS) {
+                 if (!holding) stats.waits++;
+                 holding = true;
+                 hold(true, last_hold);
+             }
++            if (host && cfg.go_on && played >= 60 && now - t0 > int64_t(std::min(cfg.give_up_ms, GO_ON_AFTER_MS))) {
++                for (int s = 1; s < seats; s++) {
++                    const bool silent = turn < 0 ? !reps[s].has(t) : s == turn ? !made_at(s, t) : reps[s].upto + GOLF_LEAD <= t;
++                    if (silent) drop_seat(s, "stopped answering");
++                }
++                pump(false);
++                if (agreed_upto > t) break;
++            }
+             if (gave_up(t0)) {
+                 end_match(END_TIMEOUT, host ? "A player stopped answering" : "The host stopped answering");
+                 break;
+@@ -2695,9 +3214,16 @@ struct Session::State {
+             return Result::Ended;
+         }
+         out = agreed.get(t);
++        if (turn >= 0 && turn != seat) {
++            for (uint32_t i = t; i < reps[turn].upto; i++) {
++                if (i - reps[turn].get(i).age != t) continue;
++                follow_slack = std::min(follow_slack, int32_t(std::clamp<int64_t>(asked - reps[turn].at[i % RING], -1000000000, 1000000000)));
++                break;
++            }
++        }
+         // the slack each seat's report for t had here: how long before this frame asked for it it came
+         for (int r = 0; r < seats; r++) {
+-            if (r != seat && reps[r].has(t)) {
++            if (r != seat && reps[r].has(t) && !window_roll && turn < 0 && (turn_last < 0 || t >= turn_end + GOLF_SETTLE)) {
+                 int64_t s = std::clamp<int64_t>(asked - reps[r].at[t % RING], -1000000000, 1000000000);
+                 win_slack[r] = std::min<int32_t>(win_slack[r], int32_t(s));
+             }
+@@ -2713,7 +3239,7 @@ struct Session::State {
+             std::fwrite(w.buf, 1, w.n, rec);
+         }
+         if (lag) {
+-            std::fprintf(lag, "%u %lld %lld %u\n", t, (long long)asked, (long long)now_us(), delay);
++            std::fprintf(lag, "%u %lld %lld %u\n", t, (long long)asked, (long long)now_us(), turn == seat ? 0u : roll ? roll_delay : delay);
+         }
+         played = t + 1;
+         return Result::Playing;
+@@ -2854,12 +3380,39 @@ bool Session::connect() {
+ 
+ Result Session::frame(uint8_t* rdram, const Inputs& local, Inputs& agreed) { return s_->frame(rdram, local, agreed); }
+ 
++void Session::set_turn(int port) {
++    if (s_->started && !s_->ended) s_->set_turn(port);
++}
++
++void Session::set_mode(int port, bool rolling) {
++    if (s_->started && !s_->ended) s_->set_mode(port, rolling);
++}
++bool Session::rolling() const { return s_->roll && !s_->ended; }
++uint32_t Session::settle(uint32_t most) { return s_->settle(most); }
++uint32_t Session::most_unsure() const { return s_->most_unsure(); }
++uint32_t Session::unsure() const { return s_->roll ? s_->played - s_->agreed_upto : 0; }
++const Inputs& Session::used(uint32_t frame) const { return s_->agreed.get(frame); }
++
++uint32_t Session::drop(int seat) {
++    return s_->drop_seat(seat, "was taken out", END_REMOVED) ? s_->peers[seat].addr.ip : 0;
++}
++
+ void Session::leave() {
+     if (s_->started && !s_->ended && s_->cfg.role != Role::Replay) {
+         s_->end_match(END_LEFT, "You left the match");
+     }
+ }
+ 
++void Session::set_tunnel(std::function<void(int, const uint8_t*, size_t)> in) {
++    std::lock_guard<std::mutex> lock(s_->tunnel_mu);
++    s_->tunnel_in = std::move(in);
++}
++bool Session::tunnel(int seat, const uint8_t* data, size_t size) { return s_->send_tunnel(seat, data, size); }
++uint64_t Session::key() const { return s_->cfg.key; }
++int Session::port_controller(int port) const {
++    return port < 0 || port >= PORTS || s_->pmap[port] == 0 ? -1 : (s_->pmap[port] - 1) & 3;
++}
++
+ int Session::seat() const { return s_->seat; }
+ int Session::seats() const { return s_->seats; }
+ int Session::delay() const { return int(s_->delay); }
+diff --git a/src/netplay/test/emu_player.cpp b/src/netplay/test/emu_player.cpp
+index 17c06ef..3637386 100644
+--- a/src/netplay/test/emu_player.cpp
++++ b/src/netplay/test/emu_player.cpp
+@@ -281,6 +281,7 @@ int main(int argc, char** argv) {
+         return 2;
+     }
+ 
++    cfg.golf = std::getenv("MPNET_GOLF") != nullptr;
+     std::vector<uint8_t> ram(RDRAM, 0);
+     std::mt19937 own(uint32_t(std::chrono::steady_clock::now().time_since_epoch().count()));
+     int restarts_seen = 0;
+@@ -304,6 +305,8 @@ int main(int argc, char** argv) {
+     uint32_t played = 0;
+     std::string why = connected ? "" : s.error();
+     PadSource pads;
++    // MPNET_GOLF=N: N frames each seat's turn, then N everyone's (Session::set_turn).
++    const int golf = std::getenv("MPNET_GOLF") ? std::atoi(std::getenv("MPNET_GOLF")) : 0;
+     std::string spec = std::getenv("MPNET_PADS") ? std::getenv("MPNET_PADS") : "";
+     if (spec.empty()) spec = "random:" + std::to_string(1000 + s.seat());
+     if (connected && !pads.open(spec, s.seat(), error)) {
+@@ -320,6 +323,10 @@ int main(int argc, char** argv) {
+         local.pads[0][0] = local.pads[0][1] = pads.pad(s.frame_number() + uint32_t(s.delay()));
+         for (int p = 1; p < PORTS; p++) local.err[p] = NO_CONTROLLER;
+         local.facts = (s.frame_number() % 7 == 0) ? (1u << s.seat()) : 0;  // a one-bit fact now and then
++        if (golf) {
++            const int turn = int(s.frame_number() / uint32_t(golf) % uint32_t(s.seats() + 1));
++            s.set_turn(turn < s.seats() ? turn : -1);
++        }
+         Result r = s.frame(ram.data(), local, a);
+         if (r == Result::Ended) {
+             if (played < frames) why = s.error();
+diff --git a/src/netplay/test/loopback.cpp b/src/netplay/test/loopback.cpp
+index 6d72bfb..768a8fc 100644
+--- a/src/netplay/test/loopback.cpp
++++ b/src/netplay/test/loopback.cpp
+@@ -99,6 +99,10 @@ struct Copy {
+     std::string rom = "same";
+     bool restartable = false;
+     uint32_t frames = 400;
++    std::function<int(uint32_t)> turn;  // golf: the port whose turn a frame is
++    std::function<bool(uint32_t)> rolling;  // rollback: whether a frame is in a window
++    std::vector<std::vector<uint8_t>> was = std::vector<std::vector<uint8_t>>(16);  // rollback: the memory at each frame's start
++    uint32_t delays_off = 0;  // a window's frames that weren't played on this copy's own pad of the frame before
+     uint32_t ram_size = RDRAM;  // the game memory the checker covers
+     std::function<bool(UdpSocket&, const uint8_t*, size_t)> drop;
+     UdpSocket sock;
+@@ -120,6 +124,25 @@ struct Copy {
+     float aspect = 0.0f;       // this copy's window shape (0: none)
+     float play_aspect = -1.0f; // the one the match played by
+ 
++    // A frame's start: whose it is, and going back while the core says so.
++    void before(Session& s, std::mt19937& own) {
++        const uint32_t t = s.frame_number();
++        if (!rolling) {
++            if (turn) s.set_turn(turn(t));
++            return;
++        }
++        for (;;) {
++            const uint32_t wrong = s.settle(s.rolling() && !rolling(t) ? 0 : s.most_unsure());
++            if (wrong == Session::NO_WRONG) break;
++            ram = was[wrong % was.size()];
++            for (uint32_t f = wrong; f < t; f++) {
++                play(ram, s.used(f), own);
++                was[(f + 1) % was.size()] = ram;
++            }
++        }
++        s.set_mode(turn ? turn(t) : -1, rolling(t));
++        was[t % was.size()] = ram;
++    }
+     void run() {
+         ram.assign(ram_size, 0);
+         std::mt19937 own(1234u + uint32_t(seat) * 77u);
+@@ -128,6 +151,7 @@ struct Copy {
+         g.rdram_size = ram_size;
+         g.noise.push_back(NoiseRange{Range{NOISE_AT, NOISE_END}, -1, "each copy's own noise"});
+         g.identity = [this] { return identity(rom); };
++        g.memory_at = [this](uint32_t f) { return was[f % was.size()].data(); };
+         g.apply_options = [this](const std::vector<std::pair<std::string, std::string>>& o) { options = o; };
+         g.save = [] { return std::vector<uint8_t>{'s', 'a', 'v', 'e'}; };
+         g.use_save = [this](const std::vector<uint8_t>& s) { save_used = s; };
+@@ -166,6 +190,7 @@ struct Copy {
+             local.pads[0][1] = local.pads[0][0];
+             local.facts = (s.frame_number() % 7 == 0) ? (1u << seat) : 0;
+             Inputs a;
++            before(s, own);
+             Result r = s.frame(ram.data(), local, a);
+             if (r == Result::Ended) {
+                 error = s.error();
+@@ -174,6 +199,7 @@ struct Copy {
+             if (r == Result::Restarted) {
+                 continue;
+             }
++            if (s.rolling() && !(sent_pads.empty()) && a.pads[seat][0] != sent_pads.back()) delays_off++;
+             agreed.push_back(a);
+             sent_pads.push_back(local.pads[0][0]);
+             sent_facts.push_back(local.facts);
+@@ -187,6 +213,7 @@ struct Copy {
+         playing--;
+         while (playing > 0) {
+             Inputs a, local;
++            before(s, own);
+             if (s.frame(ram.data(), local, a) != Result::Playing) {
+                 break;
+             }
+@@ -608,9 +635,95 @@ void test_takeover() {
+     std::printf("  (%d forged datagrams)\n", sent.load());
+ }
+ 
++// Rollback windows (Session::set_mode): every copy plays its own pad a frame after it read it, guesses the others' and goes
++// back when it guessed wrong (here nearly every frame: the pads are random), and no fingerprint differs.
++void test_roll(int seats, bool golf) {
++    Copy copies[4];
++    copies[0].cfg = host_cfg(seats);
++    if (!copies[0].sock.open(0)) {
++        failures++;
++        return;
++    }
++    std::vector<std::thread> threads;
++    for (int i = 0; i < seats; i++) {
++        Copy& c = copies[i];
++        c.seat = i;
++        if (i) {
++            c.cfg = guest_cfg(copies[0].sock.local_addr().port);
++            c.cfg.want_seat = i;
++            CHECK(c.sock.open(0), "socket %d", i);
++        }
++        c.cfg.golf = true;
++        c.frames = 700;
++        c.rolling = [](uint32_t t) { return (t >= 100 && t < 300) || (t >= 360 && t < 365) || (t >= 420 && t < 600); };
++        if (golf) c.turn = [](uint32_t t) { return t >= 300 && t < 340 ? 1 : t >= 600 && t < 650 ? 0 : -1; };
++    }
++    for (int i = 0; i < seats; i++) threads.emplace_back([&copies, i] { copies[i].run(); });
++    for (std::thread& t : threads) t.join();
++    for (int i = 0; i < seats; i++) {
++        Copy& c = copies[i];
++        CHECK(c.connected && c.stats.mismatches == 0, "seat %d: %s, %u differences, first at %u", c.seat, c.error.c_str(),
++              c.stats.mismatches, c.stats.first_difference);
++        CHECK(c.agreed.size() == 700, "seat %d played %zu frames", c.seat, c.agreed.size());
++        CHECK(c.delays_off == 0, "seat %d: %u frames weren't played on its own last pad", c.seat, c.delays_off);
++        CHECK(same_ram(copies[0], c), "seat %d's memory differs at the end", c.seat);
++        CHECK(c.stats.rolled > 0, "seat %d never went back", c.seat);
++        std::printf("  seat %d: went back %u times, %u frames again, at most %u\n", c.seat, c.stats.rolled, c.stats.rolled_frames,
++                    c.stats.rolled_most);
++    }
++}
++
+ // Four players on this machine: every guest links straight to the other two (PEER), and every copy plays the same
+ // frames from the same reports. Forged PEERs (the room's key, the seat's own, another pair's way) are dropped: had one
+ // been taken, its sender's address would be where that guest's reports go, and the link to the real one would stall.
++// Golf: turns that go from one copy to another and to everyone's frames, on a link that loses packets. Every copy plays
++// the same frames, and in a turn its player's pads are the ones read on that very frame.
++void test_golf(int seats) {
++    Copy c[4];
++    c[0].cfg = host_cfg(seats);
++    c[0].cfg.golf = true;
++    if (!c[0].sock.open(0)) {
++        failures++;
++        return;
++    }
++    auto turn = [seats](uint32_t f) {
++        static const int order[] = {-1, 0, 1, -1, 1, 2, 3, 0, -1, 2, 0};
++        const int p = order[f / 37 % 11];
++        return p < seats ? p : -1;
++    };
++    std::vector<std::thread> all;
++    for (int i = 0; i < seats; i++) {
++        c[i].seat = i;
++        c[i].frames = 900;
++        c[i].turn = turn;
++        if (i) {
++            c[i].cfg = guest_cfg(c[0].sock.local_addr().port);
++            c[i].cfg.want_seat = i;
++            c[i].cfg.golf = true;
++            CHECK(c[i].sock.open(0), "socket %d", i);
++        }
++        c[i].drop = [i, n = std::make_shared<std::atomic<uint32_t>>(0)](UdpSocket&, const uint8_t*, size_t) {
++            return (((*n)++ + uint32_t(i)) * 2654435761u >> 28) < 2;
++        };
++    }
++    for (int i = 0; i < seats; i++) all.emplace_back([&c, i] { c[i].run(); });
++    for (std::thread& t : all) t.join();
++    for (int i = 0; i < seats; i++) {
++        CHECK(c[i].connected && c[i].agreed.size() == 900, "seat %d: %zu frames (%s)", i, c[i].agreed.size(), c[i].error.c_str());
++        CHECK(c[i].stats.mismatches == 0 && c[i].stats.restarts == 0, "seat %d went out of step", i);
++        if (i) CHECK(same_ram(c[0], c[i]), "seat %d's RDRAM differs", i);
++    }
++    int golf = 0, wrong = 0;
++    for (uint32_t f = 65; f < c[0].agreed.size(); f++) {
++        const int p = turn(f);
++        for (int i = 1; i < seats; i++) wrong += f < c[i].agreed.size() && !(c[i].agreed[f] == c[0].agreed[f]);
++        if (p < 0 || turn(f - 1) != p) continue;
++        golf++;
++        wrong += c[p].sent_pads.size() > f && c[0].agreed[f].pads[p][0] != c[p].sent_pads[f];
++    }
++    CHECK(golf > 300 && wrong == 0, "%d of %d turn frames wrong", wrong, golf);
++}
++
+ void test_links() {
+     Copy c[4];
+     c[0].cfg = host_cfg(4);
+@@ -742,6 +855,11 @@ int main(int argc, char** argv) {
+         {"noise", test_noise_list},
+         {"takeover", test_takeover},
+         {"links", test_links},
++        {"golf2", [] { test_golf(2); }},
++        {"roll2", [] { test_roll(2, false); }},
++        {"roll4", [] { test_roll(4, false); }},
++        {"rollgolf", [] { test_roll(3, true); }},
++        {"golf4", [] { test_golf(4); }},
+         {"saves", test_extra_save},
+     };
+     std::filesystem::create_directories(logs + "/repair");
+diff --git a/src/netplay/udp.cpp b/src/netplay/udp.cpp
+index 90f3dc2..c3f6ffa 100644
+--- a/src/netplay/udp.cpp
++++ b/src/netplay/udp.cpp
+@@ -2,6 +2,8 @@
+ 
+ #include "udp.h"
+ 
++#include <cstdlib>
++
+ #include <chrono>
+ #include <cstdio>
+ #include <cstring>
+@@ -57,6 +59,8 @@ Addr from_sockaddr(const sockaddr_in& sa) { return Addr{ntohl(sa.sin_addr.s_addr
+ 
+ } // namespace
+ 
++std::string shown(Addr a) { return a.ip == 0 ? "(none)" : "(address hidden)"; }
++
+ std::string to_string(Addr a) {
+     char buf[32];
+     snprintf(buf, sizeof buf, "%u.%u.%u.%u:%u", (a.ip >> 24) & 255, (a.ip >> 16) & 255, (a.ip >> 8) & 255, a.ip & 255,
+@@ -119,7 +123,7 @@ UdpSocket& UdpSocket::operator=(UdpSocket&& o) noexcept {
+ }
+ 
+ #ifndef __EMSCRIPTEN__  // a page's room socket is WebRTC data channels (webrtc.cpp)
+-bool UdpSocket::open(uint16_t port) {
++bool UdpSocket::open(uint16_t port, bool this_pc) {
+     close();
+     if (!net_ready()) return false;
+     sock_t s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+@@ -131,7 +135,9 @@ bool UdpSocket::open(uint16_t port) {
+     DWORD ret = 0;
+     WSAIoctl(s, _WSAIOW(IOC_VENDOR, 12) /* SIO_UDP_CONNRESET */, &off, sizeof off, nullptr, 0, &ret, nullptr, nullptr);
+ #endif
+-    sockaddr_in sa = to_sockaddr(Addr{0, port});
++    // MPNET_LOCAL=1: this PC only (tests: two copies side by side, and the firewall has nothing to ask about).
++    static const bool local = std::getenv("MPNET_LOCAL") != nullptr;
++    sockaddr_in sa = to_sockaddr(Addr{local || this_pc ? 0x7F000001u : 0u, port});
+     if (bind(s, reinterpret_cast<sockaddr*>(&sa), sizeof sa) != 0) {
+         close();
+         return false;
+diff --git a/src/netplay/udp.h b/src/netplay/udp.h
+index 95df78d..b427159 100644
+--- a/src/netplay/udp.h
++++ b/src/netplay/udp.h
+@@ -19,6 +19,7 @@ struct Addr {
+     bool operator!=(const Addr& o) const { return !(*this == o); }
+ };
+ 
++std::string shown(Addr a);                         // what a message or a log says of it: never the address
+ std::string to_string(Addr a);                     // "a.b.c.d:port"
+ bool parse_addr(std::string_view text, Addr& out); // "a.b.c.d:port" only, no names
+ // A name or dotted address, looked up for IPv4.
+@@ -34,7 +35,7 @@ public:
+     UdpSocket& operator=(const UdpSocket&) = delete;
+ 
+     // Binds to every local address at `port` (0: the system picks one).
+-    bool open(uint16_t port = 0);
++    bool open(uint16_t port = 0, bool this_pc = false);  // this_pc: on 127.0.0.1, which no other computer reaches
+     bool is_open() const;
+     void close();
+ 
+diff --git a/src/netplay/upnp.cpp b/src/netplay/upnp.cpp
+index c21032b..da695fe 100644
+--- a/src/netplay/upnp.cpp
++++ b/src/netplay/upnp.cpp
+@@ -167,7 +167,7 @@ UpnpOptions upnp_options() {
+ 
+ bool upnp_enabled() {
+     const char* e = std::getenv("MPNET_UPNP");
+-    return !(e && std::string(e) == "0");
++    return e && std::string(e) == "1"; // (Ultimate: never by itself. Its rooms are by code, which opens nothing on the router)
+ }
+ 
+ struct PortForward::State {
+diff --git a/src/process_coroutines.cpp b/src/process_coroutines.cpp
+index f925052..a377d78 100644
+--- a/src/process_coroutines.cpp
++++ b/src/process_coroutines.cpp
+@@ -1,6 +1,6 @@
+ // Hudson's process scheduler (patches/process.c) with each process a coroutine on the game's main thread, on a stack of
+ // the engine's own: process_threads.cpp's natives (its header says what each does), built in its place with
+-// MP_ROLLBACK_PROOF, on Linux x86-64 only. A process on a native thread parked on a semaphore can't be put back to where
++// MP_ROLLBACK_PROOF, on Linux and Windows x86-64 only. A process on a native thread parked on a semaphore can't be put back to where
+ // it was; here its whole native state is the used bytes of its stack and its saved stack pointer, which
+ // netplay/rollback_proof.cpp copies out and back.
+ //
+@@ -13,7 +13,14 @@
+ 
+ #include "process_coroutines.h"
+ 
++#ifdef _WIN32
++#define WIN32_LEAN_AND_MEAN
++#define NOMINMAX
++#include <windows.h>
++#include <immintrin.h>
++#else
+ #include <sys/mman.h>
++#endif
+ 
+ #include <algorithm>
+ #include <cstdio>
+@@ -27,10 +34,79 @@
+ #include "process_threads.h"
+ #include "recomp.h"
+ 
+-#if !defined(__linux__) || !defined(__x86_64__)
+-#error "MP_ROLLBACK_PROOF is for Linux on x86-64"
++#if !(defined(__linux__) || defined(_WIN32)) || !defined(__x86_64__)
++#error "coroutine processes are for Linux and Windows on x86-64"
+ #endif
+ 
++#ifdef _WIN32
++// What the Windows x64 ABI keeps across a call: rbp, rbx, rdi, rsi, r12-r15, xmm6-xmm15, the SSE control word and the
++// x87 one; and what the system keeps of a thread's stack in its TEB (base, limit, allocation), which an exception's
++// search for its handler and __chkstk go by.
++__asm__(R"(
++    .att_syntax prefix
++    .text
++    .globl mp_coroutine_switch
++mp_coroutine_switch:
++    pushq %rbp
++    pushq %rbx
++    pushq %rdi
++    pushq %rsi
++    pushq %r12
++    pushq %r13
++    pushq %r14
++    pushq %r15
++    movq %gs:0x8, %rax
++    pushq %rax
++    movq %gs:0x10, %rax
++    pushq %rax
++    movq %gs:0x1478, %rax
++    pushq %rax
++    subq $168, %rsp
++    movups %xmm6, 0(%rsp)
++    movups %xmm7, 16(%rsp)
++    movups %xmm8, 32(%rsp)
++    movups %xmm9, 48(%rsp)
++    movups %xmm10, 64(%rsp)
++    movups %xmm11, 80(%rsp)
++    movups %xmm12, 96(%rsp)
++    movups %xmm13, 112(%rsp)
++    movups %xmm14, 128(%rsp)
++    movups %xmm15, 144(%rsp)
++    stmxcsr 160(%rsp)
++    fnstcw 164(%rsp)
++    movq %rsp, (%rcx)
++    movq %rdx, %rsp
++    movups 0(%rsp), %xmm6
++    movups 16(%rsp), %xmm7
++    movups 32(%rsp), %xmm8
++    movups 48(%rsp), %xmm9
++    movups 64(%rsp), %xmm10
++    movups 80(%rsp), %xmm11
++    movups 96(%rsp), %xmm12
++    movups 112(%rsp), %xmm13
++    movups 128(%rsp), %xmm14
++    movups 144(%rsp), %xmm15
++    ldmxcsr 160(%rsp)
++    fldcw 164(%rsp)
++    addq $168, %rsp
++    popq %rax
++    movq %rax, %gs:0x1478
++    popq %rax
++    movq %rax, %gs:0x10
++    popq %rax
++    movq %rax, %gs:0x8
++    popq %r15
++    popq %r14
++    popq %r13
++    popq %r12
++    popq %rsi
++    popq %rdi
++    popq %rbx
++    popq %rbp
++    ret
++)");
++#else
++
+ // rbp, rbx, r12-r15, the SSE control word and the x87 one: what the System V ABI keeps across a call.
+ __asm__(R"(
+     .text
+@@ -60,6 +136,7 @@ mp_coroutine_switch:
+     ret
+     .size mp_coroutine_switch, .-mp_coroutine_switch
+ )");
++#endif
+ 
+ namespace mp_coroutine {
+ 
+@@ -93,6 +170,19 @@ struct {
+ std::exception_ptr carried;
+ 
+ void make_stacks() {
++#ifdef _WIN32
++    // All of it is there from the start (pages nothing has touched cost no memory): the system grows a stack only for
++    // the thread it made it for.
++    stacks = static_cast<uint8_t*>(VirtualAlloc(nullptr, SLOTS * STACK_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
++    if (stacks == nullptr) {
++        std::fprintf(stderr, "[processes] no memory for the coroutines' stacks\n");
++        std::abort();
++    }
++    for (size_t i = 0; i < SLOTS; i++) {
++        DWORD old;
++        VirtualProtect(stacks + i * STACK_SIZE, 4096, PAGE_NOACCESS, &old);
++    }
++#else
+     void* all = mmap(nullptr, SLOTS * STACK_SIZE, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+     if (all == MAP_FAILED) {
+@@ -103,6 +193,7 @@ void make_stacks() {
+     for (size_t i = 0; i < SLOTS; i++) {
+         mprotect(stacks + i * STACK_SIZE, 4096, PROT_NONE);  // an overrun stops here, not in the next stack
+     }
++#endif
+ }
+ 
+ void run_process() {
+@@ -128,14 +219,33 @@ void run_process() {
+     throw prc_exit{};
+ }
+ 
+-void process_entry() {
++void process_main() {
+     set_cop1_cs(now.rounding);
+     try {
++        // MP_TEST_CRASH=N: a test of the crash report, a fault in the Nth process started.
++        static int until = std::getenv("MP_TEST_CRASH") != nullptr ? std::atoi(std::getenv("MP_TEST_CRASH")) : 0;
++        if (until > 0 && --until == 0) {
++            *reinterpret_cast<volatile int*>(8) = 0;
++        }
+         run_process();
+     } catch (prc_exit&) {
+     } catch (...) {
+         carried = std::current_exception();
+     }
++}
++
++void process_entry() {
++#ifdef _WIN32
++    // A thread's unhandled faults reach the program's filter (crash_report.cpp) from the frame Windows starts it on, which
++    // these stacks don't have: without this one a crash in the game's code left no report.
++    __try {
++        process_main();
++    } __except (UnhandledExceptionFilter(GetExceptionInformation())) {
++        TerminateProcess(GetCurrentProcess(), GetExceptionCode());
++    }
++#else
++    process_main();
++#endif
+     processes.slots[now.slot].key = 0;
+     now.reason = reason_ended;
+     void* never;
+@@ -155,6 +265,19 @@ size_t find(uint32_t key) {
+ }  // namespace
+ 
+ void* start_on(uint8_t* top, void (*entry)()) {
++#ifdef _WIN32
++    // As mp_coroutine_switch left it (its 21 words of registers, 3 of the TEB's, 8 pushed), the address it returns to,
++    // and over that the return address a call would have pushed (0: where a backtrace ends) and the caller's 32 bytes.
++    uint64_t* at = reinterpret_cast<uint64_t*>(top) - 40;
++    std::fill(at, at + 40, 0);
++    at[20] = _mm_getcsr() | uint64_t(0x27F) << 32;  // the x87's as every Windows thread starts with
++    uint64_t bottom = reinterpret_cast<uint64_t>(top - STACK_SIZE);
++    at[21] = bottom;         // its allocation
++    at[22] = bottom + 4096;  // its limit
++    at[23] = reinterpret_cast<uint64_t>(top);
++    at[32] = reinterpret_cast<uint64_t>(entry);
++    return at;
++#else
+     // As mp_coroutine_switch left it: the control words, six registers, the address it returns to, and over that the
+     // return address a call would have pushed, 0, where a backtrace ends.
+     uint64_t* at = reinterpret_cast<uint64_t*>(top) - 9;
+@@ -162,6 +285,7 @@ void* start_on(uint8_t* top, void (*entry)()) {
+     __asm__ volatile("stmxcsr (%0)\n\tfnstcw 4(%0)" : : "r"(at) : "memory");
+     at[7] = reinterpret_cast<uint64_t>(entry);
+     return at;
++#endif
+ }
+ 
+ Table& table() { return processes; }

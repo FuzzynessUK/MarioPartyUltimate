@@ -1,0 +1,39 @@
+# ROMs and ROM-derived data never go in git
+*.z64
+*.n64
+*.v64
+*.rom
+*.bin
+*.elf
+/baserom*
+/roms/
+/RecompiledFuncs/
+/RecompiledPatches/
+/rsp/
+
+# Build output
+/build/
+/build-*/
+/out/
+/patches/*.o
+/patches/*.d
+/patches/patches.map
+*.nrm
+.vs/
+*.user
+__pycache__/
+
+# What a run from the checkout writes (portable.txt makes the app keep its data here)
+/portable.txt
+/saves/
+/*.json
+!/recomplauncher.json
+!/.recomp.json
+/mods/
+/*.log
+/*.bak
+
+# ROM-derived (tools/gen_mp2_boards.py)
+patches/ultimate_mp2_boards.h
+patches/ultimate_mp1_boards.h
+patches/ultimate_mp3_paths.h

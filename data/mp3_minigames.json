@@ -1,0 +1,434 @@
+[
+ {
+  "id": 1,
+  "type": "1v3",
+  "overlay": 1,
+  "name": "Hand, Line and Sinker"
+ },
+ {
+  "id": 2,
+  "type": "1v3",
+  "overlay": 2,
+  "name": "Coconut Conk"
+ },
+ {
+  "id": 3,
+  "type": "1v3",
+  "overlay": 3,
+  "name": "Spotlight Swim"
+ },
+ {
+  "id": 4,
+  "type": "1v3",
+  "overlay": 4,
+  "name": "Boulder Ball"
+ },
+ {
+  "id": 5,
+  "type": "1v3",
+  "overlay": 5,
+  "name": "Crazy Cogs"
+ },
+ {
+  "id": 6,
+  "type": "1v3",
+  "overlay": 6,
+  "name": "Hide and Sneak"
+ },
+ {
+  "id": 7,
+  "type": "1v3",
+  "overlay": 7,
+  "name": "Ridiculous Relay"
+ },
+ {
+  "id": 8,
+  "type": "1v3",
+  "overlay": 8,
+  "name": "Thwomp Pull"
+ },
+ {
+  "id": 9,
+  "type": "1v3",
+  "overlay": 9,
+  "name": "River Raiders"
+ },
+ {
+  "id": 10,
+  "type": "1v3",
+  "overlay": 10,
+  "name": "Tidal Toss"
+ },
+ {
+  "id": 11,
+  "type": "2v2",
+  "overlay": 11,
+  "name": "Eatsa Pizza"
+ },
+ {
+  "id": 12,
+  "type": "2v2",
+  "overlay": 12,
+  "name": "Baby Bowser Broadside"
+ },
+ {
+  "id": 13,
+  "type": "2v2",
+  "overlay": 13,
+  "name": "Pump, Pump and Away"
+ },
+ {
+  "id": 14,
+  "type": "2v2",
+  "overlay": 14,
+  "name": "Hyper Hydrants"
+ },
+ {
+  "id": 15,
+  "type": "2v2",
+  "overlay": 15,
+  "name": "Picking Panic"
+ },
+ {
+  "id": 16,
+  "type": "2v2",
+  "overlay": 16,
+  "name": "Cosmic Coaster"
+ },
+ {
+  "id": 17,
+  "type": "2v2",
+  "overlay": 17,
+  "name": "Puddle Paddle"
+ },
+ {
+  "id": 18,
+  "type": "2v2",
+  "overlay": 18,
+  "name": "Etch 'n' Catch"
+ },
+ {
+  "id": 19,
+  "type": "2v2",
+  "overlay": 19,
+  "name": "Log Jam"
+ },
+ {
+  "id": 20,
+  "type": "2v2",
+  "overlay": 20,
+  "name": "Slot Synch"
+ },
+ {
+  "id": 21,
+  "type": "4P",
+  "overlay": 21,
+  "name": "Treadmill Grill"
+ },
+ {
+  "id": 22,
+  "type": "4P",
+  "overlay": 22,
+  "name": "Toadstool Titan"
+ },
+ {
+  "id": 23,
+  "type": "4P",
+  "overlay": 23,
+  "name": "Aces High"
+ },
+ {
+  "id": 24,
+  "type": "4P",
+  "overlay": 24,
+  "name": "Bounce 'n' Trounce"
+ },
+ {
+  "id": 25,
+  "type": "4P",
+  "overlay": 25,
+  "name": "Ice Rink Risk"
+ },
+ {
+  "id": 26,
+  "type": "Battle",
+  "overlay": 26,
+  "name": "Locked Out"
+ },
+ {
+  "id": 27,
+  "type": "4P",
+  "overlay": 27,
+  "name": "Chip Shot Challenge"
+ },
+ {
+  "id": 28,
+  "type": "4P",
+  "overlay": 28,
+  "name": "Parasol Plummet"
+ },
+ {
+  "id": 29,
+  "type": "4P",
+  "overlay": 29,
+  "name": "Messy Memory"
+ },
+ {
+  "id": 30,
+  "type": "4P",
+  "overlay": 30,
+  "name": "Picture Imperfect"
+ },
+ {
+  "id": 31,
+  "type": "4P",
+  "overlay": 31,
+  "name": "Mario's Puzzle Party"
+ },
+ {
+  "id": 32,
+  "type": "4P",
+  "overlay": 32,
+  "name": "The Beat Goes On"
+ },
+ {
+  "id": 33,
+  "type": "4P",
+  "overlay": 33,
+  "name": "M.P.I.Q."
+ },
+ {
+  "id": 34,
+  "type": "4P",
+  "overlay": 34,
+  "name": "Curtain Call"
+ },
+ {
+  "id": 35,
+  "type": "4P",
+  "overlay": 35,
+  "name": "Water Whirled"
+ },
+ {
+  "id": 36,
+  "type": "4P",
+  "overlay": 36,
+  "name": "Frigid Bridges"
+ },
+ {
+  "id": 37,
+  "type": "4P",
+  "overlay": 37,
+  "name": "Awful Tower"
+ },
+ {
+  "id": 38,
+  "type": "4P",
+  "overlay": 38,
+  "name": "Cheep Cheep Chase"
+ },
+ {
+  "id": 39,
+  "type": "4P",
+  "overlay": 39,
+  "name": "Pipe Cleaners"
+ },
+ {
+  "id": 40,
+  "type": "4P",
+  "overlay": 40,
+  "name": "Snowball Summit"
+ },
+ {
+  "id": 41,
+  "type": "Battle",
+  "overlay": 41,
+  "name": "All Fired Up"
+ },
+ {
+  "id": 42,
+  "type": "Battle",
+  "overlay": 42,
+  "name": "Stacked Deck"
+ },
+ {
+  "id": 43,
+  "type": "Battle",
+  "overlay": 43,
+  "name": "Three Door Monty"
+ },
+ {
+  "id": 44,
+  "type": "4P",
+  "overlay": 44,
+  "name": "Rockin' Raceway"
+ },
+ {
+  "id": 45,
+  "type": "Battle",
+  "overlay": 45,
+  "name": "Merry-Go-Chomp"
+ },
+ {
+  "id": 46,
+  "type": "Battle",
+  "overlay": 46,
+  "name": "Slap Down"
+ },
+ {
+  "id": 47,
+  "type": "Battle",
+  "overlay": 47,
+  "name": "Storm Chasers"
+ },
+ {
+  "id": 48,
+  "type": "Battle",
+  "overlay": 48,
+  "name": "Eye Sore"
+ },
+ {
+  "id": 49,
+  "type": "Duel",
+  "overlay": 49,
+  "name": "Vine With Me"
+ },
+ {
+  "id": 50,
+  "type": "Duel",
+  "overlay": 50,
+  "name": "Popgun Pick-Off"
+ },
+ {
+  "id": 51,
+  "type": "Duel",
+  "overlay": 51,
+  "name": "End of the Line"
+ },
+ {
+  "id": 52,
+  "type": "Duel",
+  "overlay": 52,
+  "name": "Bowser Toss"
+ },
+ {
+  "id": 53,
+  "type": "Duel",
+  "overlay": 53,
+  "name": "Baby Bowser Bonkers"
+ },
+ {
+  "id": 54,
+  "type": "Duel",
+  "overlay": 54,
+  "name": "Motor Rooter"
+ },
+ {
+  "id": 55,
+  "type": "Duel",
+  "overlay": 55,
+  "name": "Silly Screws"
+ },
+ {
+  "id": 56,
+  "type": "Duel",
+  "overlay": 56,
+  "name": "Crowd Cover"
+ },
+ {
+  "id": 57,
+  "type": "Duel",
+  "overlay": 57,
+  "name": "Tick Tock Hop"
+ },
+ {
+  "id": 58,
+  "type": "Duel",
+  "overlay": 58,
+  "name": "Fowl Play"
+ },
+ {
+  "id": 59,
+  "type": "Item",
+  "overlay": 59,
+  "name": "Winner's Wheel"
+ },
+ {
+  "id": 60,
+  "type": "Item",
+  "overlay": 60,
+  "name": "Hey, Batter, Batter!"
+ },
+ {
+  "id": 61,
+  "type": "Item",
+  "overlay": 61,
+  "name": "Bobbing Bow-loons"
+ },
+ {
+  "id": 62,
+  "type": "Item",
+  "overlay": 62,
+  "name": "Dorrie Dip"
+ },
+ {
+  "id": 63,
+  "type": "Item",
+  "overlay": 63,
+  "name": "Swinging with Sharks"
+ },
+ {
+  "id": 64,
+  "type": "Item",
+  "overlay": 64,
+  "name": "Swing 'n' Swipe"
+ },
+ {
+  "id": 65,
+  "type": "Special",
+  "overlay": 112,
+  "name": "Chance Time"
+ },
+ {
+  "id": 66,
+  "type": "Special",
+  "overlay": 65,
+  "name": "Stardust Battle"
+ },
+ {
+  "id": 67,
+  "type": "GameGuy",
+  "overlay": 66,
+  "name": "Game Guy's Roulette"
+ },
+ {
+  "id": 68,
+  "type": "GameGuy",
+  "overlay": 67,
+  "name": "Game Guy's Lucky 7"
+ },
+ {
+  "id": 69,
+  "type": "GameGuy",
+  "overlay": 68,
+  "name": "Game Guy's Magic Boxes"
+ },
+ {
+  "id": 70,
+  "type": "GameGuy",
+  "overlay": 69,
+  "name": "Game Guy's Sweet Surprise"
+ },
+ {
+  "id": 71,
+  "type": "GameGuy",
+  "overlay": 70,
+  "name": "Dizzy Dinghies"
+ },
+ {
+  "id": 72,
+  "type": "Special",
+  "overlay": 31,
+  "name": "Mario's Puzzle Party Pro"
+ }
+]

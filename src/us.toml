@@ -1,0 +1,2063 @@
+# N64Recomp's configuration for Mario Party 3 (USA), SHA-1 6beb80ff822b96bcf85dcdb512e8b2b7969d8259: it reads the
+# game's code out of the ROM by the symbols tools/gen_syms.sh dumps from the decomp's ELF, and writes RecompiledFuncs/
+# (tools/recompile.sh). The code is stored raw in the ROM: main after the boot code, and each of the 131 overlays
+# (minigames, boards, menus, the three board_code segments) where marioparty3.yaml has it, so there is nothing to
+# decompress first.
+[input]
+# The decomp's entrypoint (asm/entrypoint.s), the ROM header's.
+entrypoint = 0x80000400
+# Paths are relative to this file.
+symbols_file_path = "syms/marioparty3.us.syms.toml"
+rom_file_path = "roms/marioparty3.us.z64"
+output_func_path = "RecompiledFuncs"
+use_absolute_symbols = true
+
+[patches]
+# Functions recompiled as empty ones.
+stubs = [
+    # libultra's rmon (2.0L/monutil), the debugger monitor's jump into its exception handler, which only a debugger
+    # reaches: it stores k0 below its stack pointer, which N64Recomp can't analyze.
+    "func_800818C8_main",
+    # libleo's boot of a 64DD disk game, which the game links in and reaches only with a 64DD attached, which the
+    # runtime never reports: func_80071B50_main decodes the code after it (the ROM holds it scrambled, which
+    # N64Recomp can't analyze) and calls it.
+    "func_80071B50_main",
+    "func_80071C8C_main",
+]
+# Functions written as <name>_recomp: their names are the C library's too (the game's libm, lib/marioparty3's
+# src/libm, which N64Recomp recompiles rather than leaves out, as it does sinf, sqrt and the rest).
+renamed = [
+    "atan2",
+    "exp",
+    "expf",
+    "log",
+    "logf",
+]
+
+# The survey (patches/survey.c): the overlay a script asked for, in place of the one the game goes to.
+[[patches.hook]]
+func = "omOvlGotoEx"
+before_vram = 0x80048228
+text = "{ void mp_survey_goto(uint8_t*, gpr*, gpr*, gpr*); mp_survey_goto(rdram, &ctx->r4, &ctx->r5, &ctx->r6); }"
+
+# The scissor pfDrawFonts sets for the text it draws, and leaves set for what is drawn after it, reaches row 339 of a
+# 240-line picture: (0, 0, 319, 339) in place of (0, 0, 319, 240). A board's objects that the camera has at the
+# picture's bottom then draw past it, which on a console writes a few pixels into the next framebuffer's top rows,
+# under the overscan border, but in RT64 makes the frame as tall as the scissor: RT64 copies whole rows of it to RAM,
+# over the top of the next framebuffer, takes that one's RAM as changed and draws it from RAM, so an old frame can
+# flash up at 4:3 with black at its sides. Each of the function's two scissors is the whole screen's instead,
+# (0, 0, 320, 240): it stops at the picture's bottom, and at 320, not 319, since RT64 draws a rectangle of the whole
+# screen out to the window's edges only while it is as wide as every scissor in its framebuffer, and moves a
+# rectangle's right edge onto its scissor's a pixel from it. The next frame's clear (func_8001BF90_main's fill
+# rectangle of the background's colour), under the text's 319, would stay inside 4:3, so the window's sides would never
+# be cleared and would keep what earlier frames left there.
+[[patches.hook]]
+func = "pfDrawFonts"
+before_vram = 0x8004E07C
+text = "ctx->r2 = 0x005003C0;"
+
+[[patches.hook]]
+func = "pfDrawFonts"
+before_vram = 0x8004E644
+text = "ctx->r2 = 0x005003C0;"
+
+# The board's HUD at the picture's sides (lib/mario-party-engine/src/hud.cpp says how): the players' panels' places
+# and groups (the shared board's MBStatusPosSet(player, x, y) sets a panel's place, and mbStatusData, 0x6C bytes a
+# player, has the panel's group at 0xA and its xPos and yPos, the place the board moves it by, at 0x10), the groups
+# killed (HuSprGrpKill(group), and the sprite manager's init, func_80052330_main, which forgets them all; the groups'
+# addresses are HuSprGrpData's) and each sprite drawn (func_800579E4_main(gfx, sprite), every path out of it through
+# 0x800589B8 with gfx in s5), with its width on the screen: its frame's width (a u16 at 0x4 of its frame, 12 bytes
+# each, from the frames its data at 0x84 points to, by its frame's index at 0x90) by its x scale (a float at 0x18), as
+# func_800579E4_main reads them, its height the same way (a u16 at 0x6 of its frame by its y scale, a float at 0x1C),
+# and where it is on the screen (two floats at 0x4, x and y). The height tells the engine a half's picture, as wide as
+# half the screen and as tall as it, from a half's HUD: End of the Line (omovl 0x33) draws each view's sky behind its
+# 3D, and its fades (black into a tunnel, white before the finish) over it, as 160 by 240 sprites at x 80 and 240,
+# which without it were drawn over the view's 4:3 part only, black past it at 1680x720. A sprite reaching past 4:3's
+# edges, drawn as texture rectangles (bit 30 of its word at 0x24 clear: not through a matrix), has its x moved right
+# as far as the window reaches past 4:3 and its rectangles aligned back (mp_hud_sprite_reach_float), since the game
+# cuts a rectangle off at x 0 in its own code: a minigame's START letters, flying in from past the screen's left
+# edge, were cut off at 4:3's.
+[[patches.hook]]
+func = "MBStatusPosSet"
+before_vram = 0x800F4874
+text = "{ void mp_hud_panel_at(uint8_t*, int32_t, gpr, int32_t, int32_t, gpr); int32_t p = (int32_t)ctx->r4; gpr s = (gpr)(int32_t)0x801057E0 + p * 0x6C; int16_t g = MEM_H(0xA, s); mp_hud_panel_at(rdram, p, (gpr)(int32_t)MEM_W(g * 4, (gpr)(int32_t)0x800CDD70), 0x10, (int16_t)ctx->r5, s + 0x10); }"
+
+# A duel board's two panels the same way: func_800F6550_name_81(player, x, y) is its MBStatusPosSet, with a status of
+# its own for each player (0x6C bytes from 0x80105630), the panel's group at 0x4 and its xPos and yPos at 0xC.
+[[patches.hook]]
+func = "func_800F6550_name_81"
+before_vram = 0x800F6550
+text = "{ void mp_hud_panel_at(uint8_t*, int32_t, gpr, int32_t, int32_t, gpr); int32_t p = (int32_t)ctx->r4; gpr s = (gpr)(int32_t)0x80105630 + p * 0x6C; int16_t g = MEM_H(0x4, s); mp_hud_panel_at(rdram, p, (gpr)(int32_t)MEM_W(g * 4, (gpr)(int32_t)0x800CDD70), 0x10, (int16_t)ctx->r5, s + 0xC); }"
+
+[[patches.hook]]
+func = "HuSprGrpKill"
+before_vram = 0x800525C8
+text = "{ void mp_hud_group_killed(uint8_t*, gpr); void mp3_netplay_group_killed(uint8_t*, gpr); gpr g = (gpr)(int32_t)MEM_W((int16_t)ctx->r4 * 4, (gpr)(int32_t)0x800CDD70); if (g == 0) { return; } mp_hud_group_killed(rdram, g); mp3_netplay_group_killed(rdram, g); }"
+
+[[patches.hook]]
+func = "func_80052330_main"
+before_vram = 0x80052330
+text = "{ void mp_hud_reset(uint8_t*); void mp3_netplay_sprites_reset(uint8_t*); mp_hud_reset(rdram); mp3_netplay_sprites_reset(rdram); }"
+
+# Story Mode's and Party Mode's setups (omovl 0x78, the word at 0x800CE200) fly their Lakitus' cloud menus in and out,
+# each a puff, a green border and a row of stars drawn as dozens of sprites of a few pictures, by about 11 pixels a
+# frame and growing as they come: RT64 paired many with a look-alike beside them, so between the game's frames a menu's
+# border stood apart from it, a column of its stars out of line, a white line through it and a cloud's puff out of its
+# outline (#148). Each sprite drawn there is marked for mp_hud_sprite_unpair_moved: a game frame in which one moves far
+# or changes scale unpairs all that moved from the frame before, and a pixel's size jitter is kept out.
+# So is each sprite of M.P.I.Q. (omovl 0x21): its intro drops the quiz board in from above the screen, a green panel
+# in a cloud frame drawn at another scale, about 6 pixels a frame. The frame's strips, their edges rounded to whole
+# lines from where the game puts it, came out a line taller or shorter in each game frame, so RT64 paired none of them
+# and drew the frame where it now was, while it slid the panel's: between the game's frames the panel lagged its
+# frame, and the sky showed between the panel's lower edge and the cloud (#217). Now the two step together.
+# So is each sprite of Mario's Puzzle Party (omovl 0x1F): its sky's clouds, one picture (60 by 30) drifting by at
+# scales from 2 down, each shrinking a little every game frame, were paired with a look-alike now and then, and one
+# was drawn sliding in from another's place. Its intro flies the four Lakitus in, each a sprite in strips (a picture
+# 56 by 56) on a cloud and with a number, all three growing together for about 45 game frames: the Lakitu was drawn
+# where the game put it, a sprite in strips at another scale (hud.cpp), while its cloud and number, one rectangle
+# each, were paired and slid, so between the game's frames each Lakitu shook on its cloud (#295). Each of its sprites
+# but the sky's clouds is drawn through mp_hud_rescaled_start and mp_hud_rescaled_end (its key the sprite, its scale
+# the floats at 0x18 and 0x1C), here and where the sprite ends (0x800589B8, s2 the sprite): a Lakitu, its cloud and
+# its number step together while they grow, as on the console, and glide once they hold. The clouds glide as before.
+# Its scale across goes to mp_hud_sprite_scale too: a board's title card (a picture 226 wide) overshoots to about 1.6
+# times its size as it bounces in, wider than the screen, and was stretched over the window for that game frame like a
+# picture behind the scene, unpaired from the frames either side of it (#126).
+# Popgun Pickoff's backdrop (omovl 0x32) is drawn its own size and its edges on to the window's sides, by
+# src/game/recomp_api.cpp's mp_popgun_house_start and, where the sprite ends, mp_popgun_house_end.
+# Fowl Play's sky (omovl 0x3A), a picture twice its width that turns with each half's camera, is drawn on beside itself
+# to the window's sides by mp_fowl_sky_start and mp_fowl_sky_end there. Bowser Toss's sky and clouds (omovl 0x34),
+# layers of two sprites the screen's width side by side, are drawn on beside themselves by mp_bowser_toss_sky_start
+# and mp_bowser_toss_sky_end (#474).
+# Parasol Plummet (omovl 0x1C) scrolls each side vine up as two pictures 240 lines tall, one under the other, each
+# drawn in strips of 32 rows, about 7 lines a game frame. The game cuts the upper one off at the screen's top edge in
+# its own code, its top strip shorter in each game frame, so the engine unpaired it from the frame before (its strips
+# laid otherwise) and RT64 drew it where the game put it, while it slid the lower one: between the game's frames a
+# band of sky 3 or 4 lines tall cut across both vines where the two pictures met (#348). Each sprite drawn there goes
+# to mp_hud_sprite_lift_float too, with its centre (the float at 0x8) and its height: one reaching up past the
+# screen's top is drawn whole, moved down and its rectangles aligned back up, and slides as the one under it does.
+# So does each sprite of Story Mode's and Party Mode's setups (omovl 0x78): the Lakitus fly their cloud menus in from
+# past the screen's top (the character cloud from its top-left corner, the Mini-Game Pack cloud straight down) and up
+# off it once the settings are confirmed, and each puff, border strip and star cut at the top edge was a rectangle
+# shorter in every game frame, which RT64 paired with none of the frame before: it stood where the game put it, so
+# while a cloud crossed the top edge it stepped at the game's rate, its part under the edge gliding (#488).
+# Its sprites are marked for mp_hud_sprite_unpair_moved as well: its clouds with eyes, one picture drawn side by side,
+# their middles about 50 of the screen's 320 pixels apart, rise with the scroll and swell and shrink by a few pixels
+# each game frame, and RT64 pairs a rectangle with one of the frame before of the same picture and size. Where one cloud
+# took the size the other had the frame before, each was paired with the other's place, and between the game's frames
+# the two crossed, drawn as one cloud halfway (#348, v0.2.85). Each now pairs only with itself.
+# So are Etch 'n' Catch's (omovl 0x12): each page has a Toad outline, one picture, and while the big stamp sat over one
+# of them, RT64 paired the other page's with it in the frame before at a timer tick, now and then: between the game's
+# frames that outline slid across the spiral rings from the stamp's place on the other page, doubled over the notebook's
+# middle for a frame, once a second while it lasted (#384). Each now pairs only with itself.
+# In Ridiculous Relay and Picture Imperfect (omovl 0x07 and 0x1E), whose scenes are zoomed whole in a wide window
+# (patches/widescreen.c's zoomed_scenes), the sprites drawn here are pieces of the scene's picture, its course and its
+# panels, and go to mp_hud_sprite_behind: zoomed with the scene, not left at 4:3's places as the HUD is.
+# So do the tiles of a board's or a duel's results curtain (omovl 0x4F and 0x62, zoomed whole while the curtain and the
+# cannon play): the curtain is 8 sprites of 80 by 120, 4 to a half, none a picture the engine zooms with the scene by
+# its size (the screen's width, or half of it and its height), so it stayed 4:3 wide over the zoomed stage, black at
+# its sides, and its halves were gone before they reached the window's edges (#486). Nothing else in those scenes is
+# 80 by 120; in their cloud ceremony, not zoomed (widescreen_board_ceremony), the mark does nothing.
+# Etch 'n' Catch's scene is zoomed whole too, and its Toad outlines go to mp_etch_outline (src/game/recomp_api.cpp),
+# which sends them to mp_hud_sprite_behind: at 4:3's places they stood off the stamp, and off where a loop catches it
+# (#461). So is Messy Memory's (omovl 0x1D), and its items and their shadows go to mp_messy_item, which sends them to
+# mp_hud_sprite_behind: at 4:3's places they stood off the shelves, and off the gloves that grab them (#479).
+# Game Guy's Lucky 7's (0x43) numbers, low on the screen, stand on the backdrop's steps and are zoomed with it too.
+# Game Guy's Sweet Surprise's (0x45) two cakes stand on its stage (src/game/recomp_api.cpp's mpu_sweet_cake).
+# A sprite the engine zooms with a scene zoomed whole that is drawn in triangles (bit 0x40000000 of its flags at 0x24),
+# not texture rectangles, goes to mp_hud_sprite_zoom_fields with its x and y (floats at 0x4 and 0x8) and its scales
+# (0x18 and 0x1C), which the engine zooms for its draw and puts back at its end: Log Jam's hills and grass.
+# Each sprite tells mp_hud_sprite_list the frame's display list it draws into (its start at 0x800D1FF8, its size in
+# commands at 0x800D5306, the frame's number at 0x800D20AC), where the engine puts the vertices of the joins it draws
+# between the strips of a sprite drawn in triangles: Log Jam's hills and grass, with no line at each strip (#466).
+# A sprite outside the zoom of a scene the engine zooms in pieces (recomp_hud_scene_pieces) goes to
+# mp_hud_sprite_piece_float with its y (the float at 0x8), which the engine moves down with the piece grown to the whole
+# screen and puts back at its end: Picking Panic's winners' names and WON!, which stay on the winners (#477).
+# Story Mode's Stamp Card, in the opening (omovl 0x7A) and the scenes that stamp it (0x6B to 0x6F), goes to
+# mp_hud_sprite_held: a sprite 320 by 240, the card short of its edges, that the engine took for a picture of the
+# screen's size, and it is kept at 4:3 as the stamps put on it are. Zoomed with the scene, the opening cut WIT,
+# STRENGTH, MISCHIEF and COURAGE off at the window's top and bottom, the stamps off their slots; stretched over a
+# window of a scene not zoomed, its round slots were ovals (#485). The castle behind those scenes is a sprite 320 by
+# 240 too, zoomed with their 3D: it has bit 0x4000 of its flags at 0x24 set, the card not.
+[[patches.hook]]
+func = "func_800579E4_main"
+before_vram = 0x800579E4
+text = "{ void mpu_vm_picture_at(uint8_t*, recomp_context*, int, gpr, gpr); mpu_vm_picture_at(rdram, ctx, 1, ctx->r4, ctx->r5); void mp_hud_sprite_width(uint8_t*, float); void mp_hud_sprite_at(uint8_t*, float, float); void mp_hud_sprite_start(uint8_t*, gpr, gpr); gpr s = ctx->r5; gpr data = (gpr)(int32_t)MEM_W(0x84, s); float height = 0.0f; if (data != 0) { gpr frame = (gpr)(int32_t)MEM_W(0x0, data) + MEM_H(0x90, s) * 12; union { uint32_t u; float f; } scale; scale.u = (uint32_t)MEM_W(0x18, s); mp_hud_sprite_width(rdram, MEM_HU(0x4, frame) * scale.f); void mp_hud_sprite_scale(uint8_t*, float); int mpu_vm_sprites(uint8_t*, recomp_context*, gpr); const int mpu_vm_own = mpu_vm_sprites(rdram, ctx, s); if (mpu_vm_own == 0) mp_hud_sprite_scale(rdram, scale.f); void mp_hud_sprite_height(uint8_t*, float); union { uint32_t u; float f; } scale_y; scale_y.u = (uint32_t)MEM_W(0x1C, s); height = MEM_HU(0x6, frame) * scale_y.f; if (mpu_vm_own != 2) mp_hud_sprite_height(rdram, height); { int32_t held_ov = (int32_t)MEM_W(0, (gpr)(int32_t)0x800CE200); if ((((held_ov >= 0x6B) && (held_ov <= 0x6F)) || (held_ov == 0x7A)) && (MEM_HU(0x4, frame) == 320) && (MEM_HU(0x6, frame) == 240) && (((uint32_t)MEM_W(0x24, s) & 0x4000) == 0)) { void mp_hud_sprite_held(uint8_t*, int32_t); mp_hud_sprite_held(rdram, 1); } } } union { uint32_t u; float f; } x, y; x.u = (uint32_t)MEM_W(0x4, s); y.u = (uint32_t)MEM_W(0x8, s); int mpu_vm_hud_own(void); if (!mpu_vm_hud_own()) mp_hud_sprite_at(rdram, x.f, y.f); if (((int32_t)MEM_W(0, (gpr)(int32_t)0x800CE200) == 0x78) || ((int32_t)MEM_W(0, (gpr)(int32_t)0x800CE200) == 0x21) || ((int32_t)MEM_W(0, (gpr)(int32_t)0x800CE200) == 0x1F) || ((int32_t)MEM_W(0, (gpr)(int32_t)0x800CE200) == 0x1C) || ((int32_t)MEM_W(0, (gpr)(int32_t)0x800CE200) == 0x12)) { void mp_hud_sprite_unpair_moved(uint8_t*); mp_hud_sprite_unpair_moved(rdram); } if (((int32_t)MEM_W(0, (gpr)(int32_t)0x800CE200) == 0x1F) && (data != 0) && !((MEM_HU(0x4, (gpr)(int32_t)MEM_W(0x0, data) + MEM_H(0x90, s) * 12) == 60) && (MEM_HU(0x6, (gpr)(int32_t)MEM_W(0x0, data) + MEM_H(0x90, s) * 12) == 30))) { void mp_hud_rescaled_start(uint8_t*, gpr, uint32_t); mp_hud_rescaled_start(rdram, ctx->r4, (uint32_t)s); } void mp_parasol_sky_start(uint8_t*, gpr, gpr); mp_parasol_sky_start(rdram, ctx->r4, ctx->r5); void mp_popgun_house_start(uint8_t*, gpr, gpr); mp_popgun_house_start(rdram, ctx->r4, ctx->r5); void mp_fowl_sky_start(uint8_t*, gpr, gpr); mp_fowl_sky_start(rdram, ctx->r4, ctx->r5); void mp_bowser_toss_sky_start(uint8_t*, gpr, gpr); mp_bowser_toss_sky_start(rdram, ctx->r4, ctx->r5); { int32_t ov = (int32_t)MEM_W(0, (gpr)(int32_t)0x800CE200); if ((ov == 0x07) || (ov == 0x1E) || ((ov == 0x43) && (y.f > 150.0f)) || (((ov == 0x4F) || (ov == 0x62)) && (data != 0) && (MEM_HU(0x4, (gpr)(int32_t)MEM_W(0x0, data) + MEM_H(0x90, s) * 12) == 80) && (MEM_HU(0x6, (gpr)(int32_t)MEM_W(0x0, data) + MEM_H(0x90, s) * 12) == 120))) { void mp_hud_sprite_behind(uint8_t*, int32_t); mp_hud_sprite_behind(rdram, 1); } if (ov == 0x12) { void mp_etch_outline(uint8_t*, gpr); mp_etch_outline(rdram, s); } if (ov == 0x1D) { void mp_messy_item(uint8_t*, gpr); mp_messy_item(rdram, s); } if (ov == 0x45) { void mpu_sweet_cake(uint8_t*, gpr); mpu_sweet_cake(rdram, s); } } void mp_hud_sprite_list(uint8_t*, gpr, int32_t, int32_t); mp_hud_sprite_list(rdram, (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800D1FF8), MEM_HU(0, (gpr)(int32_t)0x800D5306) * 8, (int32_t)MEM_W(0, (gpr)(int32_t)0x800D20AC)); mp_hud_sprite_start(rdram, ctx->r4, ctx->r5); void mp_hud_sprite_piece_float(uint8_t*, gpr); mp_hud_sprite_piece_float(rdram, s + 8); void mp_hud_sprite_reach_float(uint8_t*, gpr, gpr, int32_t); mp_hud_sprite_reach_float(rdram, ctx->r4, s + 4, ((uint32_t)MEM_W(0x24, s) & 0x40000000) == 0); void mp_hud_sprite_zoom_fields(uint8_t*, gpr, gpr, int32_t); mp_hud_sprite_zoom_fields(rdram, s + 4, s + 0x18, ((uint32_t)MEM_W(0x24, s) & 0x40000000) == 0); { int32_t lift_ov = (int32_t)MEM_W(0, (gpr)(int32_t)0x800CE200); if ((lift_ov == 0x1C) || (lift_ov == 0x78)) { void mp_hud_sprite_lift_float(uint8_t*, gpr, gpr, float, int32_t); mp_hud_sprite_lift_float(rdram, ctx->r4, s + 8, height, ((uint32_t)MEM_W(0x24, s) & 0x40000000) == 0); } } mpu_vm_picture_at(rdram, ctx, 2, ctx->r4, ctx->r5); }"
+
+# func_800579E4_main drops a sprite wholly off the screen: func_80057400(sprite) puts its four corners, x and y floats,
+# at 0x800BD810, and returns 0 (in v0 at 0x80057AA8) if none of it is inside 320 by 240. One in the window's sides past
+# 4:3 is drawn, where its corners reach between the window's edges in its x (mp_hud_sprite_left and
+# mp_hud_sprite_right, which count its x moved or not): Story Mode's setup parks its Lakitus' clouds past the screen's
+# sides, and in a widescreen picture the one on the right was not drawn at all. Bowser Toss (overlay 0x34) keeps
+# any of its sprites inside the sides of the window the game plays by (mp3_play_widening): its sky's and clouds'
+# sprites are each the screen's width, which the engine counts as pictures that never reach, and one wholly past 4:3
+# was dropped, and its copy further out (src/game/recomp_api.cpp, mp_bowser_toss_sky_end) with it (#474).
+[[patches.hook]]
+func = "func_800579E4_main"
+before_vram = 0x80057AA8
+text = "if (ctx->r2 == 0) { float mp_hud_sprite_left(uint8_t*); float mp_hud_sprite_right(uint8_t*); float left = mp_hud_sprite_left(rdram), right = mp_hud_sprite_right(rdram); if ((int32_t)MEM_W(0, (gpr)(int32_t)0x800CE200) == 0x34) { float mp3_play_widening(void); float reach = (320.0f * mp3_play_widening() - 320.0f) / 2.0f; left = (-reach < left) ? -reach : left; right = (320.0f + reach > right) ? 320.0f + reach : right; } if ((left < 0.0f) || (right > 320.0f)) { float lo_x = 1e9f, hi_x = -1e9f, lo_y = 1e9f, hi_y = -1e9f; for (int i = 0; i < 4; i++) { union { uint32_t u; float f; } cx, cy; cx.u = (uint32_t)MEM_W(i * 8, (gpr)(int32_t)0x800BD810); cy.u = (uint32_t)MEM_W(i * 8 + 4, (gpr)(int32_t)0x800BD810); lo_x = (cx.f < lo_x) ? cx.f : lo_x; hi_x = (cx.f > hi_x) ? cx.f : hi_x; lo_y = (cy.f < lo_y) ? cy.f : lo_y; hi_y = (cy.f > hi_y) ? cy.f : hi_y; } if ((hi_x >= left) && (lo_x < right) && (hi_y >= 0.0f) && (lo_y < 240.0f)) { ctx->r2 = 1; } } }"
+
+# func_800579E4_main writes the sprite's own scissor (its group's clip rectangle, from u16s at 0x204 to 0x20A of s2)
+# at s1, its display list's next command, at 0x80057B14 and 0x80057B68, and moves s1 past it at 0x80057B7C, after the
+# hooks above: mp_hud_sprite_scissor writes one of the whole window after it for a sprite reaching past 4:3 when it
+# is the screen's whole width, and s1 is moved past those too. Aligned to the window's edges, which RT64 puts at the
+# HUD's 16:9, the game's own cut Mario's Puzzle Party's large sky cloud off in a straight line at 16:9's left edge in a
+# 4096x2160 window (#295).
+[[patches.hook]]
+func = "func_800579E4_main"
+before_vram = 0x80057B6C
+text = "{ gpr mp_hud_sprite_scissor(uint8_t*, gpr); ctx->r17 = mp_hud_sprite_scissor(rdram, ctx->r17); }"
+
+[[patches.hook]]
+func = "func_800579E4_main"
+before_vram = 0x800589B8
+text = "{ void mp_hud_sprite_end(uint8_t*, gpr); mp_hud_sprite_end(rdram, ctx->r21); if ((int32_t)MEM_W(0, (gpr)(int32_t)0x800CE200) == 0x1F) { void mp_hud_rescaled_end(uint8_t*, gpr, uint32_t, uint32_t); mp_hud_rescaled_end(rdram, ctx->r21, (uint32_t)ctx->r18, (uint32_t)MEM_W(0x18, ctx->r18) ^ ((uint32_t)MEM_W(0x1C, ctx->r18) * 31u)); } void mp_parasol_sky_end(uint8_t*, gpr); mp_parasol_sky_end(rdram, ctx->r21); void mp_popgun_house_end(uint8_t*, gpr); mp_popgun_house_end(rdram, ctx->r21); void mp_fowl_sky_end(uint8_t*, gpr); mp_fowl_sky_end(rdram, ctx->r21); void mp_bowser_toss_sky_end(uint8_t*, gpr); mp_bowser_toss_sky_end(rdram, ctx->r21); void mpu_vm_picture_at(uint8_t*, recomp_context*, int, gpr, gpr); mpu_vm_picture_at(rdram, ctx, 3, ctx->r21, 0); }"
+
+# func_800589F4_main draws a sprite's strips, each a texture rectangle (gSPTextureRectangle), from float edges it takes
+# whole pixels of: its left and right (f6 and f8) before its strips, at 0x80059364, and each strip's top (f24) and
+# bottom (f24 plus its rows, s1, times the height scale, f22) as it writes the rectangle at a1, by 0x80059544.
+# mp_hud_sprite_across and mp_hud_sprite_strip put a sprite that glides (whose edges moved) at its edges' quarter
+# pixels, each edge its own: M.P.I.Q. breathes the cloud around its quiz board at 1.02 times its size give or take 0.02
+# on a sine (func_80107168_mpiq), and each of its edges held still for some 10 game frames and then jumped a whole
+# line, a stepped pulse at 120 Hz while the scene around it moved smoothly (#386).
+[[patches.hook]]
+func = "func_800589F4_main"
+before_vram = 0x80059364
+text = "{ void mp_hud_sprite_across(uint8_t*, float, float); mp_hud_sprite_across(rdram, ctx->f6.fl, ctx->f8.fl); }"
+
+[[patches.hook]]
+func = "func_800589F4_main"
+before_vram = 0x80059544
+text = "{ void mp_hud_sprite_strip(uint8_t*, gpr, float, float); mp_hud_sprite_strip(rdram, ctx->r5, ctx->f24.fl, ctx->f24.fl + (float)(int32_t)ctx->r17 * ctx->f22.fl); }"
+
+# func_8004BCE4_main(object) draws a picture behind the scene from its camera's viewport (four floats at 0x90 of the
+# camera at 0x30, left, top, right and bottom): its sprite group's (an s16 at 0x0, HuSprGrpData at 0x800CDD70) first
+# member's image (at 0x84 of it, its width and height u16s at 0x14 and 0x16), centred in the viewport at the object's
+# scale (floats at 0x4 and 0x8) and less its offsets (floats at 0x18 and 0x1C), in strips a few rows each. It cuts a
+# strip off at the screen's left and top edges in its own code, its texture coordinates moved in as far: Bobbing
+# Bow-loons' brick wall, as the minigame's opening zooms out over it, started each strip on another texel in every game
+# frame, so RT64 paired none of them with the frame before's and the wall stepped once a game frame while the towers
+# in front of it moved on every frame. mp_hud_view_picture_start moves the viewport right and down until the picture is
+# drawn whole, and aligns its rectangles back; mp_hud_view_picture_end, where it returns, puts the viewport back, and
+# the scissor it wrote from it (its eighth command, 0x38 from where it starts writing).
+# In Bobbing Bow-loons (overlay 0x3D at 0x800CE200) the wall, a pattern of bricks the screen's width, is repeated out to a
+# wide window's sides at its own size (mp_hud_view_picture_tiled): stretched over it, its bricks went as much wider.
+[[patches.hook]]
+func = "func_8004BCE4_main"
+before_vram = 0x8004BCE4
+text = "{ void mp_hud_view_picture_start(uint8_t*, gpr, gpr, float, float, float, float, int32_t); if ((int32_t)MEM_W(0, (gpr)(int32_t)0x800CE200) == 0x3D) { void mp_hud_view_picture_tiled(uint8_t*); mp_hud_view_picture_tiled(rdram); } gpr o = ctx->r4; gpr camera = (gpr)(int32_t)MEM_W(0x30, o); gpr group = (gpr)(int32_t)MEM_W((int16_t)MEM_H(0x0, o) * 4, (gpr)(int32_t)0x800CDD70); gpr image = (gpr)(int32_t)MEM_W(0x84, (gpr)(int32_t)MEM_W(0x10, group)); union { uint32_t u; float f; } v[4], scale_x, scale_y, off_x, off_y; for (int i = 0; i < 4; i++) { v[i].u = (uint32_t)MEM_W(0x90 + i * 4, camera); } scale_x.u = (uint32_t)MEM_W(0x4, o); scale_y.u = (uint32_t)MEM_W(0x8, o); off_x.u = (uint32_t)MEM_W(0x18, o); off_y.u = (uint32_t)MEM_W(0x1C, o); float l = (float)(int16_t)(int32_t)v[0].f, t = (float)(int16_t)(int32_t)v[1].f, r = (float)(int16_t)(int32_t)v[2].f, b = (float)(int16_t)(int32_t)v[3].f; float half_w = MEM_HU(0x14, image) / 2.0f * scale_x.f, half_h = MEM_HU(0x16, image) / 2.0f * scale_y.f; float x = (r - l) / 2.0f - off_x.f + l, y = (b - t) / 2.0f - off_y.f + t; mp_hud_view_picture_start(rdram, (gpr)(int32_t)0x800D1FF4, camera + 0x90, x - half_w, y - half_h, x + half_w, y + half_h, 0x38); }"
+
+[[patches.hook]]
+func = "func_8004BCE4_main"
+before_vram = 0x8004C4B0
+text = "{ void mp_hud_view_picture_end(uint8_t*, gpr); mp_hud_view_picture_end(rdram, (gpr)(int32_t)0x800D1FF4); }"
+
+# Three Door Monty (omovl 0x2B) draws the castle's wall behind its 3D doors as two 320-texel pictures of the screen's
+# width in strips four rows each, from the scene's draw callbacks func_80106B98_three_door_monty (the sky and the roofs,
+# rows 0 to 51, returning at 0x80106EBC) and func_80106868_three_door_monty (the wall, its doorways and the ground
+# under them, rows 49 to 240, returning at 0x80106B7C), each with the address of the display list's pointer in a0 (kept
+# in s3). Their rectangles reach the scissor's right edge, so RT64 stretched them over the window, while the minigame
+# is drawn at 4:3 (patches/widescreen.c's overlays_4x3) and its 3D doors, their dark openings and the players kept
+# their shape: in a wide window the Z and A doorways stood out past the doors and players in them, only B's, in the
+# middle, in line. mp_hud_wide_strips_picture_start keeps a 4:3 scene's picture 4:3 (G_EX_ASPECT_ADJUST).
+[[patches.hook]]
+func = "func_80106B98_three_door_monty"
+before_vram = 0x80106B98
+text = "{ void mp_hud_wide_strips_picture_start(uint8_t*, gpr, uint32_t); mp_hud_wide_strips_picture_start(rdram, ctx->r4, 0x80106B98); }"
+
+[[patches.hook]]
+func = "func_80106B98_three_door_monty"
+before_vram = 0x80106EBC
+text = "{ void mp_hud_view_picture_end(uint8_t*, gpr); mp_hud_view_picture_end(rdram, ctx->r19); }"
+
+[[patches.hook]]
+func = "func_80106868_three_door_monty"
+before_vram = 0x80106868
+text = "{ void mp_hud_wide_strips_picture_start(uint8_t*, gpr, uint32_t); mp_hud_wide_strips_picture_start(rdram, ctx->r4, 0x80106868); }"
+
+[[patches.hook]]
+func = "func_80106868_three_door_monty"
+before_vram = 0x80106B7C
+text = "{ void mp_hud_view_picture_end(uint8_t*, gpr); mp_hud_view_picture_end(rdram, ctx->r19); }"
+
+# After the sky, func_80106EDC_three_door_monty draws two pieces of the wall over it, each 8 texels by 32 (the wall
+# beside door Z's right edge, at x 99 from y 51, and beside door A's left), from the same display list's pointer in a0
+# (kept in t6), and returns at 0x801071EC, storing its last command's end (a3) to that pointer in the return's delay
+# slot. Left at 4:3's place while the wall around them was zoomed, each stood 8 texels off the wall it belongs to, a
+# black and white stroke down the wall beside the two outer doors in a wide window (#468). They are zoomed with the
+# wall, by the same two calls; the hook at the return stores that end first and takes back the end the calls leave, so
+# the delay slot stores the moved one.
+[[patches.hook]]
+func = "func_80106EDC_three_door_monty"
+before_vram = 0x80106EDC
+text = "{ void mp_hud_wide_strips_picture_start(uint8_t*, gpr, uint32_t); mp_hud_wide_strips_picture_start(rdram, ctx->r4, 0x80106EDC); }"
+
+[[patches.hook]]
+func = "func_80106EDC_three_door_monty"
+before_vram = 0x801071EC
+text = "{ MEM_W(0, ctx->r14) = (int32_t)ctx->r7; void mp_hud_view_picture_end(uint8_t*, gpr); mp_hud_view_picture_end(rdram, ctx->r14); ctx->r7 = (gpr)(int32_t)MEM_W(0, ctx->r14); }"
+
+# Snowball Summit (omovl 0x28) draws its sea and ice floes behind the mountain as two pictures 104 texels wide, at x 0
+# and at x 216, from y 66 to 176 (func_801062E0_snowball_summit, with the address of the display list's pointer in a0,
+# returning through 0x80106730 whether it draws them or not). src/game/recomp_api.cpp's mp_snowball_sea_end draws each
+# strip again outwards to the window's side, every other copy mirrored: past 4:3 a wide window showed black beside
+# them.
+[[patches.hook]]
+func = "func_801062E0_snowball_summit"
+before_vram = 0x801062E0
+text = "{ void mp_snowball_sea_start(uint8_t*, gpr); mp_snowball_sea_start(rdram, ctx->r4); }"
+
+[[patches.hook]]
+func = "func_801062E0_snowball_summit"
+before_vram = 0x80106730
+text = "{ void mp_snowball_sea_end(uint8_t*); mp_snowball_sea_end(rdram); }"
+
+# Pump Pump Away (omovl 0x0D) fades a white picture in over the screen and out again, a tile of 64 by 48 texels drawn 5
+# across and 5 down (func_8010749C_pump_pump_away, the display list's next command in a2, stored back at 0x80107738):
+# src/game/recomp_api.cpp's mp_pump_flash_sides draws the tile on to the window's sides. Past 4:3 a wide window showed
+# the scene unfaded beside it.
+[[patches.hook]]
+func = "func_8010749C_pump_pump_away"
+before_vram = 0x80107738
+text = "{ gpr mp_pump_flash_sides(uint8_t*, gpr); ctx->r6 = mp_pump_flash_sides(rdram, ctx->r6); }"
+
+# A board's results on the star stage (omovl 0x4F, the decomp's boardresult) are zoomed from their load
+# (patches/widescreen.c's zoomed_scenes) for the curtain and the cannon, and drawn unzoomed to the window's width for
+# the cloud ceremony after them: their process, func_8010BA98_boardresult, calls func_80105BD8_boardresult (the curtain
+# and the cannon, ending in a wipe out it waits for) and then func_80109754_boardresult (the ceremony, which loads the
+# cloud sky and wipes in over it), so the picture changes while the screen is covered. The ceremony's function takes no
+# arguments, so the patch widescreen_board_ceremony, recompiled (RecompiledPatches), is called at its start.
+[[patches.hook]]
+func = "func_80109754_boardresult"
+before_vram = 0x80109754
+text = "{ void widescreen_board_ceremony(uint8_t*, recomp_context*); widescreen_board_ceremony(rdram, ctx); }"
+
+# A duel's results (omovl 0x62, the decomp's duelresult) are the same scene in an overlay of their own, zoomed so too:
+# their process, func_8010A938_duelresult, calls func_80105BD0_duelresult (the curtain and the cannon) and then
+# func_8010856C_duelresult (the ceremony, which takes no arguments either).
+[[patches.hook]]
+func = "func_8010856C_duelresult"
+before_vram = 0x8010856C
+text = "{ void widescreen_board_ceremony(uint8_t*, recomp_context*); widescreen_board_ceremony(rdram, ctx); }"
+
+# The game's last screen, its Results (omovl 0x55, the decomp's boardresult2), has a checkered backdrop of 6 tiles
+# from 4:3's left edge to past its right, black at a wide window's sides (patches/results_backdrop.c). Its process,
+# func_80108E1C_boardresult2, makes their sprite group with func_800F4528(6, 0) at 0x80108E6C: made with 16 members
+# instead (results_backdrop.c's GROUP), and after the game has placed its 6 (the loop ends before the call at
+# 0x80108F50), mp_results_backdrop_sides places the other 10 past the screen's sides, given the group (an s16 at 0xA of
+# the struct at 0x801099A0) and the tile (the first s16 of the array at its 0xC).
+[[patches.hook]]
+func = "func_80108E1C_boardresult2"
+before_vram = 0x80108E6C
+text = "ctx->r4 = 16;"
+
+[[patches.hook]]
+func = "func_80108E1C_boardresult2"
+before_vram = 0x80108F50
+text = "{ void mp_results_backdrop_sides(uint8_t*, recomp_context*); gpr b = (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x801099A0); ctx->r4 = (gpr)(int16_t)MEM_H(0xA, b); ctx->r5 = (gpr)(int16_t)MEM_H(0, (gpr)(int32_t)MEM_W(0xC, b)); mp_results_backdrop_sides(rdram, ctx); }"
+
+# Same checkered backdrop on the Duel Mode Results screen (duelresult2): func_801084F4_duelresult2 makes the
+# 6-tile sprite group at 0x8010852C (kept at 0x80108DB0) and finishes placing its 6 tiles before 0x80108610.
+[[patches.hook]]
+func = "func_801084F4_duelresult2"
+before_vram = 0x8010852C
+text = "ctx->r4 = 16;"
+
+[[patches.hook]]
+func = "func_801084F4_duelresult2"
+before_vram = 0x80108610
+text = "{ void mp_results_backdrop_sides(uint8_t*, recomp_context*); gpr b = (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x80108DB0); ctx->r4 = (gpr)(int16_t)MEM_H(0xA, b); ctx->r5 = (gpr)(int16_t)MEM_H(0, (gpr)(int32_t)MEM_W(0xC, b)); mp_results_backdrop_sides(rdram, ctx); }"
+
+# A sprite func_800579E4_main draws through a matrix of its place, its rotation and its scale (bit 30 of its word at
+# 0x24 set: the items a panel shows big at its item select, MBStatusItemSprCreate's, and one carried out of it) is two
+# triangles, which RT64's rectangle alignment doesn't move: it loads the sprite's x (a float at 0x4) into f4 at
+# 0x80058710 and takes 160 from it for the matrix's translation, so that x is moved as far as hud.cpp aligns the
+# sprite's rectangles.
+# Fowl Play (omovl 0x3A) draws its sky and hills this way too, a picture 256 by 120 (s3 holds the sprite's picture, s2
+# the sprite) in each half of the screen as a strip 512 wide from the sprite's x, the picture repeating every 256
+# across it, cut to the half by the sprite's scissor box (u16s at 0x204 to 0x20A: left, top, right, bottom). Each
+# half's x scrolls between -256 and 0 and on as its camera pans, wrapping, so the strip's span moves with it: while the
+# left half's x is near 0 (the pan near the finish eases to rest at about -12 in one run) the strip starts right of
+# the window's left edge past 4:3 and leaves a black gap there (#225), and a right half's x under -139 would end it
+# short of the window's right edge at 16:9. So the left half's strip, x past -96, is drawn 256 to the left, and the
+# right half's, x under -96, 256 to the right: the same picture, still reaching the middle at 160, and each half's
+# strip now reaching the window's side up to an aspect ratio of 2.13 (wider, mp_fowl_sky_end draws it on beside
+# itself). The right half's x came near 0 too in a run.
+[[patches.hook]]
+func = "func_800579E4_main"
+before_vram = 0x80058714
+text = "{ float mp_hud_sprite_shift(uint8_t*); if (((int32_t)MEM_W(0, (gpr)(int32_t)0x800CE200) == 0x3A) && (MEM_HU(0x4, ctx->r19) == 256) && (MEM_HU(0x6, ctx->r19) == 120)) { if ((MEM_HU(0x208, ctx->r18) <= 160) && (ctx->f4.fl > -96.0f)) { ctx->f4.fl -= 256.0f; } else if ((MEM_HU(0x204, ctx->r18) >= 160) && (ctx->f4.fl < -96.0f)) { ctx->f4.fl += 256.0f; } } ctx->f4.fl += mp_hud_sprite_shift(rdram); }"
+
+# The minigame roulette's list (MBMgCallListExec_000F295C, its object in s2, the list's state in its work[0] at 0x4C and
+# the row its cursor is on in work[1] at 0x50, a timer before the spin, state 1) steps its hand (the group at
+# 0x80102C12) and the green highlight down the names a row at a time, and wraps from the last to the first: RT64 slid
+# both between the rows in the frames between, the highlighted name's text over the next row or gone from its green
+# bar, and at the wrap up the list over the middle name. The engine's mp_hud_cursor_at unpairs each game frame the
+# cursor moves in (hud.cpp), told the row where the function returns, after the hand is placed.
+# Mario Party Ultimate: that call is now made by patches/ultimate_roulette.c, which replaces the function.
+
+# The item a player uses carried out of their panel by their character's hand (hud.cpp, mp_hud_item_at and
+# mp_hud_hand_read). MBStatusItemPosSet(player, item, x, y) moves item number item, member item + 2 of the panel's
+# group (its members' addresses from 0x10), whose place in the group is two floats at 0x48. The hand is the picture
+# of the character whose turn it is (s8 at 0x800CD067; GwPlayer, 0x38 bytes a player from 0x800D1108, has the
+# character at 0x3): DataRead(file) reads it, files 0x6A on by character, and func_80055024_main(group, member,
+# sprite, ...) next sets it as the picture of the hand's group.
+[[patches.hook]]
+func = "MBStatusItemPosSet"
+before_vram = 0x800F688C
+text = "{ void mp_hud_item_at(uint8_t*, int32_t, gpr, gpr); int32_t p = (int32_t)ctx->r4; int32_t i = (int32_t)ctx->r5; if (p >= 0 && p < 4 && i >= 0 && i < 3) { int16_t g = MEM_H(0xA, (gpr)(int32_t)0x801057E0 + p * 0x6C); gpr group = (gpr)(int32_t)MEM_W(g * 4, (gpr)(int32_t)0x800CDD70); gpr s = (gpr)(int32_t)MEM_W(0x10 + (i + 2) * 4, group); mp_hud_item_at(rdram, p, s, s + 0x48); } }"
+
+# Character Models (src/game/character_models.cpp): DataRead, DataReadTemp and DataReadNum(file, ...) read a character's
+# high detail model in place of its low or medium one, and the high one's face animation for the low one's, in a scene
+# set up with the option at High Detail. DataRead's hook then goes on with the hand above.
+[[patches.hook]]
+func = "DataRead"
+before_vram = 0x80009C10
+text = "{ uint32_t mp3_character_model_file(uint8_t*, uint32_t); ctx->r4 = (gpr)(int32_t)mp3_character_model_file(rdram, (uint32_t)ctx->r4); void mp_hud_hand_read(uint8_t*, int32_t); uint32_t file = (uint32_t)ctx->r4; int8_t p = (int8_t)MEM_B(0, (gpr)(int32_t)0x800CD067); if (file >= 0x6A && file <= 0x71 && p >= 0 && p < 4 && MEM_BU(p * 0x38 + 3, (gpr)(int32_t)0x800D1108) == file - 0x6A) mp_hud_hand_read(rdram, p); }"
+
+# Mario Party 1's and 2's minigames here: a sprite whose picture was given back (a duel's countdown has its window's, which
+# goes before it does) has none from then on. Those games read on in the memory it had been, which breaks here.
+[[patches.hook]]
+func = "func_800563A4_main"
+before_vram = 0x800563A4
+text = "{ void mpu_vm_sprite(uint8_t*, uint32_t); mpu_vm_sprite(rdram, (uint32_t)ctx->r4); }"
+
+# Character Models: a scene setting its 3D up (func_800222B0_main) has its models swapped or not by the option from
+# then, and HmfAnimCreate(model, data, 0, name), which makes a face's animation, and func_80032694_main(model, anim, 0,
+# name), which then sets it playing on the model's texture of that name, look for the high model's face texture in place
+# of the low one's.
+[[patches.hook]]
+func = "func_800222B0_main"
+before_vram = 0x800222B0
+text = "{ void mp3_character_models_setup(void); mp3_character_models_setup(); }"
+
+[[patches.hook]]
+func = "HmfAnimCreate"
+before_vram = 0x800323CC
+text = "{ gpr mp3_character_face_name(uint8_t*, gpr); ctx->r7 = mp3_character_face_name(rdram, ctx->r7); }"
+
+[[patches.hook]]
+func = "func_80032694_main"
+before_vram = 0x80032694
+text = "{ gpr mp3_character_face_name(uint8_t*, gpr); ctx->r7 = mp3_character_face_name(rdram, ctx->r7); }"
+
+[[patches.hook]]
+func = "DataReadTemp"
+before_vram = 0x80009C74
+text = "{ uint32_t mp3_character_model_file(uint8_t*, uint32_t); ctx->r4 = (gpr)(int32_t)mp3_character_model_file(rdram, (uint32_t)ctx->r4); }"
+
+[[patches.hook]]
+func = "DataReadNum"
+before_vram = 0x80009CD8
+text = "{ uint32_t mp3_character_model_file(uint8_t*, uint32_t); ctx->r4 = (gpr)(int32_t)mp3_character_model_file(rdram, (uint32_t)ctx->r4); }"
+
+[[patches.hook]]
+func = "func_80055024_main"
+before_vram = 0x80055024
+text = "{ void mp_hud_hand_group(uint8_t*, gpr); mp_hud_hand_group(rdram, (gpr)(int32_t)MEM_W((int16_t)ctx->r4 * 4, (gpr)(int32_t)0x800CDD70)); }"
+
+# A minigame's corner HUD made as sprite groups (lib/mario-party-engine/src/hud.cpp, mp_hud_side_group). Rockin'
+# Raceway's func_8010A5E4_rockin_raceway(player, ...) makes each player's portrait and carrots as one group of 7
+# (HuSprGrpCreate(7, 0), its index back in v0 at 0x8010A664) round the 4:3 corner its table at 0x80111330 gives the
+# player, x in s3: drawn at the side of the window that x is on, so the panels sit in a wide window's corners, not
+# over the scene (the bottom right one was over the standings board).
+[[patches.hook]]
+func = "func_8010A5E4_rockin_raceway"
+before_vram = 0x8010A664
+text = "{ void mp_hud_side_group(uint8_t*, gpr, int32_t, int32_t); int16_t g = (int16_t)ctx->r2; if (g >= 0) mp_hud_side_group(rdram, (gpr)(int32_t)MEM_W(g * 4, (gpr)(int32_t)0x800CDD70), 0x10, (int16_t)ctx->r19); }"
+
+# Baby Bowser Broadside's two team panels (mp_hud_side_group). The minigame makes each piece of its HUD as a sprite group
+# of one (func_8010A598_baby_bowser_broadside, HuSprGrpCreate(1, 0)) in a slot of its own table of 14, 8 bytes each at
+# the pointer at 0x80110018 (a state byte, nonzero once made, then the group's index), and puts it with
+# func_8010A738_baby_bowser_broadside(slot, x, y), which only its HUD calls: each team's box (x 70 and 250), its two
+# faces (40 and 58, 220 and 238) and its two digits (84 and 100, 264 and 280). Each is drawn at the side of the window
+# its x is on, from the function's start, so the panels sit in a wide window's top corners rather than near 4:3's
+# middle; the timer, the minigame overlay's, stays in the middle.
+[[patches.hook]]
+func = "func_8010A738_baby_bowser_broadside"
+before_vram = 0x8010A738
+text = "{ void mp_hud_side_group(uint8_t*, gpr, int32_t, int32_t); gpr slot = (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x80110018) + (int16_t)ctx->r4 * 8; if (MEM_B(0, slot) != 0) { gpr group = (gpr)(int32_t)MEM_W(MEM_BU(1, slot) * 4, (gpr)(int32_t)0x800CDD70); if (group != 0) mp_hud_side_group(rdram, group, 0x10, (int16_t)ctx->r5); } }"
+
+# Baby Bowser Bonkers' two score boxes (mp_hud_side_group). func_80109BFC_baby_bowser_bonkers(player, character) makes
+# each player's box as one sprite group of 4 (HuSprGrpCreate(4, 0), its index kept in s2): its two digits, its face
+# and the box, round x 56 for the left player and 266 for the right (in s5), y 30; each frame
+# func_80109990_baby_bowser_bonkers puts the digits again inside the group as they bounce. Each group is drawn at the
+# side of the window its x is on, from the function's end, so the boxes sit in a wide window's top corners rather
+# than inside 4:3.
+[[patches.hook]]
+func = "func_80109BFC_baby_bowser_bonkers"
+before_vram = 0x80109E68
+text = "{ void mp_hud_side_group(uint8_t*, gpr, int32_t, int32_t); int16_t g = (int16_t)ctx->r18; if (g >= 0) mp_hud_side_group(rdram, (gpr)(int32_t)MEM_W(g * 4, (gpr)(int32_t)0x800CDD70), 0x10, (int16_t)ctx->r21); }"
+
+# Parasol Plummet's coin counters, basic sprites (lib/marioparty3's esprite.c: InitEspriteSlot, the sprites 0x24 bytes
+# each at the pointer at 0x800CD1DC, each one a group of the sprite manager, its index at 0x4 and its x at 0xA). The
+# two side vines stay at x 24 and 296 so the 3D Hammer Bros. sit on them, with mp_hud_sprite_reach_float keeping their
+# outer leaves uncut past 4:3's edges. func_8010A160_parasol_plummet makes each player's face, coin, x and three digits
+# at a corner of 4:3 and puts them there (their indexes at 0x8010ACCA, 0x8010ACD4, 0x8010ACDE, four of each, and the
+# digits' at 0x8010ACA8, twelve), drawn at the window's corners (mp_hud_side_sprites) from 0x8010A430, after its last
+# player.
+
+[[patches.hook]]
+func = "func_8010A160_parasol_plummet"
+before_vram = 0x8010A430
+text = "{ void mp_hud_side_sprites(uint8_t*, gpr, int32_t, gpr, gpr, int32_t); gpr basic = (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800CD1DC); gpr groups = (gpr)(int32_t)0x800CDD70; mp_hud_side_sprites(rdram, (gpr)(int32_t)0x8010ACCA, 4, basic, groups, 0x10); mp_hud_side_sprites(rdram, (gpr)(int32_t)0x8010ACD4, 4, basic, groups, 0x10); mp_hud_side_sprites(rdram, (gpr)(int32_t)0x8010ACDE, 4, basic, groups, 0x10); mp_hud_side_sprites(rdram, (gpr)(int32_t)0x8010ACA8, 12, basic, groups, 0x10); }"
+
+# Parasol Plummet's Hammer Bros. (the Koopa Troopas of #348), five 3D models (func_801092B0_parasol_plummet) that a
+# process puts, one every 30 game frames in the first lane free, below the screen at x 30 or 290
+# (func_801090A8_parasol_plummet). Each frame func_801093D4_parasol_plummet moves one up with the scroll (y, the float
+# at 0x4 of its data, the screen's, plus the speed at 0x8010AC70, at most 4 up) and, once y is 20 or less, hides its
+# model and frees its lane (0x801095B8). Its head is at the screen's top edge there and the rest of it is on screen,
+# so it vanished whole in one frame instead of climbing off (#348). It is hidden at y -60 instead, its feet too above the
+# screen. That holds its lane at most 20 frames longer, and the process skips a turn only when all five are busy: at 4
+# a frame one lives about 80 frames, now 100, so four at most are up at once. Its throw, which fires while its
+# animation's frame is from 37 to 39 (0x80109540), is not checked once it is past where the game hid it (y was 20 or
+# less before this frame's move), so the Hammer Bros. throw as often as they did.
+[[patches.hook]]
+func = "func_801093D4_parasol_plummet"
+before_vram = 0x80109540
+text = "{ union { uint32_t u; float f; } y, speed; y.u = (uint32_t)MEM_W(0x4, ctx->r16); speed.u = (uint32_t)MEM_W(0, (gpr)(int32_t)0x8010AC70); if (y.f - speed.f <= 20.0f) ctx->f2.fl = 0.0f; }"
+
+[[patches.hook]]
+func = "func_801093D4_parasol_plummet"
+before_vram = 0x801095B8
+text = "ctx->f0.fl = -60.0f;"
+
+
+# Water Whirled's lap panels (mp_hud_side_group, mp_hud_side_sprites). func_80108DF8_water_whirled makes each player's
+# panel (s4 the player) round the 4:3 corner its two tables give it, copied to sp+0x10 and sp+0x30 (x the first word of
+# each 8): its box (InitEspriteSlot, the index back in v0 at 0x80108F90) and face (0x80109008), unkept, then three
+# sprites kept at 0x8010AC68, 0x8010AC58 and 0x8010AC78 and the group of its lap count at 0x8010AC48 (an s32 each per
+# player), and func_800E9F40_minigame puts the player's lap dots there, two basic sprites for each of the minigame's
+# count of them (a u16 at 0x800EBDFC), their indexes at the two pointers 24 bytes per player into the table at the
+# pointer at 0x800EBDF4. All are drawn at the window's corners, not over the course at 4:3's: the box and face from
+# their returns, the rest from 0x801092F8, after the dots are put.
+[[patches.hook]]
+func = "func_80108DF8_water_whirled"
+before_vram = 0x80108F90
+text = "{ void mp_hud_side_group(uint8_t*, gpr, int32_t, int32_t); int16_t id = (int16_t)ctx->r2; if (id >= 0) { int16_t g = (int16_t)MEM_H(0x4, (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800CD1DC) + id * 0x24); if (g >= 0) mp_hud_side_group(rdram, (gpr)(int32_t)MEM_W(g * 4, (gpr)(int32_t)0x800CDD70), 0x10, (int32_t)MEM_W(0x10 + (int32_t)ctx->r20 * 8, ctx->r29)); } }"
+
+[[patches.hook]]
+func = "func_80108DF8_water_whirled"
+before_vram = 0x80109008
+text = "{ void mp_hud_side_group(uint8_t*, gpr, int32_t, int32_t); int16_t id = (int16_t)ctx->r2; if (id >= 0) { int16_t g = (int16_t)MEM_H(0x4, (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800CD1DC) + id * 0x24); if (g >= 0) mp_hud_side_group(rdram, (gpr)(int32_t)MEM_W(g * 4, (gpr)(int32_t)0x800CDD70), 0x10, (int32_t)MEM_W(0x30 + (int32_t)ctx->r20 * 8, ctx->r29)); } }"
+
+[[patches.hook]]
+func = "func_80108DF8_water_whirled"
+before_vram = 0x801092F8
+text = "{ void mp_hud_side_group(uint8_t*, gpr, int32_t, int32_t); void mp_hud_side_sprites(uint8_t*, gpr, int32_t, gpr, gpr, int32_t); int32_t p = (int32_t)ctx->r20; gpr basic = (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800CD1DC); gpr groups = (gpr)(int32_t)0x800CDD70; int16_t g = (int16_t)MEM_W(p * 4, (gpr)(int32_t)0x8010AC48); if (g >= 0) mp_hud_side_group(rdram, (gpr)(int32_t)MEM_W(g * 4, groups), 0x10, (int32_t)MEM_W(0x30 + p * 8, ctx->r29)); mp_hud_side_sprites(rdram, (gpr)(int32_t)(0x8010AC5A + p * 4), 1, basic, groups, 0x10); mp_hud_side_sprites(rdram, (gpr)(int32_t)(0x8010AC6A + p * 4), 1, basic, groups, 0x10); mp_hud_side_sprites(rdram, (gpr)(int32_t)(0x8010AC7A + p * 4), 1, basic, groups, 0x10); gpr dots = (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800EBDF4) + p * 24; int32_t n = (int32_t)MEM_HU(0, (gpr)(int32_t)0x800EBDFC); mp_hud_side_sprites(rdram, (gpr)(int32_t)MEM_W(0, dots), n, basic, groups, 0x10); mp_hud_side_sprites(rdram, (gpr)(int32_t)MEM_W(4, dots), n, basic, groups, 0x10); }"
+
+# Dizzy Dinghies' player panel (mp_hud_side_group, mp_hud_side_sprites), made as Water Whirled's is. One player, so
+# func_80109420_dizzy_dinghies makes one: its box at x 62 (InitEspriteSlot, the index back in v0 at 0x801094BC, x the
+# word at sp+0x10), its face 10 left of the word at sp+0x18 (0x8010952C), and func_800E9F40_minigame puts its five life
+# dots at x 44 (two basic sprites each, read as Water Whirled's lap dots are). Drawn at the window's top left corner, not
+# over the river at 4:3's: the box and face from their returns, the dots from 0x801095A0, once they are put.
+[[patches.hook]]
+func = "func_80109420_dizzy_dinghies"
+before_vram = 0x801094BC
+text = "{ void mp_hud_side_group(uint8_t*, gpr, int32_t, int32_t); int16_t id = (int16_t)ctx->r2; if (id >= 0) { int16_t g = (int16_t)MEM_H(0x4, (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800CD1DC) + id * 0x24); if (g >= 0) mp_hud_side_group(rdram, (gpr)(int32_t)MEM_W(g * 4, (gpr)(int32_t)0x800CDD70), 0x10, (int32_t)MEM_W(0x10, ctx->r29)); } }"
+
+[[patches.hook]]
+func = "func_80109420_dizzy_dinghies"
+before_vram = 0x8010952C
+text = "{ void mp_hud_side_group(uint8_t*, gpr, int32_t, int32_t); int16_t id = (int16_t)ctx->r2; if (id >= 0) { int16_t g = (int16_t)MEM_H(0x4, (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800CD1DC) + id * 0x24); if (g >= 0) mp_hud_side_group(rdram, (gpr)(int32_t)MEM_W(g * 4, (gpr)(int32_t)0x800CDD70), 0x10, (int32_t)MEM_W(0x18, ctx->r29) - 10); } }"
+
+[[patches.hook]]
+func = "func_80109420_dizzy_dinghies"
+before_vram = 0x801095A0
+text = "{ void mp_hud_side_sprites(uint8_t*, gpr, int32_t, gpr, gpr, int32_t); gpr basic = (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800CD1DC); gpr groups = (gpr)(int32_t)0x800CDD70; gpr dots = (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800EBDF4); int32_t n = (int32_t)MEM_HU(0, (gpr)(int32_t)0x800EBDFC); mp_hud_side_sprites(rdram, (gpr)(int32_t)MEM_W(0, dots), n, basic, groups, 0x10); mp_hud_side_sprites(rdram, (gpr)(int32_t)MEM_W(4, dots), n, basic, groups, 0x10); }"
+
+# End of the Line's choice arrows over each player's half (lib/mario-party-engine/src/hud.cpp, mp_hud_split_group).
+# func_801082D8_end_of_the_line makes a player's four arrow sprites (InitEspriteSlot), their indexes at +0x5E..+0x64 of
+# its struct in s1, whose halfword at +0x0 is its half (0 left, 1 right): the game puts them at half * 160 plus the
+# table at 0x8010C664, a 4:3 half's x, while patches/widescreen.c widens each half to the window's side. Moved with
+# their half's middle (80 or 240), so they flank its fork sign as at 4:3; marked once they are all made (0x801087E0).
+[[patches.hook]]
+func = "func_801082D8_end_of_the_line"
+before_vram = 0x801087E0
+text = "{ void mp_hud_split_group(uint8_t*, gpr, int32_t, int32_t); gpr basic = (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800CD1DC); int32_t middle = (int32_t)MEM_HU(0, ctx->r17) * 160 + 80; for (int i = 0; i < 4; i++) { int16_t id = (int16_t)MEM_H(0x5E + i * 2, ctx->r17); if (id >= 0) { int16_t g = (int16_t)MEM_H(0x4, basic + id * 0x24); if (g >= 0) mp_hud_split_group(rdram, (gpr)(int32_t)MEM_W(g * 4, (gpr)(int32_t)0x800CDD70), 0x10, middle); } } }"
+
+# End of the Line's line between its two views drawn only while it is between them (patches/widescreen.c's
+# split_scenes). Once a player wins, func_8010B640_end_of_the_line slides the views' edge (a float at 0x8010C5CC) 4
+# pixels a frame from the screen's middle to its side (0 or 320), the winner's view taking the screen, and puts a basic
+# sprite 2 pixels wide there each frame, the line between the views (its index at 0x14 of the table at s2). At the side,
+# on a TV that line was the screen's edge; in a picture wider than 4:3 it was a black column across the finish shot at
+# 4:3's edge. Once the edge is at the side, the line is not drawn (func_8000BB94_main, the sprite's display off) in a
+# picture wider than 4:3, from the function's end, where it has put the sprite and only puts its registers back after.
+# On its way there, each view's edge at x on the screen is drawn at 160 + (x - 160) times how much wider than 4:3 the
+# views are (lib/mario-party-engine/patches/camera_view.c, split_times), and the line, put at x as a 4:3 sprite, stood
+# inside the winner's view as it grew, at 16:9 and wider (96 pixels inside it at 2048x1080, 21 of 4:3's pixels):
+# its group is moved with the edge each frame, as the group over a piece whose middle is the edge (mp_hud_split_group).
+# RT64 draws a view's edge in the frames between the game's where the next game frame has it (a scissor is not slid),
+# and slid the line from one game frame's place to the next: in each frame between, the line stood inside the winner's
+# view, 4 of 609 pixels from its edge at 32:9, a dark line flickering at half the window's rate. While the edge is off
+# the middle, the line is nudged as having jumped (recomp_hud_sprite_nudge, no quarters), so RT64 pairs it with none of
+# the frame before's and draws it where the game puts it, as it does the edge.
+[[patches.hook]]
+func = "func_8010B640_end_of_the_line"
+before_vram = 0x8010BE00
+text = "{ float mp3_play_widening(void); void mp_hud_split_group(uint8_t*, gpr, int32_t, int32_t); void recomp_hud_sprite_nudge(uint8_t*, recomp_context*); union { uint32_t u; float f; } edge; edge.u = (uint32_t)MEM_W(0, (gpr)(int32_t)0x8010C5CC); int16_t id = (int16_t)MEM_H(0x14, ctx->r18); if (id >= 0) { int16_t g = (int16_t)MEM_H(0x4, (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800CD1DC) + id * 0x24); if (g >= 0) { gpr group = (gpr)(int32_t)MEM_W(g * 4, (gpr)(int32_t)0x800CDD70); mp_hud_split_group(rdram, group, 0x10, (int32_t)(edge.f + 0.5f)); if ((group != 0) && (edge.f != 160.0f) && (edge.f > 0.0f) && (edge.f < 320.0f)) { ctx->r4 = (gpr)(int32_t)MEM_W(0x10, group); ctx->r5 = 0; ctx->r6 = 1; recomp_hud_sprite_nudge(rdram, ctx); } } } if ((mp3_play_widening() > 1.01f) && ((edge.f <= 0.0f) || (edge.f >= 320.0f))) { ctx->r4 = (gpr)(int32_t)MEM_HU(0x14, ctx->r18); func_8000BB94_main(rdram, ctx); } }"
+
+# Aces High's lines between its quarters at the edges of its widened quarters (patches/widescreen.c's split_scenes).
+# Once a player wins, func_8010D1D8_aces_high moves the point where the quarters meet (two floats, x and y, at
+# 0x8010DCB4) 2.5 pixels a frame from the screen's middle towards the far corner of the winner's (x 319 or 1, y 239 or
+# 1), sets the four cameras' scissors and viewports about it (each quarter's edge a pixel short of it), and puts the
+# line down the screen, a basic sprite (its index at 0x8010DE94), at its x each frame. In a picture wider than 4:3 each
+# quarter's edge at x is drawn at 160 + (x - 160) times how much wider than 4:3 the quarters are (the engine's
+# patches/camera_view.c, split_times), and the line, a 4:3 sprite at x, stood inside the winner's quarter as it grew,
+# its sky going on past the line to a strip of the clear colour before the next quarter (#383), and stopped at 4:3's
+# edge in the winner's shot, a black line across its sky. Its group is moved with the point each frame, as the group
+# over a piece whose middle is the point (mp_hud_split_group), and once the point is at the screen's side the line is
+# not drawn (func_8000BB94_main, the sprite's display off) in a picture wider than 4:3, from the frame the winner's
+# view, its edge a pixel short of the point and cut to a whole pixel, is widened to the window's sides (split_edges),
+# and so is the line across the screen once the point is at its top or bottom, the view taken to the screen's top and
+# bottom (split_rows): on a TV those lines were the screen's edges, in its overscan, and in a wide window they were left
+# along an edge of the winner's shot. While the point moves, both lines (the one across the screen too, its index at
+# 0x8010DE92) are nudged as having jumped (recomp_hud_sprite_nudge, no quarters), so RT64 draws them where the game puts
+# them, as it does the quarters' edges, rather than slid inside a quarter in the frames between the game's. From after
+# the line down the screen is put (0x8010D660).
+[[patches.hook]]
+func = "func_8010D1D8_aces_high"
+before_vram = 0x8010D660
+text = "{ float mp3_play_widening(void); void mp_hud_split_group(uint8_t*, gpr, int32_t, int32_t); void recomp_hud_sprite_nudge(uint8_t*, recomp_context*); union { uint32_t u; float f; } x, y; x.u = (uint32_t)MEM_W(0, (gpr)(int32_t)0x8010DCB4); y.u = (uint32_t)MEM_W(4, (gpr)(int32_t)0x8010DCB4); int moved = (x.f != 160.0f) || (y.f != 120.0f); gpr basic = (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800CD1DC); for (int i = 0; i < 2; i++) { int16_t id = (int16_t)MEM_H(i * 2, (gpr)(int32_t)0x8010DE92); if (id < 0) continue; int16_t g = (int16_t)MEM_H(0x4, basic + id * 0x24); if (g < 0) continue; gpr group = (gpr)(int32_t)MEM_W(g * 4, (gpr)(int32_t)0x800CDD70); if (group == 0) continue; if (i == 1) { mp_hud_split_group(rdram, group, 0x10, (int32_t)x.f); } if (moved) { ctx->r4 = (gpr)(int32_t)MEM_W(0x10, group); ctx->r5 = 0; ctx->r6 = 1; recomp_hud_sprite_nudge(rdram, ctx); } if ((mp3_play_widening() > 1.01f) && ((i == 1) ? ((x.f < 2.0f) || (x.f >= 319.0f)) : ((y.f < 2.0f) || (y.f >= 239.0f)))) { ctx->r4 = (gpr)(uint16_t)id; func_8000BB94_main(rdram, ctx); } } }"
+
+# Aces High's HUD at the window's sides (mp_hud_side_sprites) and over its quarters (mp_hud_split_group).
+# func_801062DC_aces_high sets up each player (its data in s1, the player's index, which quarter is theirs, a u16 at
+# 0x2: even ones left, odd ones right, 0 and 1 on top): two hearts (basic sprites, their indexes at 0x28 and 0x2A) at
+# x 28 or 292 from the table at 0x8010DC50 and the box of the item they hold (its index at 0x30) at x 32 or 288 from
+# the one at 0x8010DC70, at the screen's sides, and the "!" that warns of a shot coming (its index at 0x2E), which
+# func_8010D6D4_aces_high puts each frame where the 3D shows the shot, inside the player's quarter. In a picture wider
+# than 4:3 the hearts and box were left at 4:3's sides, over the quarters' 3D, and are drawn at the window's, as far in
+# as they were from 4:3's (#413); the "!", over a quarter whose middle is at x 80 or 240, moves as far as that middle
+# does, so it stays over the 3D it points at. From after the box is put (0x8010675C).
+[[patches.hook]]
+func = "func_801062DC_aces_high"
+before_vram = 0x8010675C
+text = "{ void mp_hud_side_sprites(uint8_t*, gpr, int32_t, gpr, gpr, int32_t); void mp_hud_split_group(uint8_t*, gpr, int32_t, int32_t); gpr basic = (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800CD1DC); gpr groups = (gpr)(int32_t)0x800CDD70; mp_hud_side_sprites(rdram, ctx->r17 + 0x28, 2, basic, groups, 0x10); mp_hud_side_sprites(rdram, ctx->r17 + 0x30, 1, basic, groups, 0x10); int16_t id = (int16_t)MEM_H(0x2E, ctx->r17); if (id >= 0) { int16_t g = (int16_t)MEM_H(0x4, basic + id * 0x24); if (g >= 0) { gpr group = (gpr)(int32_t)MEM_W(g * 4, groups); mp_hud_split_group(rdram, group, 0x10, (MEM_HU(0x2, ctx->r17) & 1) ? 240 : 80); } } }"
+
+# Vine With Me's zoom on its winner drawn smoothly in the frames between the game's (lib/mario-party-engine/src/hud.cpp,
+# mp_hud_uncut_start and mp_hud_uncut_end). As the minigame ends it zooms in on the winner, its scale (a float at
+# 0x80115604) going from 1.0 to 2.375 over 30 game frames, and draws its scene as texture rectangles in its own code
+# through gMainGfxPos (0x800D1FF4): func_801087BC_vine_with_me its backgrounds and vines, func_8010ADB0_vine_with_me
+# the checkered band between the halves, the leaves and the heads. Those that reach past the screen's left or top edge
+# it cuts there, another texel at the cut edge every game frame, and RT64 paired the rest with the frame before's and
+# drew them between the two sizes in the frames between the game's, and those at the new one: the band broke into
+# pieces with a step between them and a dark line down it, and kept unpaired whole, the zoom stepped at the game's
+# frame rate. Each function's span of the list has its cut rectangles drawn uncut, so all of them pair and grow
+# together: a hook at its start, and one at its one return.
+# func_8010ADB0_vine_with_me loads its leaves' second strip from row 15 to 30 and draws it to row 27.5: above 320x240
+# RT64 filtered the strip's last line with the rows past it, a dashed green line across the canopy and the background
+# behind it in both halves. Its span also has each strip's tile cut to the last row its rectangles reach
+# (mp_hud_spanned_start and mp_hud_spanned_end), from the same two hooks.
+# Both functions draw both halves, the lower from row 121, and the canopy, olive layer and far trees of each half are
+# rows of strips 150 pixels wide from the same few textures: as a player fell in a piranha plant's pit one half
+# scrolled while the other held, and RT64 paired look-alikes of both halves by a move of about a strip's width, so in
+# the frames between whole columns slid most of their width, the dark behind them showing. mp_hud_uncut_split, from
+# the start hooks, draws the lower half's strips with their tiles' other mirror bit, which draws the same, so RT64
+# pairs each half's only with its own.
+# In a wide window at 2D Backgrounds' Zoom to Fill both spans are zoomed with the scene's 3D (patches/widescreen.c's
+# zoomed_scenes) by mp_hud_zoomed_picture_start and mp_hud_zoomed_picture_end, from the same hooks, outside the uncut
+# span. At Original, or in a scene not zoomed, the two do nothing.
+[[patches.hook]]
+func = "func_801087BC_vine_with_me"
+before_vram = 0x801087BC
+text = "{ void mp_hud_zoomed_picture_start(uint8_t*, gpr); mp_hud_zoomed_picture_start(rdram, (gpr)(int32_t)0x800D1FF4); void mp_hud_uncut_split(uint8_t*, uint32_t, int32_t); mp_hud_uncut_split(rdram, 0x801087BC, 121); void mp_hud_uncut_start(uint8_t*, gpr, uint32_t); mp_hud_uncut_start(rdram, (gpr)(int32_t)0x800D1FF4, 0x801087BC); }"
+
+[[patches.hook]]
+func = "func_801087BC_vine_with_me"
+before_vram = 0x8010ADA8
+text = "{ void mp_hud_uncut_end(uint8_t*, gpr, uint32_t); mp_hud_uncut_end(rdram, (gpr)(int32_t)0x800D1FF4, 0x801087BC); void mp_hud_zoomed_picture_end(uint8_t*, gpr); mp_hud_zoomed_picture_end(rdram, (gpr)(int32_t)0x800D1FF4); }"
+
+[[patches.hook]]
+func = "func_8010ADB0_vine_with_me"
+before_vram = 0x8010ADB0
+text = "{ void mp_hud_zoomed_picture_start(uint8_t*, gpr); mp_hud_zoomed_picture_start(rdram, (gpr)(int32_t)0x800D1FF4); void mp_hud_uncut_split(uint8_t*, uint32_t, int32_t); mp_hud_uncut_split(rdram, 0x8010ADB0, 121); void mp_hud_uncut_start(uint8_t*, gpr, uint32_t); void mp_hud_spanned_start(uint8_t*, gpr); mp_hud_uncut_start(rdram, (gpr)(int32_t)0x800D1FF4, 0x8010ADB0); mp_hud_spanned_start(rdram, (gpr)(int32_t)0x800D1FF4); }"
+
+[[patches.hook]]
+func = "func_8010ADB0_vine_with_me"
+before_vram = 0x8010CEA0
+text = "{ void mp_hud_uncut_end(uint8_t*, gpr, uint32_t); void mp_hud_spanned_end(uint8_t*); mp_hud_spanned_end(rdram); mp_hud_uncut_end(rdram, (gpr)(int32_t)0x800D1FF4, 0x8010ADB0); void mp_hud_zoomed_picture_end(uint8_t*, gpr); mp_hud_zoomed_picture_end(rdram, (gpr)(int32_t)0x800D1FF4); }"
+
+# Toadstool Titan's zoom on its winner drawn where the game puts it, as Vine With Me's is above. Its room is a picture,
+# not 3D: func_8010AD8C_toadstool_titan(left, top, right, bottom) draws the part of it inside that rectangle of the
+# screen across the whole screen, as texture rectangles through gMainGfxPos (0x800D1FF4), and its caller passes the
+# four floats at 0x8010EDA4 (left, top, right, bottom), truncated. As the minigame ends that rectangle closes in on the
+# winner, its size changing every game frame. RT64 paired one of the picture's rectangles with the frame before's and
+# drew it between the two sizes in the frames between the game's, and the rest at the new one, so a black line ran
+# down beside the winner's name, a black line across meeting it, and the pipes and bricks stood apart across them.
+# The function's span of the list is unpaired from the frame before while the rectangle's size, its width and height as
+# the caller truncates them, changes: a hook at its start, and one at its one return.
+# In a wide window at 2D Backgrounds' Zoom to Fill the room is zoomed with the scene (patches/widescreen.c's
+# zoomed_scenes) by mp_hud_zoomed_picture_start and mp_hud_zoomed_picture_end, after the unpairing, as the 3D is.
+[[patches.hook]]
+func = "func_8010AD8C_toadstool_titan"
+before_vram = 0x8010AD8C
+text = "{ void mp_hud_rescaled_start(uint8_t*, gpr, uint32_t); mp_hud_rescaled_start(rdram, (gpr)(int32_t)0x800D1FF4, 0x8010AD8C); void mp_hud_zoomed_picture_start(uint8_t*, gpr); mp_hud_zoomed_picture_start(rdram, (gpr)(int32_t)0x800D1FF4); }"
+
+[[patches.hook]]
+func = "func_8010AD8C_toadstool_titan"
+before_vram = 0x8010B4CC
+text = "{ void mp_hud_rescaled_end(uint8_t*, gpr, uint32_t, uint32_t); union { uint32_t u; float f; } v[4]; for (int i = 0; i < 4; i++) { v[i].u = (uint32_t)MEM_W(i * 4, (gpr)(int32_t)0x8010EDA4); } uint32_t w = (uint32_t)((int32_t)v[2].f - (int32_t)v[0].f), h = (uint32_t)((int32_t)v[3].f - (int32_t)v[1].f); mp_hud_rescaled_end(rdram, (gpr)(int32_t)0x800D1FF4, 0x8010AD8C, (w << 16) | (h & 0xFFFF)); void mp_hud_zoomed_picture_end(uint8_t*, gpr); mp_hud_zoomed_picture_end(rdram, (gpr)(int32_t)0x800D1FF4); }"
+
+# Picking Panic's halves drawn uncut as they move (lib/mario-party-engine/src/hud.cpp, mp_hud_uncut_start,
+# mp_hud_uncut_end and mp_hud_uncut_split), as Vine With Me's are above. The minigame draws each team's half as texture
+# rectangles in its own code through gMainGfxPos (0x800D1FF4): func_80107A48_picking_panic the halves' scenes (sky,
+# clouds, canopy, trees), func_80109C00_picking_panic the band between them and what is drawn over them, both placing
+# them by a float at 0x8010EF78 (times 240: where the halves meet), which moves as the winners' half grows to the whole
+# screen at the end. At the start the camera pulls back from the halves the same way, by scaling them: floats at
+# 0x8010EEF4 and 0x8010EFC4 go from 2.5 to 1.0 over a second while the split stays put. The game cuts the rectangles
+# that reach past the screen's left and top edges at them, and RT64 pairs a rectangle at another scale only with one of
+# the same texels at its corners, so those went unpaired while the rest were drawn between the game's frames: the
+# winners' half showed a thin black line down its sky and canopy with a step beside it, and the canopy shook. Both spans
+# were then kept unpaired whole while the split or either scale changed, and stepped at the game's frame rate, the trees
+# at the edges most of all (n64hub/mario-party-3-recomp#387). Uncut, each rectangle pairs with itself. Each half is cut
+# by its own scissor, the lower one's top a row under the split (its scene drawn from above it), and each span's lower
+# piece is told from the upper by the split's row, so the halves' look-alike strips pair only within their own half.
+# func_80107A48_picking_panic's span also has each tile cut to the last column and row its rectangles reach
+# (mp_hud_spanned_start and mp_hud_spanned_end), from the same two hooks: it loads texels past a picture's edge, and
+# with Texture Filtering at Original a high resolution filtered one into a thin line down the bushes at the left of
+# the winners' screen. Its sky and canopy strips, each loaded a texel into the next, are joins and are left whole.
+# In a wide window at 2D Backgrounds' Zoom to Fill both spans are zoomed with the scene's 3D (patches/widescreen.c's
+# zoomed_scenes) by mp_hud_zoomed_picture_start and mp_hud_zoomed_picture_end, from the same hooks, as Vine With Me's
+# are; the fruit counters func_80109C00_picking_panic draws are left out of the zoom (below).
+[[patches.hook]]
+func = "func_80107A48_picking_panic"
+before_vram = 0x80107A48
+text = "{ void mp_hud_zoomed_picture_start(uint8_t*, gpr); mp_hud_zoomed_picture_start(rdram, (gpr)(int32_t)0x800D1FF4); union { uint32_t u; float f; } split; split.u = (uint32_t)MEM_W(0, (gpr)(int32_t)0x8010EF78); void mp_hud_uncut_split(uint8_t*, uint32_t, int32_t); mp_hud_uncut_split(rdram, 0x80107A48, (int32_t)(split.f * 240.0f)); void mp_hud_uncut_start(uint8_t*, gpr, uint32_t); void mp_hud_spanned_start(uint8_t*, gpr); mp_hud_uncut_start(rdram, (gpr)(int32_t)0x800D1FF4, 0x80107A48); mp_hud_spanned_start(rdram, (gpr)(int32_t)0x800D1FF4); }"
+
+[[patches.hook]]
+func = "func_80107A48_picking_panic"
+before_vram = 0x80109BF8
+text = "{ void mp_hud_uncut_end(uint8_t*, gpr, uint32_t); void mp_hud_spanned_end(uint8_t*); mp_hud_spanned_end(rdram); mp_hud_uncut_end(rdram, (gpr)(int32_t)0x800D1FF4, 0x80107A48); void mp_hud_zoomed_picture_end(uint8_t*, gpr); mp_hud_zoomed_picture_end(rdram, (gpr)(int32_t)0x800D1FF4); }"
+
+# func_80105B88_messy_memory(gfx) draws the bars between the four quarters of Messy Memory's split screen as texture
+# rectangles in its own code, through the display list pointer at gfx ($s5 at its one return). They are zoomed with
+# the room (mp_hud_zoomed_picture_start and mp_hud_zoomed_picture_end), as the gloves below are: left at 4:3's size,
+# they no longer met the zoomed quarters' edges, and a dashed blue line ran along them once the preview in the middle
+# had gone, 5 seconds in (#500). The function sets its cycle type, texture LUT and perspective but not its texture
+# filter, so the bars took the preview's point filtering while it was drawn and bilinear after it: at 5 seconds they
+# moved half a texel and their edges went soft, with Texture Filtering at Original. The start hook sets point
+# filtering first (gDPSetTextureFilter(G_TF_POINT): F3DEX2's 0xE3001201, 0), as they were drawn until then.
+[[patches.hook]]
+func = "func_80105B88_messy_memory"
+before_vram = 0x80105B88
+text = "{ gpr dl = (gpr)(int32_t)MEM_W(0, ctx->r4); MEM_W(0, dl) = 0xE3001201; MEM_W(4, dl) = 0x00000000; MEM_W(0, ctx->r4) = (int32_t)(dl + 8); void mp_hud_zoomed_picture_start(uint8_t*, gpr); mp_hud_zoomed_picture_start(rdram, ctx->r4); }"
+
+[[patches.hook]]
+func = "func_80105B88_messy_memory"
+before_vram = 0x801060C0
+text = "{ void mp_hud_zoomed_picture_end(uint8_t*, gpr); mp_hud_zoomed_picture_end(rdram, ctx->r21); }"
+
+# func_80106800_messy_memory(gfx) draws the four players' glove cursors as texture rectangles in its own code, through
+# the display list pointer at gfx: each glove a picture 32 texels square, its tile sized 33 texels each way (0 to 32),
+# its rectangle from its middle out 16 pixels times its scale (a float at 0x18 of its entry), cut to whole pixels, at
+# a step of 1024 over that scale. The console never reaches texel 32, but as FINISH shrinks the gloves their
+# rectangles reached into it at their far edges, and above 320x240 RT64 sampled it: the next row's first texel down
+# each glove's right edge and whatever TMEM held under it, a thin dashed line beside and a fainter one below each
+# glove (#409). Its span has each tile cut to the texel its rectangles' last pixel samples (mp_hud_spanned_start and
+# mp_hud_spanned_end), from a hook at its start and one at its one return. Its scene is zoomed whole in a wide window
+# (patches/widescreen.c's zoomed_scenes), and the gloves are zoomed with it (mp_hud_zoomed_picture_start and
+# mp_hud_zoomed_picture_end), as are the items they grab (mp_messy_item): at 4:3's places they stood off the room's
+# shelves, nearer each quarter's middle, and a grab felt off (#479).
+[[patches.hook]]
+func = "func_80106800_messy_memory"
+before_vram = 0x80106800
+text = "{ void mp_hud_zoomed_picture_start(uint8_t*, gpr); mp_hud_zoomed_picture_start(rdram, ctx->r4); void mp_hud_spanned_start(uint8_t*, gpr); mp_hud_spanned_start(rdram, ctx->r4); }"
+
+[[patches.hook]]
+func = "func_80106800_messy_memory"
+before_vram = 0x80106C28
+text = "{ void mp_hud_spanned_end(uint8_t*); mp_hud_spanned_end(rdram); void mp_hud_zoomed_picture_end(uint8_t*, gpr); mp_hud_zoomed_picture_end(rdram, ctx->r7); }"
+
+[[patches.hook]]
+func = "func_80109C00_picking_panic"
+before_vram = 0x80109C00
+text = "{ void mp_hud_zoomed_picture_start(uint8_t*, gpr); mp_hud_zoomed_picture_start(rdram, (gpr)(int32_t)0x800D1FF4); union { uint32_t u; float f; } split; split.u = (uint32_t)MEM_W(0, (gpr)(int32_t)0x8010EF78); void mp_hud_uncut_split(uint8_t*, uint32_t, int32_t); mp_hud_uncut_split(rdram, 0x80109C00, (int32_t)(split.f * 240.0f)); void mp_hud_uncut_start(uint8_t*, gpr, uint32_t); mp_hud_uncut_start(rdram, (gpr)(int32_t)0x800D1FF4, 0x80109C00); }"
+
+[[patches.hook]]
+func = "func_80109C00_picking_panic"
+before_vram = 0x8010B114
+text = "{ void mp_hud_uncut_end(uint8_t*, gpr, uint32_t); mp_hud_uncut_end(rdram, (gpr)(int32_t)0x800D1FF4, 0x80109C00); void mp_hud_zoomed_picture_end(uint8_t*, gpr); mp_hud_zoomed_picture_end(rdram, (gpr)(int32_t)0x800D1FF4); }"
+
+# Chance Time's machine drawn without lines as it drops in (lib/mario-party-engine/src/hud.cpp, mp_hud_loaded_start
+# and mp_hud_loaded_end). func_8010C994_chancetime(gfx) draws it through the display list's pointer at gfx (a0), 172
+# pixels wide in strips of 4 rows of 8-bit colour indices, and sizes each strip's tile a row taller than it loads: in
+# the frames between the game's, RT64 filtered each strip's last line with that row, leftover TMEM, and a magenta line
+# ran across the machine at every strip. Its span of the list has each tile cut to what it loaded: a hook at its start,
+# and one at its one return.
+[[patches.hook]]
+func = "func_8010C994_chancetime"
+before_vram = 0x8010C994
+text = "{ void mp_hud_loaded_start(uint8_t*, gpr); mp_hud_loaded_start(rdram, ctx->r4); }"
+
+[[patches.hook]]
+func = "func_8010C994_chancetime"
+before_vram = 0x8010CF70
+text = "{ void mp_hud_loaded_end(uint8_t*); mp_hud_loaded_end(rdram); }"
+
+# Spotlight Swim's light over the pool without a band across it between the game's frames
+# (lib/mario-party-engine/src/hud.cpp, mp_hud_rowed_start and mp_hud_rowed_end). func_8010BA6C_spotlight_swim(gfx)
+# draws it through the display list's pointer at gfx (a0) as 60 strips 320 pixels wide and 4 lines high, each loading
+# two rows of a 160 by 120 picture and drawn from a tile sized at rows 0 and 1: RT64 told the strips apart by their
+# texels alone, and as the lights moved it paired a strip with another a few dozen lines away that had held the same
+# texels in the frame before, so in a frame between the game's a band of strips was drawn on its way from there, a
+# bright line across the pool above it and a dark one below. Its span of the list has each strip's tile sized at the
+# rows it loaded, the same texels drawn: a hook at its start, and one after it stores the pointer back (0x8010BCF4).
+[[patches.hook]]
+func = "func_8010BA6C_spotlight_swim"
+before_vram = 0x8010BA6C
+text = "{ void mp_hud_rowed_start(uint8_t*, gpr); mp_hud_rowed_start(rdram, ctx->r4); }"
+
+[[patches.hook]]
+func = "func_8010BA6C_spotlight_swim"
+before_vram = 0x8010BCF8
+text = "{ void mp_hud_rowed_end(uint8_t*); mp_hud_rowed_end(rdram); }"
+
+# A screen wipe past 4:3 (lib/mario-party-engine/src/wipe.cpp says how): the wipe module's whole-screen rectangle
+# (func_8006231C_main(gfx, alpha), out through 0x800623E8), and a shape wipe (func_800636D8_main(gfx, size, alpha), the
+# circle and Locked Out's Boo, its type 12): its size, a float in a1, made larger as it starts for a picture wider than
+# 4:3, and, with gfx in t0, its draws (from 0x8006371C, past its whole-screen rectangle for a closed shape, to its end at
+# 0x800640E0) and its rectangles around its square (from 0x80063F68, where it has set their colour, with the square's
+# left and right edges in t3 and t4). It is Mario Party 1's func_8007420C, at the same offsets.
+# This game's star grid (type 2, func_800641C8_main(gfx, progress)) draws six square rings of 32 pixels round the
+# screen's centre twice, the star mask's texture rectangles then the colour's fill rectangles, each ring's alpha higher
+# than the one inside it, the outermost the columns at 4:3's left and right edges: its rings go on past 4:3 where its
+# star pass ends (0x80064C9C, gfx in t0, the progress still in f10) and where its colour pass ends (0x8006508C). Its stripes (types 0 and 3 to 0xA, func_800651F0_main) need nothing: each band's black is
+# a fill rectangle of the screen's whole width, which reaches the window's edges as it is.
+# The effects' player is made with 16 voices, MP2's count, not MP3's 14: 18 of MP2's effects play in the last two only
+# (Handcar Havoc's wheels, Hexagon Heat's flag). MP3's own keep to its 14.
+[[patches.hook]]
+func = "func_80006A8C_main"
+before_vram = 0x80006A8C
+text = "if (MEM_W(0x54, ctx->r4) == 14) MEM_W(0x54, ctx->r4) = 16;"
+
+[[patches.hook]]
+func = "func_800072A4_main"
+before_vram = 0x80007364
+text = "if ((int32_t)ctx->r19 < 2000) ctx->r10 &= 0x3FFF;"
+
+# A voice's next 184 samples: MP1's and MP2's sounds fade as their own games' players do it (ultimate_vm.cpp, mpu_env_step).
+[[patches.hook]]
+func = "func_8006AA6C_main"
+before_vram = 0x8006AA6C
+text = "{ void mpu_env_step(uint8_t*, gpr, int32_t); mpu_env_step(rdram, ctx->r4, (int32_t)ctx->r7); }"
+
+[[patches.hook]]
+func = "func_8006231C_main"
+before_vram = 0x8006231C
+text = "{ void mp_wipe_fill_start(uint8_t*, gpr); mp_wipe_fill_start(rdram, ctx->r4); }"
+
+[[patches.hook]]
+func = "func_8006231C_main"
+before_vram = 0x800623E8
+text = "{ void mp_wipe_fill_end(uint8_t*, gpr); mp_wipe_fill_end(rdram, ctx->r4); }"
+
+# The opening's own fade (opWipeDraw(gfx), the Millennium Star's flash of white and the opening's fades in and out),
+# a copy of the wipe module's whole-screen rectangle, drawn under the opening's camera's scissor 8 pixels inside the
+# screen: only when its alpha isn't 0, from 0x80114398 with gfx in a1, to its last word at 0x80114458.
+[[patches.hook]]
+func = "opWipeDraw"
+before_vram = 0x80114398
+text = "{ void mp_wipe_fill_start(uint8_t*, gpr); mp_wipe_fill_start(rdram, ctx->r5); }"
+
+[[patches.hook]]
+func = "opWipeDraw"
+before_vram = 0x80114458
+text = "{ void mp_wipe_fill_end(uint8_t*, gpr); mp_wipe_fill_end(rdram, ctx->r5); }"
+
+[[patches.hook]]
+func = "func_800636D8_main"
+before_vram = 0x800636D8
+text = "{ gpr mp_wipe_shape_scale(uint8_t*, gpr); ctx->r5 = mp_wipe_shape_scale(rdram, ctx->r5); }"
+
+[[patches.hook]]
+func = "func_800636D8_main"
+before_vram = 0x8006371C
+text = "{ void mp_wipe_shape_start(uint8_t*, gpr); mp_wipe_shape_start(rdram, ctx->r8); }"
+
+[[patches.hook]]
+func = "func_800636D8_main"
+before_vram = 0x80063F68
+text = "{ void mp_wipe_square_sides(uint8_t*, gpr, gpr, gpr); mp_wipe_square_sides(rdram, ctx->r8, ctx->r11, ctx->r12); }"
+
+[[patches.hook]]
+func = "func_800636D8_main"
+before_vram = 0x800640E0
+text = "{ void mp_wipe_shape_end(uint8_t*, gpr); mp_wipe_shape_end(rdram, ctx->r8); }"
+
+[[patches.hook]]
+func = "func_800641C8_main"
+before_vram = 0x80064C9C
+text = "{ void mp_wipe_star_stars(uint8_t*, gpr, gpr); mp_wipe_star_stars(rdram, ctx->r8, (gpr)(int32_t)ctx->f10.u32l); }"
+
+[[patches.hook]]
+func = "func_800641C8_main"
+before_vram = 0x8006508C
+text = "{ void mp_wipe_star_colour(uint8_t*, gpr); mp_wipe_star_colour(rdram, ctx->r8); }"
+
+# The camera's list func_8001B0B4_main writes for the models on a board, ended by its scissor's patch
+# (patches/widescreen.c): its first call of func_800127C4_main, marked for the patch (src/game/camera_list.cpp).
+[[patches.hook]]
+func = "func_8001B0B4_main"
+before_vram = 0x8001B314
+text = "{ void mp_camera_list_ends(uint8_t*); mp_camera_list_ends(rdram); }"
+
+# A 3D model's parts paired with their own between the game's frames (lib/mario-party-engine/src/model_ids.cpp says
+# how). func_8001B0B4_main walks the models for each camera (a u8 at 0x800CD6A6), s3 the slot of the one whose parts
+# func_80023404_main(data, ...) queues (from 0x8001BA74, its data in s2). func_80024DF0_main queues a part of the model
+# in s1, its place in the queue in a1, its part number in s3 and its matrix in s5 (stored at 0x44 of its place by the
+# next instruction), from 0x8002507C: the matrix tells the engine how the game dealt a rope's part numbers on along it
+# (Thwomp Pull), through mp_model_queued_matrix, which tells it nothing of slots (Mario Party 1's mp_model_queued_at
+# does; mpu_model_queued_matrix, ultimate_vm.cpp, says it so in the minigames of the other two games). func_800250D4_main
+# draws the queue:
+# each part's gSPMatrix from 0x8002558C, at s0, the list's next command (0x800D1FF4) already past it, with the part's
+# place (s1, of 0x58 bytes from the queue's start at 0x800CC0BC) and its matrix (at 0x44), then its display list through
+# func_80024814_main, back at 0x800255C0. The frame's number is at 0x800D20AC, and its display list starts at
+# 0x800D1FF8, 0x800D5306 commands long.
+[[patches.hook]]
+func = "func_8001B0B4_main"
+before_vram = 0x8001BA74
+text = "{ void mp_model_slot(uint8_t*, int32_t, int32_t, gpr); mp_model_slot(rdram, MEM_BU(0, (gpr)(int32_t)0x800CD6A6), (int32_t)ctx->r19, ctx->r18); void mpu_vm_picture_at(uint8_t*, recomp_context*, int, gpr, gpr); mpu_vm_picture_at(rdram, ctx, 0, ctx->r18, 0); }"
+
+[[patches.hook]]
+func = "func_8001B0B4_main"
+before_vram = 0x8001BA7C
+text = "{ void mp_model_slot_end(uint8_t*); mp_model_slot_end(rdram); }"
+
+[[patches.hook]]
+func = "func_80024DF0_main"
+before_vram = 0x8002507C
+text = "{ void mp_model_queued(uint8_t*, int32_t, int32_t, gpr); void mpu_model_queued_matrix(uint8_t*, int32_t, gpr); mp_model_queued(rdram, (int16_t)ctx->r5, (int16_t)ctx->r19, ctx->r17); mpu_model_queued_matrix(rdram, (int16_t)ctx->r5, ctx->r21); void mpu_model_queued_form(uint8_t*, int32_t, gpr); mpu_model_queued_form(rdram, (int16_t)ctx->r5, ctx->r17); }"
+
+[[patches.hook]]
+func = "func_800250D4_main"
+before_vram = 0x8002558C
+text = "{ gpr mp_model_push(uint8_t*, gpr, int32_t, gpr, int32_t, gpr, int32_t); gpr queue = (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800CC0BC); ctx->r16 = mp_model_push(rdram, ctx->r16, (int32_t)(ctx->r17 - queue) / 0x58, (gpr)(int32_t)MEM_W(0x44, ctx->r17), (int32_t)MEM_W(0, (gpr)(int32_t)0x800D20AC), (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800D1FF8), MEM_HU(0, (gpr)(int32_t)0x800D5306) * 8); gpr mpu_model_soft(uint8_t*, gpr, int32_t); ctx->r16 = mpu_model_soft(rdram, ctx->r16, (int32_t)(ctx->r17 - queue) / 0x58); MEM_W(0, (gpr)(int32_t)0x800D1FF4) = (int32_t)(ctx->r16 + 8); }"
+
+[[patches.hook]]
+func = "func_800250D4_main"
+before_vram = 0x800255C0
+text = "{ void mpu_model_soft_end(uint8_t*, gpr); mpu_model_soft_end(rdram, (gpr)(int32_t)0x800D1FF4); void mp_model_pop(uint8_t*, gpr); mp_model_pop(rdram, (gpr)(int32_t)0x800D1FF4); }"
+
+# A model's texture scrolled (lib/mario-party-engine's src/model_ids.cpp, mp_model_scrolled, says why):
+# func_8001E65C_main(model, u, v, width, height) moves the texture coordinates of the model in slot a0 (the same slot
+# as func_8001B0B4_main's s3) on by u and v, wrapped at the texture's width (a3) and height (at 0x10 of the stack), in
+# texels. Treadmill Grill scrolls its four belts with it (func_80109FA8_treadmill_grill, a 32x64 texture), as do Puddle
+# Paddle, Cheep Cheep Chase, Dizzy Dinghies, Baby Bowser Broadside and Baby Bowser Bonkers a model each. Without it the
+# frames between the game's drew the texture where the game frame before had it: the belts stepped once a game frame
+# while the players on them moved smoothly (issue 408).
+[[patches.hook]]
+func = "func_8001E65C_main"
+before_vram = 0x8001E65C
+text = "{ void mp_model_scrolled(uint8_t*, int32_t, int32_t, int32_t); mp_model_scrolled(rdram, (int16_t)ctx->r4, (int32_t)ctx->r7, (int32_t)MEM_W(0x10, ctx->r29)); }"
+
+# func_8001E888_main(model, u, v, width, height, part name, reset) scrolls one part of a model the same way: the part
+# named (at 0x14 of the stack, found by func_8002C834_main) has its vertices' texture coordinates set to the model's
+# own moved on by u and v, wrapped at the texture's width (a3) and height (at 0x10 of the stack). The slot is tagged
+# whole, as above: RT64 interpolates a vertex's texture coordinates, not a tile's, so the model's other parts, whose
+# coordinates stay put, are drawn as they were. Every caller slides its texture a little each frame, none flips it
+# from picture to picture: Hand Line Sinker, Coconut Conk, River Raiders, Hide and Sneak, Pump Pump Away, Aces High,
+# The Beat Goes On, Fridged Bridges, Three Door Monty, Storm Chasers' rain, Swinging with Sharks' sea, a duel board's,
+# the lamp's backdrop, the clouds after a board and after a duel, and the w03 board. Without it they stepped once a
+# game frame at high refresh rates.
+[[patches.hook]]
+func = "func_8001E888_main"
+before_vram = 0x8001E888
+text = "{ void mpu_model_scrolled(uint8_t*, recomp_context*); mpu_model_scrolled(rdram, ctx); }"
+
+# The frame's display lists twice the scene's size, so the tags above have room (lib/mario-party-engine's
+# patches/display_lists.c says why). func_800222B0_main sets the frame's graphics up for a scene: by 0x8002239C it has
+# allocated its display lists, one for each of the frames it draws ahead (their count at 0x800D1FF0), into the table at
+# 0x800D1F38, each 0x800D5306 commands long (the scene's size, from its record in the table at 0x800A1920).
+[[patches.hook]]
+func = "func_800222B0_main"
+before_vram = 0x8002239C
+text = "{ void display_lists_grow(uint8_t*, recomp_context*); ctx->r4 = (gpr)(int32_t)0x800D1F38; ctx->r5 = MEM_BU(0, (gpr)(int32_t)0x800D1FF0); ctx->r6 = (gpr)(int32_t)0x800D5306; display_lists_grow(rdram, ctx); }"
+
+# A 4:3 picture's sides black (lib/mario-party-engine/src/wipe.cpp, mp_wipe_picture_sides): func_8001B0B4_main ends
+# the frame's last display list after its wipe and its text, the list's next command in v0, with its gDPFullSync.
+[[patches.hook]]
+func = "func_8001B0B4_main"
+before_vram = 0x8001BC88
+text = "{ gpr mp_wipe_picture_sides(uint8_t*, gpr); ctx->r2 = mp_wipe_picture_sides(rdram, ctx->r2); }"
+
+# A 3D model's texture loaded no further than its own last column and row (lib/mario-party-engine/src/model_textures.cpp
+# says why). func_800260F0_main sets a textured part up as the model engine draws it, and for a part that loads only
+# the texels its vertices reach it finds them from 0x800265CC: the least and most of their s and t, in whole texels by
+# 0x800266BC, in s4 and s5 (columns) and s6 and s7 (rows), with the texture's record in s0. The RESULTS after a
+# minigame (mgresultboard) draws each rank box (1st to 4th, WON!) as two halves of a 64x48 texture, and the bottom
+# half's rows reached 48.
+[[patches.hook]]
+func = "func_800260F0_main"
+before_vram = 0x800266BC
+text = "{ void mp_model_tile_bounds(uint8_t*, gpr, gpr, gpr*, gpr, gpr*); mp_model_tile_bounds(rdram, ctx->r16, ctx->r20, &ctx->r21, ctx->r22, &ctx->r23); }"
+
+# Mario's Puzzle Party's sky clouds (omovl 0x1F, func_8010D490_marios_puzzle_party): eight emitters (a table at
+# 0x80110168) start each cloud at 4:3's edges or its middle (x -20, -10, 160 or 330) and move it in toward the middle,
+# shrinking. The large one from the left starts at x -20, a 60 by 30 picture at scale 2 mostly past 4:3's left edge,
+# so in a wide picture it showed up whole at once and slid on (#295). The x a cloud is drawn at (the float at 0xC of
+# s0, loaded into f0 at 0x8010D814 and made the sprite's at 0x8010D848) is moved out from the screen's middle by as
+# much as the picture is wider than 4:3 (src/game/netplay.cpp, mp3_play_widening: as the game plays): each
+# starts as far past the window's edge and comes in across the window, as across 4:3 on the console. At 4:3, 1: the
+# same.
+[[patches.hook]]
+func = "func_8010D490_marios_puzzle_party"
+before_vram = 0x8010D818
+text = "{ float mp3_play_widening(void); ctx->f0.fl = 160.0f + (ctx->f0.fl - 160.0f) * mp3_play_widening(); }"
+
+# Cheep Cheep Chase's course to the window's edges (src/game/netplay.cpp, mp3_play_widening):
+# each frame the minigame shows a piece of its course (wall, floor and water) only once it is within 700 of the
+# camera's target along the course (0x800D6AC4), and a prop within 1000, which ends just past 4:3's sides, so a wider
+# window showed black past them. Those reaches, and the ones behind the camera where the game hides them again, are
+# stretched by as much as the picture is wider; the water's are in patches/cheep_cheep_chase.c.
+# func_80108F78_cheep_cheep_chase, the course's pieces: 700.0 in f22.
+[[patches.hook]]
+func = "func_80108F78_cheep_cheep_chase"
+before_vram = 0x80108FE8
+text = "{ float mp3_play_widening(void); ctx->f22.fl *= mp3_play_widening(); }"
+
+# ... and hidden again once it is 1700 behind (f20, added at 0x80109044), the other side of 4:3, where the game also
+# moves the piece it hides on to the course's front (func_801091FC): that reach stretched too, so a wider window's left
+# side keeps its piece until it is past it. Set again each piece, so the stretch is never doubled.
+[[patches.hook]]
+func = "func_80108F78_cheep_cheep_chase"
+before_vram = 0x80109044
+text = "{ float mp3_play_widening(void); ctx->f20.fl = 1700.0f * mp3_play_widening(); }"
+
+# func_801090E0_cheep_cheep_chase, its last piece: 700.0 in f2.
+[[patches.hook]]
+func = "func_801090E0_cheep_cheep_chase"
+before_vram = 0x80109140
+text = "{ float mp3_play_widening(void); ctx->f2.fl *= mp3_play_widening(); }"
+
+# func_80106AA0_cheep_cheep_chase, its props: 1000.0 in f2.
+[[patches.hook]]
+func = "func_80106AA0_cheep_cheep_chase"
+before_vram = 0x80106D68
+text = "{ float mp3_play_widening(void); ctx->f2.fl *= mp3_play_widening(); }"
+
+# func_801067B0_cheep_cheep_chase, the braziers on the walkway: each shown once it is within 800 ahead of the camera's
+# target (a double in f2, loaded each brazier) and hidden 700 behind it (in f4), where the game moves it 3000 on.
+[[patches.hook]]
+func = "func_801067B0_cheep_cheep_chase"
+before_vram = 0x80106818
+text = "{ float mp3_play_widening(void); ctx->f2.d *= (double)mp3_play_widening(); }"
+
+[[patches.hook]]
+func = "func_801067B0_cheep_cheep_chase"
+before_vram = 0x80106854
+text = "{ float mp3_play_widening(void); ctx->f4.d *= (double)mp3_play_widening(); }"
+
+# Tidal Toss's knocked-out players past a wide window's sides (src/game/netplay.cpp,
+# mp3_play_widening): a player knocked over the arena's rim (radius 690) slides on outward until it meets a round
+# wall the minigame sets up around it, 1380 out with its floor at -800 (func_800E1404_minigame), and lies there for the
+# rest of the minigame and its results, 60 inside the wall. Off to the sides that is just past 4:3's sides, so a wider
+# window showed them lying in its margins. The wall stretched by as much as the picture is wider, so they slide on
+# past the window's own sides. func_80106514_tidal_toss: 1380.0 in a2.
+[[patches.hook]]
+func = "func_80106514_tidal_toss"
+before_vram = 0x8010658C
+text = "{ float mp3_play_widening(void); union { uint32_t u; float f; } reach; reach.u = (uint32_t)ctx->r6; reach.f *= mp3_play_widening(); ctx->r6 = (gpr)(int32_t)reach.u; }"
+
+# A board's models to the window's edges (src/game/netplay.cpp, mp3_play_widening): each
+# frame a board model (a player, a coin, a gate, a prop) is hidden while its middle is off the screen, more than 50
+# past 4:3's sides (x below -50 or above 370 of MBCamera3Dto2D's 320), so a wider window showed it pop in and out
+# well inside its edges. Its projected x, at 0x10($sp) and read only by that check, is moved toward the screen's
+# middle (160) by as much as the picture is wider, so the check's reach stretches with it; its y is left as it is.
+# func_800D93C0_shared_board_000ECFE0, just after MBCamera3Dto2D (0x800E9940) returns.
+[[patches.hook]]
+func = "func_800D93C0_shared_board_000ECFE0"
+before_vram = 0x800D951C
+text = "{ float mp3_play_widening(void); union { uint32_t u; float f; } x; x.u = MEM_W(0x10, ctx->r29); x.f = 160.0f + (x.f - 160.0f) / mp3_play_widening(); MEM_W(0x10, ctx->r29) = x.u; }"
+
+# (Board Movement, the engine's option, isn't hooked here: patches/board_walk.c walks at Ultimate's own Fastest.)
+# Fast map scrolling: the map's view (R at the dice block) sets the board camera's speed as it starts, which the
+# camera follows the stick's target at: twice that. A board's is the shared board's func_8010024C_shared_board_00113E6C
+# (MBCameraSpeedSet, f12, 4.0), a duel board's func_801008E8_name_81 (MBDCameraSpeedSet, 3.5).
+[[patches.hook]]
+func = "func_8010024C_shared_board_00113E6C"
+before_vram = 0x80100350
+text = "{ float mpu_map_speed(void); ctx->f12.fl *= mpu_map_speed(); }"
+
+[[patches.hook]]
+func = "func_801008E8_name_81"
+before_vram = 0x801009C8
+text = "{ float mpu_map_speed(void); ctx->f12.fl *= mpu_map_speed(); }"
+
+# Ridiculous Relay's water (func_80108DE8_ridiculous_relay) is a see-through picture drawn in strips 40 pixels apart,
+# each from a whole pixel to 40.75 pixels on, so each strip reaches 0.75 of a pixel into the next. The console draws
+# the pixel the two share once, and the water is smooth; RT64 draws a rectangle's edges where they are, so at a higher
+# resolution that 0.75 of a pixel is drawn by both strips and the water shows a darker stripe every 40 pixels. The
+# strip's right edge (t1, in quarter pixels) ends on its whole pixel instead, where the next strip starts.
+[[patches.hook]]
+func = "func_80108DE8_ridiculous_relay"
+before_vram = 0x801093F8
+text = "ctx->r9 &= ~(gpr)3;"
+
+# The same function draws the A button's bubble beside each player (from 0x8010998C), a picture as wide as s2 and as
+# tall as s3, shrunk to three quarters. Its tile (the gDPSetTileSize it stores at 0x30 of a0) runs from 0 to s2 and
+# to s3, one pixel past the picture's right and bottom edges, where the bytes after it are not the picture. The console
+# never shows that pixel; RT64, filtering the shrunk bubble at a higher resolution, blends it in along the bubble's
+# bottom as a dashed pink and blue line that flickers as the bubble moves. Its tile ends on the picture's last pixel.
+[[patches.hook]]
+func = "func_80108DE8_ridiculous_relay"
+before_vram = 0x80109A78
+text = "if ((ctx->r18 > 0) && (ctx->r19 > 0)) { MEM_W(0x34, ctx->r4) = (int32_t)(((((uint32_t)ctx->r18 - 1) & 0x3FF) << 14) | ((((uint32_t)ctx->r19 - 1) & 0x3FF) << 2)); }"
+
+# River Raiders' river is three models (0x2A0001-3), each placed 1875 down the river from the one before it: at 0, -1875
+# and -3750 (func_801060BC_river_raiders, from 0x8010D3C4), and each moved 17 towards the camera a frame and put back
+# 1875 behind the last once it is 1875 past the start (func_80105FA0_river_raiders). Each one's water is a unit short
+# of that, so between two of them is a gap a tenth of a pixel deep on the console's screen. The console puts a
+# vertex on a quarter of a pixel, so both edges land on the same row and the gap never shows; RT64 draws them where
+# they are, and at a higher resolution the gap is a darker row across the river, of what is behind it. The models are
+# placed 1873.5 apart instead, so each one's water reaches half a unit over the next one's.
+[[patches.hook]]
+func = "func_801060BC_river_raiders"
+before_vram = 0x8010610C
+text = "ctx->f0.fl *= 1873.5f / 1875.0f;"
+
+[[patches.hook]]
+func = "func_80105FA0_river_raiders"
+before_vram = 0x80105FFC
+text = "ctx->f2.fl = 1873.5f;"
+
+# End of the Line's track: in each player's view, two models of the same stretch of dirt, ties and rails, placed 3296
+# apart (at 1648 and -1648, func_80106CDC_end_of_the_line, from 0x80107A9C), each moved about 37 towards the camera a
+# frame and put back 6592 behind once it is 3296 past the start (func_801069D8_end_of_the_line). Each one's track ends
+# about a unit short of the next one's, so on the console's screen the gap is under a pixel deep and both edges land
+# on the same row. RT64 draws them where they are, and at a higher resolution the gap is a thin line of sky across the
+# dirt (issue 274). The models are placed 3294 apart and put back 6588 behind instead, so each one's track reaches
+# about a unit over the next one's.
+# The camera at START sees the track from about 2018 ahead of the start to about 1310 behind it, a little more than
+# one model's 3296, and just before the near one is put back the far one's far end is only 1648 ahead: it comes into
+# view at the top of the picture, a band of sky that grows for about ten frames (issue 274's blue shape). Both are
+# placed 355 further ahead and put back once 2941 past the start instead, so the far end stays 2001 ahead or more and
+# the near one's near end 1295 behind or more, each at most a frame from the edge of that view. Placed 600 ahead,
+# the near end came into view at the bottom instead, for seven frames.
+[[patches.hook]]
+func = "func_80106CDC_end_of_the_line"
+before_vram = 0x80107AAC
+text = "ctx->f0.fl = 1292.0f;"
+
+[[patches.hook]]
+func = "func_80106CDC_end_of_the_line"
+before_vram = 0x80107AC0
+text = "ctx->f0.fl = -2002.0f;"
+
+[[patches.hook]]
+func = "func_801069D8_end_of_the_line"
+before_vram = 0x80106A68
+text = "ctx->f20.fl = 6588.0f; ctx->f22.fl = 2941.0f;"
+
+# At a fork, each view's track is one of those models at 0 and the fork's model 3296 ahead of it, with the sign over
+# its branches 3150 ahead (func_80106CDC_end_of_the_line, from 0x801071CC), the same gap between them. The fork's
+# model and its sign are placed 2 nearer, 3294 and 3148 ahead.
+[[patches.hook]]
+func = "func_80106CDC_end_of_the_line"
+before_vram = 0x80107200
+text = "ctx->r7 = (gpr)(int32_t)0xC54DE000;"
+
+[[patches.hook]]
+func = "func_80106CDC_end_of_the_line"
+before_vram = 0x8010722C
+text = "ctx->r7 = (gpr)(int32_t)0xC544C000;"
+
+# M.P.I.Q.'s stalks: under each player's cap, a number segment for each point, three of them 50 apart (at -44, 6 and 56,
+# func_80108178_mpiq, on a column below them), each grown to a height scale of 2 by 0.2 a frame once it is won
+# (func_80108494_mpiq). A segment's origin is at its bottom, and at that scale it is about 3 short of the next one, so
+# between the column and the numbers are gaps two thirds of a pixel deep at 320x240. The reference picture in #104 has
+# the stalks solid; in RT64 what is behind the stalk shows through the gaps as thin teal and green rings, whole lines
+# from 640x480 up and dashes at 320x240. Each segment is placed 5 lower and drawn 1.11 times as tall (its growth with
+# it), so it reaches down over the gap below it and its top, with the number under the cap, stays where the game puts
+# it: the stalk is solid white, as in that picture.
+[[patches.hook]]
+func = "func_80108178_mpiq"
+before_vram = 0x8010841C
+text = "ctx->f0.fl -= 5.0f;"
+
+[[patches.hook]]
+func = "func_80108494_mpiq"
+before_vram = 0x801084FC
+text = "ctx->f0.fl *= 1.11f;"
+
+# A model's texture clamped where its triangles' part of it ends (lib/mario-party-engine/src/model_tiles.cpp says
+# why): the Mode Select castle's windows are on a sheet of pictures, and at their bottom edge the filter mixed in the
+# picture under them, a thin grey line under each above the console's resolution. func_800260F0_main writes a batch
+# of a part's triangles at the display list whose next-command pointer is 0x800D1FF4, after the texture they are
+# drawn with when it isn't the one it last loaded (0x800D0440), their vertices in the buffer at 0x800D5308 (the
+# commands' segment 1, an index into it); its batch is written at 0x80029F74.
+[[patches.hook]]
+func = "func_800260F0_main"
+before_vram = 0x800260F0
+text = "{ int mpu_vm_models(uint8_t*); void mp_model_tiles_start(uint8_t*, gpr, gpr); if (!mpu_vm_models(rdram)) mp_model_tiles_start(rdram, (gpr)(int32_t)0x800D1FF4, (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800D0440)); }"
+
+[[patches.hook]]
+func = "func_800260F0_main"
+before_vram = 0x80029F74
+text = "{ int mpu_vm_models(uint8_t*); void mp_model_tiles_end(uint8_t*, gpr, gpr, gpr); if (!mpu_vm_models(rdram)) mp_model_tiles_end(rdram, (gpr)(int32_t)0x800D1FF4, (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800D0440), (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800D5308)); }"
+
+# A sprite stretched over an area (attribute 0x10000), drawn a few rows of its picture at a time: how far
+# apart those are drawn, by their own height and not by the area shared out among them, which left a line between them.
+# MP1's Desert Dash has its sky so.
+[[patches.hook]]
+func = "func_800589F4_main"
+before_vram = 0x80059234
+text = "if ((MEM_W(0x24, ctx->r16) & 0x10000) != 0) { int mpu_vm_models(uint8_t*); if (mpu_vm_models(rdram)) ctx->f2.fl = (float)MEM_W(0, (gpr)(int32_t)0x800BD844) * ctx->f22.fl; }"
+
+# A scene's own drawing list may leave the colours flat (Bowser Slots' reels): each model of a minigame of MP1's and
+# MP2's starts with them blended between the corners again (ultimate_vm.cpp, mpu_vm_smooth).
+[[patches.hook]]
+func = "func_800250D4_main"
+before_vram = 0x800255A4
+text = "{ void mpu_vm_smooth(uint8_t*); mpu_vm_smooth(rdram); }"
+
+# The sprites after a split screen's halves (minigames of MP1's and MP2's): the halves' projection is stretched, and a
+# sprite drawn through a matrix went by it, a third too wide in a 16:9 window (Desert Dash's bubbles).
+[[patches.hook]]
+func = "func_80054218_main"
+before_vram = 0x800542BC
+text = "{ void mpu_vm_sprite_pass(uint8_t*, gpr); mpu_vm_sprite_pass(rdram, ctx->r17); }"
+
+[[patches.hook]]
+func = "func_80054658_main"
+before_vram = 0x8005468C
+text = "{ void mpu_vm_sprite_pass(uint8_t*, gpr); mpu_vm_sprite_pass(rdram, ctx->r18); }"
+
+# A movement's file as it is read: MP3 skips a track whose halfword at 4 has its top bit (a track it has turned off), where
+# some of MP1's files (Luigi's 0x67 and 0x91, his jump; Wario's 0x9A and 0x9C) have any number there, which MP1 never
+# reads: parts of him stood still while the others moved (ultimate_vm.cpp, mpu_vm_motion_read).
+[[patches.hook]]
+func = "func_8002D3AC_main"
+before_vram = 0x8002D3AC
+text = "{ void mpu_vm_motion_read(uint8_t*, gpr); mpu_vm_motion_read(rdram, ctx->r4); }"
+
+# Between two keys of a movement MP1 goes from the first one's slope to the second's; MP2 and MP3 take both slopes from the
+# first, so that MP1's quick movements (a jump, a spin, a pose) swung far past where they should be on MP3's engine
+# (ultimate_vm.cpp, mpu_vm_curve): the track as it is asked for, then its two slopes' parts (f10 and f8 what they are times,
+# a0 and a1 the two keys).
+[[patches.hook]]
+func = "func_8002E8E8_main"
+before_vram = 0x8002E8E8
+text = "{ void mpu_vm_curve_of(uint8_t*, gpr); mpu_vm_curve_of(rdram, ctx->r5); }"
+
+[[patches.hook]]
+func = "func_8002E8E8_main"
+before_vram = 0x8002EA84
+text = "{ int mpu_vm_curve(void); if (mpu_vm_curve()) { float o, i; o = ((fpr){ .u32l = (uint32_t)MEM_W(8, ctx->r4) }).fl; i = ((fpr){ .u32l = (uint32_t)MEM_W(4, ctx->r5) }).fl; ctx->f0.fl += ctx->f10.fl * o + ctx->f8.fl * i; ctx->f10.fl = 0.0f; ctx->f8.fl = 0.0f; } }"
+
+# How a material's colours are mixed, chosen (t0, t1): as MP1 does it in its minigames (ultimate_vm.cpp, mpu_vm_material).
+[[patches.hook]]
+func = "func_8002A358_main"
+before_vram = 0x8002A60C
+text = "{ void mpu_vm_material(uint8_t*, gpr, gpr, gpr*, gpr*); mpu_vm_material(rdram, ctx->r10, ctx->r5, &ctx->r8, &ctx->r9); }"
+
+# (Not on MP1's and MP2's boards, mpu_vm_models: their models' parts go on with the texture the part before them had,
+# with its clamp then: Bowser's spikes and claws in the colour of his bands.)
+# func_80022660_main, the model loader, builds each part's display list from the address in s4 and copies it to the
+# part's own memory (a1) before it builds the next, at three bcopy calls: mp_model_tiles_copied follows a clamped
+# tile to its copy, so a texture drawn as two parts (RESULTS' rank boxes, a top and a bottom half) has the top half's
+# clamp at the row the halves meet taken back once the bottom half shows it is a join, not a picture's edge.
+[[patches.hook]]
+func = "func_80022660_main"
+before_vram = 0x80022AC4
+text = "{ void mp_model_tiles_copied(uint8_t*, gpr, gpr, gpr); mp_model_tiles_copied(rdram, ctx->r20, ctx->r5, (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800D1FF4) - ctx->r20); }"
+
+[[patches.hook]]
+func = "func_80022660_main"
+before_vram = 0x80022B54
+text = "{ void mp_model_tiles_copied(uint8_t*, gpr, gpr, gpr); mp_model_tiles_copied(rdram, ctx->r20, ctx->r5, (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800D1FF4) - ctx->r20); }"
+
+[[patches.hook]]
+func = "func_80022660_main"
+before_vram = 0x80022D44
+text = "{ void mp_model_tiles_copied(uint8_t*, gpr, gpr, gpr); mp_model_tiles_copied(rdram, ctx->r20, ctx->r5, (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800D1FF4) - ctx->r20); }"
+
+# A model's part that hides what is behind it without showing (Ice Rink Risk's rink, under its picture drawn on the
+# screen behind it): func_8002A358_main gives such a material (flag 0x80000 of 0x800C9940) the render mode 0x005553F0,
+# which keeps the screen's colour but writes the depth. Its coverage is multiplied by its alpha (CVG_X_ALPHA), and its
+# alpha is 0. Without antialiasing the console writes a pixel the triangle covers whatever that product is, so the
+# depth is written and a character who falls off goes behind the rink; RT64 drops a pixel whose coverage is 0, so
+# nothing hides them. The mode without CVG_X_ALPHA (0x005543F0) draws the same on the console, and RT64 writes its
+# depth: at the join after the modes are picked (0x8002AB4C, the mode in a3).
+[[patches.hook]]
+func = "func_8002A358_main"
+before_vram = 0x8002AB4C
+text = "if ((uint32_t)ctx->r7 == 0x005553F0u) { ctx->r7 = 0x005543F0; }"
+
+# The rules screen's book (src/game/rules_book.cpp says why): func_8001B0B4_main walks each model's parts for the
+# frame, and at 0x8001BA74 hands the model's data (s2) to func_80023404_main; after it, the model's vertex buffers.
+[[patches.hook]]
+func = "func_8001B0B4_main"
+before_vram = 0x8001BA80
+text = "{ void mp_model_walked(uint8_t*, gpr); mp_model_walked(rdram, ctx->r18); }"
+
+# Story Mode's setup flies two Lakitus in from the sides with the character and difficulty menus (their cloud sprites
+# are placed where the Lakitus' bones project, func_8010F43C_msetup). Each Lakitu flies a path of four points from a
+# table the overlay keeps per menu (func_80117A3C_msetup reads it at 0x80117B70, the menu's index at 0xE of its data
+# in s7); the first point is where it waits, past the 4:3 picture's side (x -1030 on the left, 1130 on the right; the
+# third menu waits above, x -30). A wide window shows past that side, so the waiting Lakitus and their menus sat in
+# the window's sides. Scaling the waiting point's x by the window's widening puts them as far past the wide window's
+# side as they are past the 4:3 side, and they fly in on the game's own path from there. The table lives in the
+# overlay's data and is loaded again when the overlay is, so the original x is kept: a table still holding the x we
+# wrote is scaled from the kept original, not twice.
+[[patches.hook]]
+func = "func_80117A3C_msetup"
+before_vram = 0x80117B78
+text = "{ float mp3_play_widening(void); static uint32_t written[3]; static float original[3]; int menu = (int16_t)MEM_H(0xE, ctx->r23); if (menu >= 0 && menu < 3) { union { uint32_t u; float f; } x; x.u = MEM_W(0x0, ctx->r2); if (x.u != written[menu]) { original[menu] = x.f; } if (original[menu] < -500.0f || original[menu] > 500.0f) { x.f = original[menu] * mp3_play_widening(); MEM_W(0x0, ctx->r2) = x.u; written[menu] = x.u; } } }"
+
+# Input Lag (lib/mario-party-engine/src/input_lag.cpp), Reduced by default. func_8000EBEC_main, the graphics thread's
+# loop, starts a frame at its own tick: its top waits until the frame's retraces (the count at D_800B19A0_main, 2) have
+# come since it last started (sltu v0, v0, v1 at 0x8000ECAC, the count in v1), counted apart from the main thread's
+# tick, so a frame's display lists could wait a retrace for it. Then it draws the frame and waits out the frame's other
+# retraces before it swaps it in: for (i = 1; i < the count; i++) osRecvMesg(retrace), its test at 0x8000EE70 (sltu v0,
+# s0, v0, the count in v0). At Reduced the count is 0 at both, so the loop takes a frame's display lists as soon as the
+# game sends them and swaps the frame in as soon as it is drawn; the main thread still paces the frames.
+[[patches.hook]]
+func = "func_8000EBEC_main"
+before_vram = 0x8000ECAC
+text = "{ int mp_input_lag_reduced(void); if (mp_input_lag_reduced()) ctx->r3 = 0; }"
+
+[[patches.hook]]
+func = "func_8000EBEC_main"
+before_vram = 0x8000EE70
+text = "{ int mp_input_lag_reduced(void); if (mp_input_lag_reduced()) ctx->r2 = 0; }"
+
+# An online minigame played on guesses waits for every player's real buttons before a song starts or stops (src/game/netplay.cpp).
+[[patches.hook]]
+func = "func_8000332C_main"
+before_vram = 0x8000332C
+text = "{ void mpu_rb_song(uint8_t*, recomp_context*); mpu_rb_song(rdram, ctx); }"
+
+# A song's start (patches/frame_facts.c, "Has the song stopped?"): func_8000332C_main(song, options) picks the song
+# player (s0) from the song's table or the options, and has just set its state to 3 here. frame_facts_song_started
+# notes the frame, the patch itself, recompiled (RecompiledPatches): after this the function only clears the busy
+# halfword through s2 and returns s0, so a0 and the patch's own use of the other caller-saved registers change nothing.
+[[patches.hook]]
+func = "func_8000332C_main"
+before_vram = 0x800034A4
+text = "{ void frame_facts_song_started(uint8_t*, recomp_context*); ctx->r4 = ctx->r16; frame_facts_song_started(rdram, ctx); }"
+
+# A song's stop (the same): func_80003A70_main(h) stops song player h, every player with h < 0, setting a playing one's
+# state to 2. frame_facts_song_stopped notes the frame, on every PC whether the song still played here or not. Hooked
+# at the function's first instruction, so only a0 (h), which the function still reads, is kept across the call.
+[[patches.hook]]
+func = "func_80003A70_main"
+before_vram = 0x80003A70
+text = "{ void frame_facts_song_stopped(uint8_t*, recomp_context*); void mpu_rb_song(uint8_t*, recomp_context*); mpu_rb_song(rdram, ctx); gpr h = ctx->r4; frame_facts_song_stopped(rdram, ctx); ctx->r4 = h; }"
+
+# Ridiculous Relay's course (omovl 0x07), the pictures func_80106D4C_ridiculous_relay and func_80108DE8_ridiculous_relay
+# draw as rectangles in their own code, is zoomed with its 3D in a wide window at 2D Backgrounds' Zoom to Fill
+# (patches/widescreen.c's zoomed_scenes) by mp_hud_zoomed_picture_start and mp_hud_zoomed_picture_end around each: a
+# hook at its start and one at its return. At Original, or in a scene not zoomed, the two do nothing.
+[[patches.hook]]
+func = "func_80106D4C_ridiculous_relay"
+before_vram = 0x80106D4C
+text = "{ void mp_hud_zoomed_picture_start(uint8_t*, gpr); mp_hud_zoomed_picture_start(rdram, (gpr)(int32_t)0x800D1FF4); }"
+
+[[patches.hook]]
+func = "func_80106D4C_ridiculous_relay"
+before_vram = 0x80108DE0
+text = "{ void mp_hud_zoomed_picture_end(uint8_t*, gpr); mp_hud_zoomed_picture_end(rdram, (gpr)(int32_t)0x800D1FF4); }"
+
+[[patches.hook]]
+func = "func_80108DE8_ridiculous_relay"
+before_vram = 0x80108DE8
+text = "{ void mp_hud_zoomed_picture_start(uint8_t*, gpr); mp_hud_zoomed_picture_start(rdram, (gpr)(int32_t)0x800D1FF4); }"
+
+[[patches.hook]]
+func = "func_80108DE8_ridiculous_relay"
+before_vram = 0x8010AE44
+text = "{ void mp_hud_zoomed_picture_end(uint8_t*, gpr); mp_hud_zoomed_picture_end(rdram, (gpr)(int32_t)0x800D1FF4); }"
+
+# Thwomp Pull's (omovl 0x08) and Awful Tower's (0x25) backdrops, the halves' sky and the quarters' trees, which
+# func_80107FF4_thwomp_pull and func_80107858_awful_tower draw as rectangles in their own code, are zoomed with their
+# 3D the same way: a hook at each one's start and one at its return. Left out, each half's and quarter's backdrop
+# stayed at its 4:3 size inside the zoomed 3D.
+# Thwomp Pull's pole between the halves, with the finish flag and each player's head on it (func_801089B4_thwomp_pull),
+# is left out of the zoom, as the countdown over it is: it is the race's score, not scenery. Zoomed with the scene it
+# grew past the window's top and bottom: the heads started half under the bottom (#476), and the flag rose to just
+# under the top, so the countdown, not zoomed, sat under the flag and over the heads near the finish.
+# Thwomp Pull's sky is drawn uncut inside its zoomed picture too, as Vine With Me's is (mp_hud_uncut_start
+# and mp_hud_uncut_end, inside the zoom's hooks): each half's sky is a row of strips the game cuts at the screen's
+# left and top edges, and it scrolls and grows with its half's camera. Joined, as a zoomed picture is otherwise, it was
+# unpaired whole in every game frame its texels moved, so as the camera rose over the course at the start the hills
+# and the spiked platforms stepped at the game's frame rate behind 3D drawn smoothly (#476).
+[[patches.hook]]
+func = "func_80107FF4_thwomp_pull"
+before_vram = 0x80107FF4
+text = "{ void mp_hud_zoomed_picture_start(uint8_t*, gpr); mp_hud_zoomed_picture_start(rdram, (gpr)(int32_t)0x800D1FF4); void mp_hud_uncut_start(uint8_t*, gpr, uint32_t); mp_hud_uncut_start(rdram, (gpr)(int32_t)0x800D1FF4, 0x80107FF4); }"
+
+[[patches.hook]]
+func = "func_80107FF4_thwomp_pull"
+before_vram = 0x801089AC
+text = "{ void mp_hud_uncut_end(uint8_t*, gpr, uint32_t); mp_hud_uncut_end(rdram, (gpr)(int32_t)0x800D1FF4, 0x80107FF4); void mp_hud_zoomed_picture_end(uint8_t*, gpr); mp_hud_zoomed_picture_end(rdram, (gpr)(int32_t)0x800D1FF4); }"
+
+[[patches.hook]]
+func = "func_80107858_awful_tower"
+before_vram = 0x80107858
+text = "{ void mp_hud_zoomed_picture_start(uint8_t*, gpr); mp_hud_zoomed_picture_start(rdram, (gpr)(int32_t)0x800D1FF4); }"
+
+[[patches.hook]]
+func = "func_80107858_awful_tower"
+before_vram = 0x80108878
+text = "{ void mp_hud_zoomed_picture_end(uint8_t*, gpr); mp_hud_zoomed_picture_end(rdram, (gpr)(int32_t)0x800D1FF4); }"
+
+# Picking Panic's fruit counters, a box in each half's top right, are the HUD. func_80109C00_picking_panic draws the
+# boxes in its loop from 0x8010A0B8 to 0x8010A358 (each half's scissor, then the box), and the cherry and count in each
+# in its loop from 0x8010A4E0 to 0x8010ACE0. The zoomed picture ends before the first (0x8010A050) and starts again
+# after the second (0x8010ACE8), so the counters stay at their 4:3 size, whole. Zoomed with the scene, the upper half's
+# went up past the top of the window, cut in half; restarted between the loops, the cherry and count were zoomed away
+# from their boxes, cut at the window's top. Between the two, in a window the zoomed halves fill, each counter is drawn
+# at the window's left edge, as far in as it is from 4:3's right (lib/mario-party-engine/src/hud.cpp,
+# mp_hud_side_span_start and mp_hud_side_span_end): at its 4:3 place it sat over the zoomed scene above the team's
+# basket and mushroom, and each half's far top left is open canopy (#477).
+[[patches.hook]]
+func = "func_80109C00_picking_panic"
+before_vram = 0x8010A050
+text = "{ void mp_hud_zoomed_picture_end(uint8_t*, gpr); mp_hud_zoomed_picture_end(rdram, (gpr)(int32_t)0x800D1FF4); void mp_hud_side_span_start(uint8_t*, gpr, int32_t); mp_hud_side_span_start(rdram, (gpr)(int32_t)0x800D1FF4, -1); }"
+
+[[patches.hook]]
+func = "func_80109C00_picking_panic"
+before_vram = 0x8010ACE8
+text = "{ void mp_hud_side_span_end(uint8_t*, gpr); mp_hud_side_span_end(rdram, (gpr)(int32_t)0x800D1FF4); void mp_hud_zoomed_picture_start(uint8_t*, gpr); mp_hud_zoomed_picture_start(rdram, (gpr)(int32_t)0x800D1FF4); }"
+
+# ONLINE PLAY. The mode select (omovl 0x77) has a fifth Star Lift, place 11, which opens the room for online play over
+# the game (patches/online_lift.c, which says what each step does). Its models are loaded at the end of
+# func_8010AF90_modesel; the other hooks are at the start of the steps the mode select takes with the place the glove
+# is at (a0). Each asks the lift's function first: when it has done the step, for the new lift's place, the game's own is
+# left out, and else the game's runs with its arguments as they came.
+[[patches.hook]]
+func = "func_8010AF90_modesel"
+before_vram = 0x8010B694
+text = "{ void mp3_online_lift_load(uint8_t*, recomp_context*); mp3_online_lift_load(rdram, ctx); }"
+
+# A direction pressed (the place, the buttons): the new place, -1 when the lift has no part in the move.
+[[patches.hook]]
+func = "func_8010D8DC_modesel"
+before_vram = 0x8010D8DC
+text = "{ void mp3_online_lift_move(uint8_t*, recomp_context*); gpr a0 = ctx->r4; gpr a1 = ctx->r5; mp3_online_lift_move(rdram, ctx); if ((int32_t)ctx->r2 != -1) { return; } ctx->r4 = a0; ctx->r5 = a1; }"
+
+# A pressed: the room. The step gives -1 when the mode select goes on.
+[[patches.hook]]
+func = "func_8010CD00_modesel"
+before_vram = 0x8010CD00
+text = "{ void mp3_online_lift_chosen(uint8_t*, recomp_context*); gpr a0 = ctx->r4; gpr a1 = ctx->r5; mp3_online_lift_chosen(rdram, ctx); if (ctx->r2 != 0) { ctx->r2 = (gpr)(int32_t)-1; return; } ctx->r4 = a0; ctx->r5 = a1; }"
+
+# The place's message.
+[[patches.hook]]
+func = "func_8010DC6C_modesel"
+before_vram = 0x8010DC6C
+text = "{ void mp3_online_lift_message(uint8_t*, recomp_context*); gpr a0 = ctx->r4; mp3_online_lift_message(rdram, ctx); if (ctx->r2 != 0) { return; } ctx->r4 = a0; }"
+
+# Where the glove is on the screen (the place, then s32s for x and y).
+[[patches.hook]]
+func = "func_8010E000_modesel"
+before_vram = 0x8010E000
+text = "{ void mp3_online_lift_glove(uint8_t*, recomp_context*); gpr a0 = ctx->r4; gpr a1 = ctx->r5; gpr a2 = ctx->r6; mp3_online_lift_glove(rdram, ctx); if (ctx->r2 != 0) { return; } ctx->r4 = a0; ctx->r5 = a1; ctx->r6 = a2; }"
+
+# Where the place is in the scene, for the camera (the place, then floats for x, y and z).
+[[patches.hook]]
+func = "func_8010E138_modesel"
+before_vram = 0x8010E138
+text = "{ void mp3_online_lift_place(uint8_t*, recomp_context*); gpr a0 = ctx->r4; gpr a1 = ctx->r5; gpr a2 = ctx->r6; gpr a3 = ctx->r7; mp3_online_lift_place(rdram, ctx); if (ctx->r2 != 0) { return; } ctx->r4 = a0; ctx->r5 = a1; ctx->r6 = a2; ctx->r7 = a3; }"
+
+# Mario Party Ultimate: the Bowser Bomb, item 21 (patches/ultimate_items.c), where the game looks an item up by number in
+# tables that end at 20: its price (10), its big picture (file 0x03000000) and small one, and what choosing it does.
+[[patches.hook]]
+func = "MB1Ev_ShopMasu"
+before_vram = 0x8010BDA8
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r4 = 10; }"
+
+[[patches.hook]]
+func = "MB1Ev_ShopMasu"
+before_vram = 0x8010BF34
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r5 = 10; }"
+
+[[patches.hook]]
+func = "MB1Ev_ShopMasu"
+before_vram = 0x8010BF54
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r5 = 10; }"
+
+[[patches.hook]]
+func = "MB1Ev_ShopMasu"
+before_vram = 0x8010C010
+text = "{ if ((int32_t)ctx->r2 == 84) ctx->r4 = 0x03000000; }"
+
+[[patches.hook]]
+func = "MB1Ev_ShopMasu"
+before_vram = 0x8010C3C4
+text = "{ if ((int32_t)ctx->r2 == 84) ctx->r4 = 0x03000000; }"
+
+[[patches.hook]]
+func = "func_800F76A4_shared_board"
+text = "{ void mpu_item_three(uint8_t*, recomp_context*); mpu_item_three(rdram, ctx); }"
+
+[[patches.hook]]
+func = "func_800F76A4_shared_board"
+before_vram = 0x800F7938
+text = "{ if ((int32_t)ctx->r2 == 84) ctx->r4 = 0x03000000; }"
+
+# The item minigames' five items, just chosen on their rules' screen: the Bowser Bomb in one's place (game/ultimate_roms.cpp).
+[[patches.hook]]
+func = "MBMain_0011069C"
+before_vram = 0x800FE478
+text = "{ int mpu_item_space(int); ctx->r2 = mpu_item_space((int)ctx->r2); }"
+
+[[patches.hook]]
+func = "func_80106898_inst"
+before_vram = 0x80106E90
+text = "{ void mpu_item_list(uint8_t*); mpu_item_list(rdram); }"
+
+[[patches.hook]]
+func = "MBStatusItemSprCreate_00109BB8"
+before_vram = 0x800F607C
+text = "{ if ((int32_t)ctx->r2 == 84) ctx->r4 = 0x03000000; }"
+
+[[patches.hook]]
+func = "MBStatusMain_00107020"
+before_vram = 0x800F3590
+text = "{ extern int32_t mpu_bomb_sprite; if ((int32_t)ctx->r2 == 42) ctx->r6 = mpu_bomb_sprite; }"
+
+[[patches.hook]]
+func = "MBStatusItemIconSprCreate_00107C14"
+before_vram = 0x800F40B4
+text = "{ extern int32_t mpu_bomb_sprite; if ((int32_t)ctx->r2 == 42) ctx->r6 = mpu_bomb_sprite; }"
+
+[[patches.hook]]
+func = "MBItemSel_000F73AC"
+before_vram = 0x800E3CBC
+text = "{ extern int32_t mpu_bomb_use; if ((uint32_t)ctx->r1 == 0x80100000u + 84) ctx->r2 = (gpr)mpu_bomb_use; }"
+
+# An effect's voice: its game's waves and curves in the player (game/ultimate_vm.cpp; patches/ultimate_sounds.c).
+[[patches.hook]]
+func = "func_800062A8_main"
+before_vram = 0x800062A8
+text = "{ void mpu_sfx_voice(uint8_t*, uint32_t); mpu_sfx_voice(rdram, (uint32_t)ctx->r4); }"
+
+[[patches.hook]]
+func = "func_80004D4C_main"
+before_vram = 0x80004D4C
+text = "{ void mpu_sfx_voice(uint8_t*, uint32_t); mpu_sfx_voice(rdram, (uint32_t)ctx->r4); }"
+
+# START on a board and on a duel board: MP3's own menu, for everyone. In a match only the host's opens it.
+[[patches.hook]]
+func = "func_800FF158_shared_board_00112D78"
+before_vram = 0x800FF1D0
+text = "{ extern int mpu_online_guest_pad(int); if (ctx->r2 != 0 && mpu_online_guest_pad((int32_t)ctx->r17)) ctx->r2 = 0; }"
+
+[[patches.hook]]
+func = "func_800FF480_name_81"
+before_vram = 0x800FF4F8
+text = "{ extern int mpu_online_guest_pad(int); if (ctx->r2 != 0 && mpu_online_guest_pad((int32_t)ctx->r16)) ctx->r2 = 0; }"
+
+# Tests: a shorter duel.
+[[patches.hook]]
+func = "func_800FC5D8_name_81"
+before_vram = 0x800FC73C
+text = "{ extern int mpu_lab_duel_turns(int); ctx->r2 = mpu_lab_duel_turns((int32_t)ctx->r2); }"
+
+# --- Made by tools/gen_pad_hooks.py: which players a board's events read the pads of (online: golf or rollback) ---
+
+[[patches.hook]]
+func = "MB1Ev_TeresaSteal"
+before_vram = 0x8010D74C
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r1, -27360)); }"
+
+[[patches.hook]]
+func = "MB1Ev_SnowmanRoll"
+before_vram = 0x80118F90
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r18, 2)); }"
+
+[[patches.hook]]
+func = "MB1Ev_SnowmanRoll"
+before_vram = 0x801190E0
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "MB1Ev_SnowmanRoll"
+before_vram = 0x80119178
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "MB1Ev_SnowmanRoll"
+before_vram = 0x801191C4
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "MB1Ev_SnowmanRoll"
+before_vram = 0x80119294
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r18, 2)); }"
+
+[[patches.hook]]
+func = "MB1Ev_SnowmanRoll"
+before_vram = 0x80119324
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r18, 2)); }"
+
+[[patches.hook]]
+func = "MB1Ev_SnowmanRoll"
+before_vram = 0x80119330
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r18, 2)); }"
+
+[[patches.hook]]
+func = "MB1Ev_SnowmanRoll"
+before_vram = 0x8011942C
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r18, 2)); }"
+
+[[patches.hook]]
+func = "MB1Ev_SnowmanRoll"
+before_vram = 0x801194E0
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r20, 0)); }"
+
+[[patches.hook]]
+func = "MB1Ev_SnowmanRoll"
+before_vram = 0x80119510
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r20, 0)); }"
+
+[[patches.hook]]
+func = "MB1Ev_SnowmanRoll"
+before_vram = 0x80119514
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r20, 0)); }"
+
+[[patches.hook]]
+func = "MB1Ev_SnowmanRoll"
+before_vram = 0x80119540
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r18, 2)); }"
+
+[[patches.hook]]
+func = "MB1Ev_SnowmanRoll"
+before_vram = 0x80119794
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r18, 2)); }"
+
+[[patches.hook]]
+func = "MB1Ev_SnowmanRoll"
+before_vram = 0x801198D4
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r3, 2)); }"
+
+[[patches.hook]]
+func = "MB1Ev_ShopMasu"
+before_vram = 0x8010BA8C
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "MB1Ev_ShopMasu"
+before_vram = 0x8010C2BC
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r1, -27360)); }"
+
+[[patches.hook]]
+func = "MB1Ev_ShopMasu"
+before_vram = 0x8010C320
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "MB1Ev_ShopMasu"
+before_vram = 0x8010C6BC
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "MB1Ev_ShopMasu"
+before_vram = 0x8010C6D4
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "MB1Ev_ShopMasu"
+before_vram = 0x8010C70C
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 2)); }"
+
+[[patches.hook]]
+func = "func_80117E70_w02"
+before_vram = 0x80117F8C
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r16, 0)); }"
+
+[[patches.hook]]
+func = "func_80117E70_w02"
+before_vram = 0x801180A0
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_80117E70_w02"
+before_vram = 0x80118258
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_80117E70_w02"
+before_vram = 0x8011828C
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_80117E70_w02"
+before_vram = 0x801182A8
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r30, 0)); }"
+
+[[patches.hook]]
+func = "func_80117E70_w02"
+before_vram = 0x801182D4
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_80117E70_w02"
+before_vram = 0x801182E4
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r30, 0)); }"
+
+[[patches.hook]]
+func = "func_80117E70_w02"
+before_vram = 0x8011838C
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r4, 0)); }"
+
+[[patches.hook]]
+func = "func_8010B1C8_w02"
+before_vram = 0x8010B5F4
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010B1C8_w02"
+before_vram = 0x8010BE24
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r1, -27360)); }"
+
+[[patches.hook]]
+func = "func_8010B1C8_w02"
+before_vram = 0x8010BE88
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010B1C8_w02"
+before_vram = 0x8010C224
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010B1C8_w02"
+before_vram = 0x8010C23C
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010B1C8_w02"
+before_vram = 0x8010C274
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 2)); }"
+
+[[patches.hook]]
+func = "func_80119DB0_w02"
+before_vram = 0x8011A5CC
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r1, -27360)); }"
+
+[[patches.hook]]
+func = "func_8010CA28_w02"
+before_vram = 0x8010D2B4
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r1, -27360)); }"
+
+[[patches.hook]]
+func = "func_8010CF98_w03"
+before_vram = 0x8010D824
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r1, -27360)); }"
+
+[[patches.hook]]
+func = "func_80119290_w03"
+before_vram = 0x801195C4
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_80119290_w03"
+before_vram = 0x8011962C
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_80119290_w03"
+before_vram = 0x8011984C
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_80119290_w03"
+before_vram = 0x80119E60
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r3, 2)); }"
+
+[[patches.hook]]
+func = "func_80119290_w03"
+before_vram = 0x80119E88
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r3, 2)); }"
+
+[[patches.hook]]
+func = "func_8010B734_w03"
+before_vram = 0x8010BB64
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010B734_w03"
+before_vram = 0x8010C394
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r1, -27360)); }"
+
+[[patches.hook]]
+func = "func_8010B734_w03"
+before_vram = 0x8010C3F8
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010B734_w03"
+before_vram = 0x8010C794
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010B734_w03"
+before_vram = 0x8010C7AC
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010B734_w03"
+before_vram = 0x8010C7E4
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 2)); }"
+
+[[patches.hook]]
+func = "func_8010B1FC_w04"
+before_vram = 0x8010B62C
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010B1FC_w04"
+before_vram = 0x8010BE5C
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r1, -27360)); }"
+
+[[patches.hook]]
+func = "func_8010B1FC_w04"
+before_vram = 0x8010BEC0
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010B1FC_w04"
+before_vram = 0x8010C25C
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010B1FC_w04"
+before_vram = 0x8010C274
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010B1FC_w04"
+before_vram = 0x8010C2AC
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 2)); }"
+
+[[patches.hook]]
+func = "func_8010CA60_w04"
+before_vram = 0x8010D2EC
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r1, -27360)); }"
+
+[[patches.hook]]
+func = "func_80119F7C_w05"
+before_vram = 0x8011A0C4
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_80119F7C_w05"
+before_vram = 0x8011A1A4
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_80119F7C_w05"
+before_vram = 0x8011A210
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010AC0C_w05"
+before_vram = 0x8010B038
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010AC0C_w05"
+before_vram = 0x8010B868
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r1, -27360)); }"
+
+[[patches.hook]]
+func = "func_8010AC0C_w05"
+before_vram = 0x8010B8CC
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010AC0C_w05"
+before_vram = 0x8010BC68
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010AC0C_w05"
+before_vram = 0x8010BC80
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010AC0C_w05"
+before_vram = 0x8010BCB8
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 2)); }"
+
+[[patches.hook]]
+func = "func_8010C46C_w05"
+before_vram = 0x8010CCF8
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r1, -27360)); }"
+
+[[patches.hook]]
+func = "func_8010C9EC_w06"
+before_vram = 0x8010CE1C
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010C9EC_w06"
+before_vram = 0x8010D64C
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r1, -27360)); }"
+
+[[patches.hook]]
+func = "func_8010C9EC_w06"
+before_vram = 0x8010D6B0
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010C9EC_w06"
+before_vram = 0x8010DA4C
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010C9EC_w06"
+before_vram = 0x8010DA64
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010C9EC_w06"
+before_vram = 0x8010DA9C
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 2)); }"
+
+[[patches.hook]]
+func = "func_801091EC_w06"
+before_vram = 0x80109500
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_8010E250_w06"
+before_vram = 0x8010EADC
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r1, -27360)); }"
+
+[[patches.hook]]
+func = "func_8010B434_w10"
+before_vram = 0x8010B4A0
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_800DE4D0_name_81"
+before_vram = 0x800DEAF4
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r1, -27360)); }"
+
+[[patches.hook]]
+func = "func_800D7280_name_81"
+before_vram = 0x800D73C0
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r3, -27360)); }"
+
+[[patches.hook]]
+func = "func_800E2AD0_name_81"
+before_vram = 0x800E2C58
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_800E2AD0_name_81"
+before_vram = 0x800E2DB0
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r1, 21848)); }"
+
+[[patches.hook]]
+func = "func_800E2AD0_name_81"
+before_vram = 0x800E2EC0
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r16, 0)); }"
+
+[[patches.hook]]
+func = "func_800E2AD0_name_81"
+before_vram = 0x800E2F04
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_800E2AD0_name_81"
+before_vram = 0x800E2F20
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, 0)); }"
+
+[[patches.hook]]
+func = "func_800D9E50_name_81"
+before_vram = 0x800D9E70
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r5, 21848)); }"
+
+[[patches.hook]]
+func = "func_800D7280_shared_board_000EAEA0"
+before_vram = 0x800D73C0
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r3, -27360)); }"
+
+[[patches.hook]]
+func = "func_800DA810_shared_board_000EE430"
+before_vram = 0x800DA830
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r5, 21848)); }"
+
+[[patches.hook]]
+func = "func_800DCDD4_shared_board_000F09F4"
+before_vram = 0x800DCF14
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r1, 21848)); }"
+
+[[patches.hook]]
+func = "func_800E0C94_shared_board_000F48B4"
+before_vram = 0x800E0EC0
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r1, 21848)); }"
+
+[[patches.hook]]
+func = "MBKettouExec"
+before_vram = 0x800FB218
+text = "{ void mpu_board_pad(uint8_t*, gpr); mpu_board_pad(rdram, ADD32(ctx->r2, -27360)); }"
+
+# Rumble in an online minigame that goes back a few frames (src/game/netplay.cpp's mpu_rumble): these ask the controller
+# thread and wait for its answer, before which every player's real buttons had to be in: a stop as long as the ping at
+# every shake.
+[[patches.hook]]
+func = "StartVibrator"
+before_vram = 0x8005A580
+text = "{ int mpu_rumble(uint8_t*, recomp_context*, int); if (mpu_rumble(rdram, ctx, 0)) return; }"
+
+[[patches.hook]]
+func = "StopVibrator"
+before_vram = 0x8005A5EC
+text = "{ int mpu_rumble(uint8_t*, recomp_context*, int); if (mpu_rumble(rdram, ctx, 1)) return; }"
+
+[[patches.hook]]
+func = "RepeatVibrator"
+before_vram = 0x8005A674
+text = "{ int mpu_rumble(uint8_t*, recomp_context*, int); if (mpu_rumble(rdram, ctx, 2)) return; }"
+
+# Every scene puts the rumble of the four controllers back (ResetVibrator, four calls to the SI thread, each waited for):
+# in a match the wait is for the others' inputs as well, about 110 ms as a minigame starts. Nothing rumbles there.
+[[patches.hook]]
+func = "ResetVibrator"
+before_vram = 0x8005A51C
+text = "{ int mpu_rumble(uint8_t*, recomp_context*, int); if (mpu_rumble(rdram, ctx, 3)) return; }"
+
+# Chance Time with two players of one character: see src/game/recomp_api.cpp's mpu_chance_code.
+[[patches.hook]]
+func = "func_8010E280_chancetime"
+before_vram = 0x8010E2FC
+text = "{ void mpu_chance_code(uint8_t*, gpr, gpr*); mpu_chance_code(rdram, ctx->r1, &ctx->r3); }"
+
+[[patches.hook]]
+func = "func_8010F984_chancetime"
+before_vram = 0x8010F9D0
+text = "{ void mpu_chance_code(uint8_t*, gpr, gpr*); mpu_chance_code(rdram, ctx->r1, &ctx->r3); }"
+
+[[patches.hook]]
+func = "func_8010E4D0_chancetime"
+before_vram = 0x8010E55C
+text = "{ void mpu_chance_code(uint8_t*, gpr, gpr*); mpu_chance_code(rdram, ctx->r1, &ctx->r3); }"
+
+[[patches.hook]]
+func = "func_8010CF78_chancetime"
+before_vram = 0x8010D0AC
+text = "{ void mpu_chance_code(uint8_t*, gpr, gpr*); mpu_chance_code(rdram, ctx->r1, &ctx->r2); }"
+
+[[patches.hook]]
+func = "func_8010D6A4_chancetime"
+before_vram = 0x8010D838
+text = "{ void mpu_chance_code(uint8_t*, gpr, gpr*); mpu_chance_code(rdram, ctx->r3, &ctx->r2); }"
+
+[[patches.hook]]
+func = "func_8010D6A4_chancetime"
+before_vram = 0x8010D854
+text = "{ void mpu_chance_code(uint8_t*, gpr, gpr*); mpu_chance_code(rdram, ctx->r1, &ctx->r3); }"
+
+[[patches.hook]]
+func = "func_8010F44C_chancetime"
+before_vram = 0x8010F48C
+text = "{ void mpu_chance_chr(uint8_t*, gpr*); mpu_chance_chr(rdram, &ctx->r2); }"
+
+[[patches.hook]]
+func = "func_8003302C_main"
+before_vram = 0x8003302C
+text = "{ void mpu_chance_chr(uint8_t*, gpr*); mpu_chance_chr(rdram, &ctx->r5); }"

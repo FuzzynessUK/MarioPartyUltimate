@@ -1,0 +1,566 @@
+// What the game reads from real time, read once a game frame instead. The game asks the sound thread, the CPU's clock
+// and the screen's refresh count things whose answers depend on how fast this PC ran, not on the game: whether the
+// sound has stopped, whether a song or a sound effect is still playing, which voice a new sound effect got, a random
+// seed, and how long ago a cursor sound played. So one run could part from another, and two PCs playing together part
+// from each other, a frame early or late. Here those answers come from game frames:
+//
+// - func_8004D7D8_main, which the main loop (src/main.c) calls at the start of each game frame and nowhere else, counts
+//   the frames (frame_now) and takes this frame's facts (facts_here): whether the sound players are busy, which of the
+//   song players 0-3 are playing and which sound effects' voices are. The game is given those, not what the sound
+//   thread says when it asks later in the frame. Online play puts in place of them every PC's, joined
+//   (frame_facts_agreed, called by patches/netplay.c).
+// - A screen change waits for the sound (func_80000DF0_main), a song's end (func_800034D8_main, with the frames the
+//   game started songs on) and "is this sound effect playing?" (func_800078F8_main) answer from the facts.
+// - A new sound effect's voice (func_80007064_main, func_8004AC5C_main) is a stand-in number the game keeps, chosen
+//   from the facts, and the functions that take a voice number translate it back to the one the sound thread gave.
+// - Five random helpers seed from the frame count instead of the CPU's clock, and the three copies of the cursor sound's
+//   timer count game frames instead of screen refreshes.
+//
+// Everything a player sees and hears stays as it was: the answers are the same ones a frame earlier at most.
+//
+// Ported from drwienerful's online play for this game (mods/netplay/src/mod.c, GPL-3.0), whose online play joined the
+// same facts. The functions rewritten here are rewritten from their disassembly, as there.
+
+#include "patches.h"
+#include "game/audio.h"
+
+// The frame this one is, counted from boot, and the frame the facts are from: this one, or online the one the oldest of
+// every PC's reports for this frame was taken on (the facts' age, the same on every PC). The facts and their frame are
+// taken anew each frame, and online play compares the game's memory while they are still this PC's own (in
+// mp_netplay_flush, before frame_facts_agreed), so they are no state online play compares or repairs: the count is.
+NETPLAY_STATE static u32 frame_now;
+// The same as screen refreshes, two a frame, for the minigames of MP1's and MP2's, which read a count of them
+// (patches/ultimate_vm.c, vm_count).
+NETPLAY_STATE u32 frame_refreshes;
+static u32 facts_from;
+static u32 facts;
+
+#define FACT_SOUND_BUSY 1u
+#define SONG_PLAYERS 4
+#define FACT_SONG(h) (2u << (h))
+#define VOICES 24
+#define FACT_VOICE(v) (1u << (5 + (v)))
+#define FACT_SONG_1_AT_4 (1u << 29) // song player 1 reads 4 (see "Has the song stopped?")
+#define FACT_SONG_LOW (1u << 30)     // the board's song reads less than its full volume (func_800037C4_main)
+#define NEVER 0xFFFFFFFFu
+
+static u32 facts_here(void);
+
+// src/profiler.c's.
+extern s16 D_800B246C_main;
+extern s32 D_800B2468_main; // a ProfSampleBuff, whose first word this sets
+extern u32 D_800B2574_main;
+
+// @recomp The frame's facts, then the game's.
+s32 mpu_reset_take(void);
+void mpu_reset_now(void);
+void mpu_debug_frame(void);
+void mpu_vm_sounds(void);
+extern u8 D_800A176C_main; // set from a change of scene's asking until the new one is loaded
+static s32 reset_wanted;
+
+RECOMP_PATCH void func_8004D7D8_main(void) {
+    u32 mask;
+
+    // The escape menu's Main Menu (patches/ultimate_menu.c). Outside the object manager's own step nobody ends the scene
+    // that was running, so it is ended here; a change of scene under way is let finish first.
+    if (mpu_reset_take()) {
+        reset_wanted = 1;
+    }
+    if (reset_wanted && D_800A176C_main == 0) {
+        reset_wanted = 0;
+        mpu_reset_now();
+    }
+    mpu_debug_frame(); // the title's Debug Tests (patches/ultimate_menu.c)
+
+    frame_now++;
+    frame_refreshes = frame_now * 2;
+    mpu_vm_sounds(); // (a board of MP1's: patches/ultimate_vm.c)
+    facts = facts_here();
+    facts_from = frame_now;
+    // Online play then puts every PC's facts, joined, in place of these (frame_facts_agreed, from patches/netplay.c's
+    // FlushController, which the main loop calls right after this).
+
+    D_800B246C_main = 0;
+    mask = osSetIntMask(1);
+    D_800B2468_main = D_800B2574_main;
+    osSetIntMask(mask);
+}
+
+// The sound players. func_800025B4_main's has the song players and a busy byte; func_8000704C_main's is the sound
+// effects' manager: +0x8 its voices (0xFC bytes each: +0x4 their state, 0 free, 1 ending, 2 and up playing; +0xE the
+// sound's number; +0x10 which start this is, from the count at +0x1C that each start on the game's thread adds to),
+// +0x14 how many, +0x18 a busy word and +0x34 a flag it holds while it stops voices.
+extern u8* func_800025B4_main(void);
+extern u8* func_8000704C_main(void);
+extern void func_80006FC4_main(void);
+extern void func_80002528_main(void);
+extern s32 func_80000E9C_main(void);
+extern void func_8000870C_main(s32);
+extern void func_800025C0_main(void);
+extern void func_80007058_main(void);
+extern void func_80006CD4_main(s32 voice, s32 code, s32 value);
+extern s32 func_80007080_main(s32 id, void* options);
+void mpu_vm_log(s32 a, s32 b, s32 c); // src/game/ultimate_vm.cpp
+extern s32 func_8000793C_main(s32 id);
+extern s16 D_800A1910_main; // how many voices the game uses (14)
+
+#define VOICE(m, i) (*(u8**)((m) + 0x8) + (i) * 0xFC)
+#define VOICE_STATE(m, i) (*(s32*)(VOICE(m, i) + 0x4))
+#define VOICE_START(m, i) (*(u32*)(VOICE(m, i) + 0x10))
+
+static u32 sound_busy_here(void) {
+    u8* a = func_800025B4_main();
+    u8* b = func_8000704C_main();
+    return (a != NULL && *(s8*)(a + 0x19) != 0) || (b != NULL && *(s32*)(b + 0x18) != 0);
+}
+
+// Song player h's state: 0 stopped, other values playing or paused.
+static u32 song_state_here(s32 h) {
+    u8* a = func_800025B4_main();
+    if (a == NULL) {
+        return 0;
+    }
+    return *(u32*)(*(u8**)a + h * 0x34 + 0x20);
+}
+
+// ---- Screen changes wait for the sound ----
+// omMain asks this once a frame through a screen change, and waits while it says 1: while either sound player is busy,
+// which the sound thread clears when it gets to it. Otherwise it shuts both down and says 0. Here "busy" is the
+// frame's fact; the rest is the game's.
+// @recomp
+RECOMP_PATCH s32 func_80000DF0_main(void) {
+    u8* a;
+    u8* b;
+
+    if (facts & FACT_SOUND_BUSY) {
+        return 1;
+    }
+    a = func_800025B4_main();
+    b = func_8000704C_main();
+    if (b != NULL) {
+        func_80006FC4_main();
+    }
+    if (a != NULL) {
+        func_80002528_main();
+    }
+    func_8000870C_main(func_80000E9C_main());
+    if (a != NULL) {
+        func_800025C0_main();
+    }
+    if (b != NULL) {
+        func_80007058_main();
+    }
+    return 0;
+}
+
+// ---- Has the song stopped? ----
+// Song player h's state: 0 stopped, 3 as the game starts a song (func_8000332C_main, on the game's thread), then what
+// the sound thread sets while it plays it, and 0 when it has ended; the game's stop (func_80003A70_main) sets one at 3
+// or more to 2. The per-frame func_8004AE28_main marks the music stopped when it reads 0 (D_800A1906_main's bit 0, which
+// minigames wait on), and two of the game's functions (func_800499B0_main and func_80048EE8_main) pause song player 1
+// when it reads 4, noting it in D_800A1785_main, so a song's end came a frame early or late as the sound thread got to
+// it. Here the answer is the facts', with what the game itself did since their frame (us.toml's hooks in
+// func_8000332C_main and func_80003A70_main note the frames, through frame_facts_song_started and _stopped):
+// - started since: 3, as the game set it, whatever the sound thread has done with it since;
+// - stopped since: 2 if it was playing at the facts' frame or started since, as the game set it, else 0;
+// - else playing at the facts' frame: 4 for song player 1 if it read 4 then (FACT_SONG_1_AT_4), 3 otherwise; else 0.
+// So every PC answers the same. Online, the facts are from the facts' age back, and a song started or stopped inside it
+// that the sound thread had got to on one PC and not another read differently: four of Eatsa Pizza's frames parted that
+// way, and a minigame's results its music's end (D_800A1906_main), in tests of four PCs on a bad network.
+NETPLAY_STATE static u32 song_started[SONG_PLAYERS] = { NEVER, NEVER, NEVER, NEVER };
+NETPLAY_STATE static u32 song_stopped[SONG_PLAYERS] = { NEVER, NEVER, NEVER, NEVER };
+NETPLAY_STATE static u8 song_stopped_last[SONG_PLAYERS]; // the later of the two is the stop (both can be one frame's)
+
+// From us.toml's hook in func_8000332C_main, once it has set player h's state to 3.
+void frame_facts_song_started(s32 h) {
+    if (h >= 0 && h < SONG_PLAYERS) {
+        song_started[h] = frame_now;
+        song_stopped_last[h] = 0;
+    }
+}
+
+// From us.toml's hook at func_80003A70_main's start: player h stopped, every player with h < 0.
+void frame_facts_song_stopped(s32 h) {
+    s32 i;
+    for (i = 0; i < SONG_PLAYERS; i++) {
+        if (h < 0 || h == i) {
+            song_stopped[i] = frame_now;
+            song_stopped_last[i] = 1;
+        }
+    }
+}
+
+static s32 since_facts(u32 frame) {
+    return frame != NEVER && frame >= facts_from;
+}
+
+// @recomp
+RECOMP_PATCH u32 func_800034D8_main(s32 h) {
+    if (h < 0 || h >= SONG_PLAYERS) {
+        return song_state_here(h);
+    }
+    if (since_facts(song_stopped[h]) && song_stopped_last[h]) {
+        return ((facts & FACT_SONG(h)) || since_facts(song_started[h])) ? 2 : 0;
+    }
+    if (since_facts(song_started[h])) {
+        return 3;
+    }
+    if (facts & FACT_SONG(h)) {
+        return (h == 1 && (facts & FACT_SONG_1_AT_4)) ? 4 : 3;
+    }
+    return 0;
+}
+
+// ---- Random helpers ----
+// Five copies of one Park-Miller step (a minigame's, msetup's, the opening's, the staff roll's and the story results'):
+// seed 0 asks for a new seed, which they made from rand8, the CPU's clock (osGetCount) and a constant. Here the frame
+// count stands in for the clock, spread over the word.
+static u32 random_step(u32 seed) {
+    u32 hi, lo;
+    if (seed == 0) {
+        u32 r = rand8() & 0xFF;
+        seed = r ^ (frame_now * 0x9E3779B9u) ^ 0xD826BC89u;
+    }
+    hi = seed / 127773u;
+    lo = seed - hi * 127773u;
+    return lo * 16807u - hi * 2836u;
+}
+
+// @recomp
+RECOMP_PATCH u32 func_800E5D40_minigame(u32 seed) { return random_step(seed); }
+// @recomp
+RECOMP_PATCH u32 func_8010610C_msetup(u32 seed) { return random_step(seed); }
+// @recomp
+RECOMP_PATCH u32 func_80111B34_opening(u32 seed) { return random_step(seed); }
+// @recomp
+RECOMP_PATCH u32 func_80105F48_staff(u32 seed) { return random_step(seed); }
+// @recomp
+RECOMP_PATCH u32 func_80105F7C_storyresult(u32 seed) { return random_step(seed); }
+
+// ---- The cursor sound ----
+// Three copies of one function (a board's, a duel board's and Koopa's) play cursor sound 0x104 unless it played in the
+// last 4 screen refreshes, which they count with D_800D2094_main. Here the count is game frames x 2 (a game frame is
+// 2 refreshes), in the same word.
+extern u32 D_80100EE8_shared_board;
+extern u32 D_80100F38_name_81;
+extern u32 D_80109414_koopa;
+
+static void cursor_sound(u32* last) {
+    u32 now = frame_now * 2;
+    if (now < *last + 4) {
+        return;
+    }
+    HuAudFXPlay(0x104);
+    *last = now;
+}
+
+// @recomp
+RECOMP_PATCH void MBMgCallCursorFXPlay_000F2910(void) { cursor_sound(&D_80100EE8_shared_board); }
+// @recomp
+RECOMP_PATCH void func_800DD9A0_name_81(void) { cursor_sound(&D_80100F38_name_81); }
+// @recomp
+RECOMP_PATCH void func_80105A8C_koopa(void) { cursor_sound(&D_80109414_koopa); }
+
+// ---- Sound effects' voices ----
+// Starting a sound effect (func_80007080_main, through func_80007064_main or func_8004AC5C_main) gives the number of
+// the voice it got, which the game keeps to change or stop it, and indexes its own tables by (a volume in
+// D_800CE218_main, the fades func_8004D094_main runs each frame while func_800078F8_main says it plays). Which voice
+// is free depends on which sounds the sound thread has already ended. Here the game gets a stand-in number from 0 to
+// D_800A1910_main-1, the lowest not in use: playing at the frame's start (the facts), or started since. The real voice
+// is kept with it, and each function that takes a voice number gives the real one to the sound thread. A stand-in
+// whose sound has ended, or never got a voice, is passed over; -1 still means every voice. These are all the game's
+// functions that take one.
+//
+// A sound started again while it plays starts again in the same voice: the console gave the game that voice's number
+// once more, and here a new stand-in for it. The older stand-ins still reach the voice, as the console's numbers did,
+// but are no longer in use: only the latest start on a voice counts in the facts. Were they all in use, a sound started
+// each frame would fill every stand-in, and the next taken in turn would be one the game still keeps. Game Guy's
+// Roulette starts its shell's spin five frames running and keeps the last stand-in, and starts the tick each time the
+// shell passes a space: the ticks filled the stand-ins a second into the spin, the game's was handed to a tick, and
+// its pitch bends and its stop as the shell rests went to the tick while the spin played on through the results.
+//
+// The real voice and its start are this PC's own: its sound thread gave them, and another PC's may have given others.
+// They only reach this PC's voices and make its own facts, so online play neither compares nor repairs them (a repair
+// that copied another PC's onto this one sent its stops and fades to the wrong voices). The rest is the game's: the
+// same stand-ins, sounds and starts on every PC.
+static s16 real_of[VOICES] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+                               -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+static u32 start_of[VOICES]; // the voice's start (VOICE_START) the stand-in was given for
+NETPLAY_STATE static s16 sound_of[VOICES];
+NETPLAY_STATE static u32 started[VOICES] = { NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER,
+                                             NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER,
+                                             NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER };
+// With every stand-in in use, the next is taken in turn.
+NETPLAY_STATE static s32 next_taken;
+
+static s32 voice_count(void) {
+    s32 n = D_800A1910_main;
+    return n < 0 ? 0 : n > VOICES ? VOICES : n;
+}
+
+#define NO_VOICE (-2)
+// A stand-in's real voice; -1 (every voice) stays -1, and NO_VOICE is one with nothing playing.
+static s32 real_voice(s32 v) {
+    u8* m = func_8000704C_main();
+    s32 r;
+    if (v < 0) {
+        return -1;
+    }
+    if (v >= VOICES || m == NULL || (r = real_of[v]) < 0 || r >= *(s32*)(m + 0x14)) {
+        return NO_VOICE;
+    }
+    if (VOICE_STATE(m, r) == 0 || *(s16*)(VOICE(m, r) + 0xE) != sound_of[v]) {
+        return NO_VOICE; // ended, or the voice has gone to another sound
+    }
+    return r;
+}
+
+// Song player h's volume now, which a fade moves in real time.
+static s32 song_volume_here(s32 h) {
+    u8* m = func_800025B4_main();
+    return m == NULL ? 0 : *(s8*)(*(u8**)m + h * 0x34 + 0x2F);
+}
+// @recomp A board that starts asks it of its song (func_800FF158_shared_board's neighbour, 0x800FF6xx: less than full, an
+// object fades it up), so two PCs made that object a frame apart, or one of them never: from the facts.
+RECOMP_PATCH s32 func_800037C4_main(s16 h) {
+    return h != D_800CDBC8_main ? song_volume_here(h) : (facts & FACT_SONG_LOW) ? 0x60 : 0x7F;
+}
+
+static u32 facts_here(void) {
+    u32 f = sound_busy_here() ? FACT_SOUND_BUSY : 0;
+    u8* m = func_8000704C_main();
+    s32 i, n = voice_count();
+    for (i = 0; i < SONG_PLAYERS; i++) {
+        if (song_state_here(i) != 0) {
+            f |= FACT_SONG(i);
+        }
+    }
+    if (song_state_here(1) == 4) {
+        f |= FACT_SONG_1_AT_4;
+    }
+    if (song_volume_here(D_800CDBC8_main) < 0x7F) {
+        f |= FACT_SONG_LOW;
+    }
+    for (i = 0; i < n; i++) {
+        s32 r = real_voice(i);
+        if (r >= 0 && VOICE_START(m, r) == start_of[i]) { // a stand-in for its voice's latest start
+            f |= FACT_VOICE(i);
+        }
+    }
+    return f;
+}
+
+// Playing at the facts' frame, or started since or the frame before (a sound the sound thread is slow to take shows in
+// the facts a frame late).
+static s32 voice_in_use(s32 v) {
+    return (facts & FACT_VOICE(v)) || (started[v] != NEVER && facts_from <= started[v] + 1);
+}
+
+static s32 voice_new(s32 real, s32 id) {
+    u8* m = func_8000704C_main();
+    s32 v, n = voice_count();
+    mpu_vm_log(17, id, real); // (tests)
+    if (n == 0) {
+        return real;
+    }
+    for (v = 0; v < n && voice_in_use(v); v++) {
+    }
+    if (v == n) {
+        v = next_taken;
+        next_taken = (next_taken + 1) % n;
+    }
+    real_of[v] = real;
+    sound_of[v] = id;
+    start_of[v] = real >= 0 && m != NULL ? VOICE_START(m, real) : 0;
+    started[v] = frame_now;
+    return v;
+}
+
+// An online minigame plays frames again when it guessed another player's pad wrong (the engine's netplay/rollback.h). A frame
+// played again starts and stops no sound: it only says which (mpu_rb_fx, which returns whether this is one), and what the
+// first run hadn't played right is done after it, once (frame_facts_sounds, from patches/netplay.c).
+s32 mpu_rb_fx(s32 kind, s32 id, s32 option, s32 voice); // src/game/netplay.cpp
+s32 mpu_rb_fx_next(s32* op);
+enum { FX_ASK, FX_START, FX_STOP, FX_MOVE, FX_UNHEARD };
+
+static s32 fx_real(s32 id, s32 option) {
+    static struct { // (not on the stack: a frame played again starts no sound, and what lay there parted two copies)
+        u32 flags;
+        s32 unk4;
+        s32 player;
+    } options;
+    options.flags = 0x200;
+    options.player = option;
+    return func_80007080_main(id, option != 0 ? (void*)&options : NULL);
+}
+
+// What a sound's start or stop leaves on the stack under it (func_80007080_main's 0xE0 bytes, func_80006CD4_main's 0x28 and
+// voice_stop_real's), which a frame played again hasn't: cleared either way, or it would part two copies.
+__attribute__((noinline)) static void stack_cleared(void) {
+    volatile u32 under[48];
+    s32 i;
+    for (i = 0; i < 48; i++) under[i] = 0;
+}
+__attribute__((noinline)) static void stack_cleared_short(void) {
+    volatile u32 under[12];
+    s32 i;
+    for (i = 0; i < 12; i++) under[i] = 0;
+}
+
+static s32 fx_start(s32 id, s32 option) {
+    s32 real = mpu_rb_fx(FX_ASK, 0, 0, 0) ? -1 : fx_real(id, option), v;
+    stack_cleared();
+    v = voice_new(real, id);
+    mpu_rb_fx(FX_START, id, option, v);
+    return v;
+}
+
+static void voice_stop_real(u8* m, s32 r);
+void frame_facts_sounds(void) {
+    s32 op[4]; // kind, id, option, voice
+    while (mpu_rb_fx_next(op)) {
+        u8* m = func_8000704C_main();
+        s32 v = op[3], r;
+        if (m == NULL || v < 0 || v >= VOICES) {
+            if (m != NULL && op[0] == FX_STOP) voice_stop_real(m, -1);
+            continue;
+        }
+        switch (op[0]) {
+            case FX_START:
+                r = fx_real(op[1], op[2]);
+                real_of[v] = r;
+                start_of[v] = r >= 0 ? VOICE_START(m, r) : 0;
+                break;
+            case FX_MOVE:
+                if (op[1] >= 0 && op[1] < VOICES) {
+                    real_of[v] = real_of[op[1]];
+                    start_of[v] = start_of[op[1]];
+                }
+                break;
+            case FX_STOP:
+            case FX_UNHEARD:
+                r = real_of[v];
+                if (r >= 0 && r < *(s32*)(m + 0x14) && VOICE_STATE(m, r) != 0 && *(s16*)(VOICE(m, r) + 0xE) == op[1]) {
+                    voice_stop_real(m, r);
+                }
+                break;
+        }
+    }
+}
+
+// @recomp The stand-in for the voice it got.
+RECOMP_PATCH s32 func_80007064_main(s32 id) {
+    return fx_start(id, 0);
+}
+
+// @recomp The stand-in for the voice it got. The options are the decomp's UnkAudStruct (src/audio.c).
+RECOMP_PATCH s32 func_8004AC5C_main(s16 id, s16 player) {
+    return fx_start(id, player + 1);
+}
+
+// @recomp Whether the stand-in plays, from the facts. The game's gave the real voice's state; its callers only test it
+// against 0.
+RECOMP_PATCH s32 func_800078F8_main(s32 v) {
+    if (v < 0 || v >= voice_count()) {
+        return 0;
+    }
+    return voice_in_use(v) ? 2 : 0;
+}
+
+// The four setters: a voice's byte or halfword, and a message to the sound thread; -1 sets every voice's.
+static void voice_set(s32 v, s32 value, s32 offset, s32 size, s32 code_one, s32 code_all) {
+    u8* m = func_8000704C_main();
+    s32 r = real_voice(v), i;
+    if (m == NULL || r == NO_VOICE) {
+        return;
+    }
+    if (r < 0) {
+        for (i = 0; i < *(s32*)(m + 0x14); i++) {
+            if (size == 2) {
+                *(s16*)(VOICE(m, i) + offset) = value;
+            } else {
+                *(VOICE(m, i) + offset) = value;
+            }
+        }
+        func_80006CD4_main(0, code_all, value);
+        return;
+    }
+    if (size == 2) {
+        *(s16*)(VOICE(m, r) + offset) = value;
+    } else {
+        *(VOICE(m, r) + offset) = value;
+    }
+    func_80006CD4_main(r, code_one, value);
+}
+
+// @recomp Through the stand-in (the volume).
+RECOMP_PATCH void func_80007B28_main(s32 v, s32 value) { voice_set(v, value, 0x1A, 1, 2, 4); }
+// @recomp Through the stand-in (the pitch).
+RECOMP_PATCH void func_80007BD4_main(s32 v, s32 value) { voice_set(v, value, 0x18, 2, 5, 6); }
+// @recomp Through the stand-in.
+RECOMP_PATCH void func_80007C80_main(s32 v, s32 value) { voice_set(v, value, 0x1B, 1, 7, 8); }
+// @recomp Through the stand-in.
+RECOMP_PATCH void func_80007D2C_main(s32 v, s32 value) { voice_set(v, value, 0x1C, 1, 9, 10); }
+
+// Ends real voice r (-1 every voice) as the game's func_80007DD8_main did.
+static void voice_stop_real(u8* m, s32 r) {
+    s32 i;
+    *(s16*)(m + 0x34) = 1;
+    if (r < 0) {
+        func_80006CD4_main(0, 0xC, 0);
+        for (i = 0; i < *(s32*)(m + 0x14); i++) {
+            if (VOICE_STATE(m, i) >= 2) {
+                VOICE_STATE(m, i) = 1;
+            }
+        }
+    } else if (VOICE_STATE(m, r) >= 2) {
+        func_80006CD4_main(r, 0xB, 0);
+        VOICE_STATE(m, r) = 1;
+    }
+    *(s16*)(m + 0x34) = 0;
+}
+
+// @recomp Through the stand-in, which a stopped sound no longer holds.
+RECOMP_PATCH void func_80007DD8_main(s32 v) {
+    u8* m = func_8000704C_main();
+    s32 r = real_voice(v);
+    // Freed whether this PC's sound had ended already or not, as the game stops it on every PC. Freed only where the
+    // sound still played, a stand-in stopped within the facts' delay of its start stayed in use on the PCs whose sound
+    // had ended and not on the others, and the next sound effect got another stand-in on each: a minigame player's
+    // voice (func_800E19FC_minigame keeps it at 0xC5 of the player's data) parted PCs in np_test's Awful Tower and Slot
+    // Synch over a bad network.
+    mpu_rb_fx(FX_STOP, v >= 0 && v < VOICES ? sound_of[v] : -1, 0, v);
+    if (v >= 0 && v < VOICES) {
+        started[v] = NEVER;
+    }
+    if (m == NULL || r == NO_VOICE) {
+        stack_cleared_short();
+        return;
+    }
+    voice_stop_real(m, r);
+    stack_cleared_short();
+}
+
+// @recomp Stops sound id wherever it plays (func_8000793C_main finds its real voice), stopping the real voice rather
+// than through a stand-in. Its two callers don't use what it gives.
+RECOMP_PATCH s32 func_8004AD8C_main(s16 id) {
+    u8* m = func_8000704C_main();
+    s32 r = func_8000793C_main(id);
+    if (r != -1 && m != NULL) {
+        voice_stop_real(m, r);
+    }
+    return (s16)r;
+}
+
+// ---- Online play (patches/netplay.c) ----
+// This frame's facts, which FlushController reports, and in their place every PC's joined (busy or playing on one PC
+// is busy or playing on all), taken `age` frames back (the oldest PC's): the same on every PC.
+u32 frame_facts_here(void) {
+    return facts;
+}
+
+void frame_facts_agreed(u32 agreed, u32 age) {
+    facts = agreed;
+    facts_from = (frame_now > age) ? frame_now - age : 0;
+}
