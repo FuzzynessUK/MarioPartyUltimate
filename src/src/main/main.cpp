@@ -76,7 +76,7 @@ bool mpu_online_rumble(); // ultimate_online.cpp
 #endif
 
 extern const std::string version_string; // (ultimate_update.cpp has it too)
-const std::string version_string = "1.0.3"; // Ultimate's own: the updater compares it with the newest release's
+const std::string version_string = "1.0.4"; // Ultimate's own: the updater compares it with the newest release's
 static const std::string base_version = "0.2.127"; // of Mario Party 3: Recompiled, which this is built on: mods go by it
 
 template<typename... Ts>
@@ -640,25 +640,22 @@ int main(int argc, char** argv) {
     }
 
 #if (defined(__linux__) || defined(_WIN32)) && !defined(__EMSCRIPTEN__)
-    // RecompFrontend finds assets/ (and portable.txt) in the working directory, which a desktop launcher or a shell
-    // elsewhere doesn't set to the release's folder: when assets/ isn't there, work from the program's own folder.
-    // A dev build run from the repo's root keeps the root, which is where assets/ is.
+    // RecompFrontend finds assets/ (and portable.txt) in the working directory. The program's own folder comes first: a
+    // shortcut (Steam's "Start In") may name another one, and with an older version's assets/ in it the menu had buttons
+    // without pictures. A dev build, which has no assets/ beside it, keeps the folder it was run from.
     {
         std::error_code ec;
-        if (!std::filesystem::is_directory("assets", ec)) {
 #ifdef _WIN32
-            // Windows' longest path, so GetModuleFileNameW never cuts it short; it returns 0 if it fails, and an empty
-            // path has no assets/. ec still holds is_directory's "not found", which read_symlink clears on Linux.
-            std::wstring exe_path(32768, L'\0');
-            exe_path.resize(GetModuleFileNameW(nullptr, exe_path.data(), static_cast<DWORD>(exe_path.size())));
-            std::filesystem::path exe_dir = std::filesystem::path(exe_path).parent_path();
-            ec.clear();
+        // Windows' longest path, so GetModuleFileNameW never cuts it short; it returns 0 if it fails, and an empty
+        // path has no assets/.
+        std::wstring exe_path(32768, L'\0');
+        exe_path.resize(GetModuleFileNameW(nullptr, exe_path.data(), static_cast<DWORD>(exe_path.size())));
+        std::filesystem::path exe_dir = std::filesystem::path(exe_path).parent_path();
 #else
-            std::filesystem::path exe_dir = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path();
+        std::filesystem::path exe_dir = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path();
 #endif
-            if (!ec && std::filesystem::is_directory(exe_dir / "assets", ec)) {
-                std::filesystem::current_path(exe_dir, ec);
-            }
+        if (!ec && !exe_dir.empty() && std::filesystem::is_directory(exe_dir / "assets", ec)) {
+            std::filesystem::current_path(exe_dir, ec);
         }
     }
 #endif
