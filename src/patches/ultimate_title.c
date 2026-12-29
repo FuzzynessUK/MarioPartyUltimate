@@ -140,6 +140,89 @@ s16 mpu_song(s32 game, s16 n) {
     return n;
 }
 
+// What a song of Mario Party's tells the game that plays to it (Mario Bandstand): it counts each player's notes in a
+// channel's volume, pan or echo. The original asks the player of the song; here the song's own file is read as far as the
+// time it has played (in microseconds), so that every copy of a match has the same.
+typedef struct { const u8* p; const u8* back; s32 left; } SongTrack; // (a byte 0xFE: so many bytes again from so far back)
+static u8 song_byte(SongTrack* t) {
+    u8 v;
+    if (t->left > 0) {
+        t->left--;
+        return *t->back++;
+    }
+    v = *t->p++;
+    if (v != 0xFE) return v;
+    if (*t->p == 0xFE) {
+        t->p++;
+        return v;
+    }
+    t->back = t->p - 1 - (t->p[0] << 8 | t->p[1]);
+    t->left = t->p[2] - 1;
+    t->p += 3;
+    return *t->back++;
+}
+static u32 song_number(SongTrack* t) {
+    u32 v = 0;
+    u8 b;
+    do {
+        b = song_byte(t);
+        v = v << 7 | (b & 0x7F);
+    } while (b & 0x80);
+    return v;
+}
+void mpu_song_cue(s16 n, s32 channel, u32 us, u8* volume, u8* pan, u8* echo) {
+    static u8 file[0x800] __attribute__((aligned(16)));
+    static s16 has = -1;
+    u32* s = (u32*)(sSongs + n * 16);
+    u32 end = 0, tick = 0, tempo = 500000, status = 0, per, k;
+    SongTrack t;
+    *volume = 127; *pan = 64; *echo = 0;
+    if (n < 0 || n >= MP3_SONGS + MP2_SONGS + MP1_SONGS || s[3] == 0 || s[3] > sizeof(file)) return;
+    if (has != n) dmaRead(s[2], file, (s[3] + 15) & ~15), has = n;
+    per = ((u32*)file)[16]; // (ticks in a beat)
+    if (per == 0) return;
+    // How many ticks: the first track has the tempo.
+    for (k = 0; k < 16; k++) {
+        const u32 at = ((u32*)file)[k];
+        u32 now = 0, a, b, more;
+        if (at < 68 || at >= s[3]) continue;
+        t.p = file + at; t.back = NULL; t.left = 0;
+        status = 0;
+        while (t.p < file + s[3]) {
+            now += song_number(&t);
+            if (k == 0) {
+                more = (now - tick) * (tempo / per);
+                if (more > us) break;
+                us -= more;
+                tick = now;
+            } else if (now > end) {
+                break;
+            }
+            a = song_byte(&t);
+            if (a == 0xFF) {
+                a = song_byte(&t);
+                if (a == 0x51) {
+                    a = song_byte(&t) << 16;
+                    a |= song_byte(&t) << 8;
+                    a |= song_byte(&t);
+                    if (k == 0) tempo = a;
+                    continue;
+                }
+                break; // (its end; none of these songs repeats)
+            }
+            if (a & 0x80) status = a, a = song_byte(&t);
+            if ((status & 0xF0) == 0xC0 || (status & 0xF0) == 0xD0) continue;
+            b = song_byte(&t);
+            if ((status & 0xF0) == 0x90) song_number(&t); // (how long the note is)
+            if ((status & 0xF0) != 0xB0 || (status & 15) != channel) continue;
+            if (a == 7) *volume = b;
+            if (a == 10) *pan = b;
+            if (a == 91) *echo = b;
+        }
+        if (k == 0) end = tick + us / (tempo / per);
+    }
+}
+
 // The song over the board's: a battle's (0x3E) is MP2's own on its boards (its 0x3D).
 extern s32 mpu_board;
 
@@ -158,6 +241,26 @@ static s32 stars_now(void) {
     return n;
 }
 static s32 sLampStars;
+void func_800039A4_main(s16 h, s16 frames);
+// The lamp's star was turned down, or there were too few coins for it: MP3's boards end its song there, MP1's and MP2's
+// know no lamp.
+static s16 sGenieSong = -1; // on MP2's boards the lamp is MP2's Mushroom Genie's scene, with a song of its own over the board's
+void mpu_genie_song(s16 h) {
+    sGenieSong = h;
+    sLampStars = stars_now();
+}
+void mpu_lamp_song_declined(void) {
+    if (sGenieSong != -1) { // (a star that is taken ends it itself)
+        if (stars_now() <= sLampStars) func_800039A4_main(sGenieSong, 0x3C);
+        mpu_vm_log(16, -0x3D, sGenieSong);
+        sGenieSong = -1;
+        return;
+    }
+    if (!sLampSong || stars_now() > sLampStars) return;
+    mpu_vm_log(16, -0x3C, *(s16*)0x800D037E);
+    if (mpu_board >= 1 && mpu_board <= 14) func_800039A4_main(*(s16*)0x800D037E, 0x3C);
+    sLampSong = 0;
+}
 // (every frame) An MP1 board's star is his: its fanfare is an effect.
 void mpu_lamp_song_watch(void) {
     if (sLampSong && mpu_board >= 7 && mpu_board <= 14 && stars_now() > sLampStars) mpu_lamp_song_end(0);

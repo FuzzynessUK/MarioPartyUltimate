@@ -70,10 +70,10 @@ index b75b29b..fb54363 100644
      void register_overlays();
 diff --git a/include/mpu_faces.h b/include/mpu_faces.h
 new file mode 100644
-index 0000000..611a2cd
+index 0000000..5059633
 --- /dev/null
 +++ b/include/mpu_faces.h
-@@ -0,0 +1,307 @@
+@@ -0,0 +1,310 @@
 +// Mario Party Ultimate: Waluigi's and Daisy's small pictures in MP1: the MP2 helper's engines/mp2/include/mpu_faces.h
 +// for MP1's files (the sprite files are the same): the panels' faces (10/0x37 on), the portraits (10/0x183 on) and the
 +// small heads (10/0x10C on), by character. As DataRead hands Luigi's or Peach's over for a player who is really Waluigi
@@ -224,8 +224,10 @@ index 0000000..611a2cd
 +    // Whose picture MP1's file is: 0 Luigi's, 1 Peach's, -1 neither's.
 +    inline int whose(uint32_t file) {
 +        switch (file) {
-+            case 0x0A0038: case 0x0A0184: case 0x0A010D: case 0x0A00A0: case 0x00006F: case 0x300031: return 0; // (the last: Bobsled Run's bar)
-+            case 0x0A0039: case 0x0A0185: case 0x0A010E: case 0x0A00A1: case 0x000070: case 0x300032: return 1;
++            case 0x0A0038: case 0x0A0184: case 0x0A010D: case 0x0A00A0: case 0x00006F: case 0x300031:
++            case 0x3A001C: case 0x430010: return 0; // (300031: Bobsled Run's bar; the last: Mario Bandstand's staves, Handcar Havoc's map)
++            case 0x0A0039: case 0x0A0185: case 0x0A010E: case 0x0A00A1: case 0x000070: case 0x300032:
++            case 0x3A001D: case 0x430011: return 1;
 +        }
 +        return -1;
 +    }
@@ -342,7 +344,7 @@ index 0000000..611a2cd
 +                case 0x38: now = face(load, waluigi); break;
 +                case 0x6F: now = name(load, waluigi); break;
 +                case 0x31: now = bobsled_head(old, waluigi); break;
-+                case 0x10D: { // a small head
++                case 0x1C: case 0x10: case 0x10D: { // a small head
 +                    Pic head = picture(load(true, 0x13, waluigi ? 0xDF : 0xE1));
 +                    if (head.w == 0) return {};
 +                    int x0 = head.w, y0 = head.h, x1 = -1, y1 = -1;
@@ -350,11 +352,12 @@ index 0000000..611a2cd
 +                        x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y);
 +                    }
 +                    const int hw = x1 - x0 + 1, hh = y1 - y0 + 1, most = std::max(hw, hh);
-+                    const int w = std::max(1, hw * (old.w - 2) / most), h = std::max(1, hh * (old.h - 2) / most);
++                    const int line = (file & 0xFFFF) - k == 0x10D ? 2 : 0; // (room for a line round it)
++                    const int w = std::max(1, hw * (old.w - line) / most), h = std::max(1, hh * (old.h - line) / most);
 +                    Pic small = scaled(crop(head, x0, y0, hw, hh), w, h);
 +                    now = Pic(old.w, old.h);
 +                    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) now.at((old.w - w) / 2 + x, (old.h - h) / 2 + y) = small.at(x, y);
-+                    now = outlined(now, 1);
++                    if (line) now = outlined(now, 1);
 +                    break;
 +                }
 +                case 0x184: now = scaled(picture(load(true, 0x14, waluigi ? 0x1A : 0x1B)), old.w, old.h); break;
@@ -2491,7 +2494,7 @@ index 0000000..c1ae5ca
 +    }
 +}
 diff --git a/patches/widescreen.c b/patches/widescreen.c
-index e412d07..9fb1d80 100644
+index e412d07..f9534cb 100644
 --- a/patches/widescreen.c
 +++ b/patches/widescreen.c
 @@ -35,12 +35,13 @@ static s32 widened(unk_Struct00* camera) {
@@ -2538,7 +2541,24 @@ index e412d07..9fb1d80 100644
      f32 widest = board_back_widest();
      f32 past;
      s32 reach;
-@@ -1794,7 +1795,10 @@ static f32 skate_lava_factor(void) {
+@@ -1658,6 +1659,16 @@ static s32 platform_parked_near(f32 at) {
+     return at > PLATFORM_PARKED - PLATFORM_PARKED_NEAR && at < PLATFORM_PARKED + PLATFORM_PARKED_NEAR;
+ }
+ 
++// Hot Rope Jump's players wait beside the picture till they run in, which a wider one shows: unseen till then. us.toml's
++// hook calls this each frame with the player, before their own code; the scene's word is 0 while they wait, 1 as they run.
++void widescreen_rope_waits(omObjData* player) {
++    const s32 scene = *(s32*)0x800FE454;
++
++    if (scene <= 1 && player->model[0] >= 0) {
++        func_800258EC(player->model[0], 4, scene == 0 ? 4 : 0);
++    }
++}
++
+ void widescreen_platform_parked(omObjData* platform) {
+     s32 i;
+ 
+@@ -1794,7 +1805,10 @@ static f32 skate_lava_factor(void) {
  }
  
  // The number of vertices the model's lists draw from, the highest G_VTX's first and count, in each list's first
@@ -2550,7 +2570,7 @@ index e412d07..9fb1d80 100644
  static s32 model_vertices(unk2C0C0StructC0* data, s32 longest);
  
  static s32 skate_lava_vertices(unk2C0C0StructC0* data) {
-@@ -1808,6 +1812,7 @@ static s32 model_vertices(unk2C0C0StructC0* data, s32 longest) {
+@@ -1808,6 +1822,7 @@ static s32 model_vertices(unk2C0C0StructC0* data, s32 longest) {
  
      for (i = 0; i < 8; i++) {
          u32* list = (u32*)data->unk_00[i];
@@ -2558,7 +2578,7 @@ index e412d07..9fb1d80 100644
  
          if (((u32)list >> 24) != 0x80) {
              break;
-@@ -1823,6 +1828,9 @@ static s32 model_vertices(unk2C0C0StructC0* data, s32 longest) {
+@@ -1823,6 +1838,9 @@ static s32 model_vertices(unk2C0C0StructC0* data, s32 longest) {
                  }
              }
          }
@@ -2568,7 +2588,40 @@ index e412d07..9fb1d80 100644
      }
      return most;
  }
-@@ -2942,7 +2950,7 @@ static void bandstand_cursor_parked(u8* sprite) {
+@@ -1841,9 +1859,11 @@ void widescreen_skate_lava(omObjData* camera) {
+         return;
+     }
+     count = skate_lava_vertices(data);
++    // (With the model's own copy of its vertices too: on MP3's engine each picture's are made from it as the texture
++    // moves, and the lava was drawn that many times too large.)
+     // The texture coordinates' middles, and the most k can be with each still inside 16 bits.
+-    for (i = 0; i < ARRAY_COUNT(data->unk_08); i++) {
+-        unk2C0C0StructE0* buffer = data->unk_08[i];
++    for (i = -1; i < ARRAY_COUNT(data->unk_08); i++) {
++        unk2C0C0StructE0* buffer = i < 0 ? data->unk_04 : data->unk_08[i];
+ 
+         if (buffer == NULL) {
+             continue;
+@@ -1871,14 +1891,14 @@ void widescreen_skate_lava(omObjData* camera) {
+     if (k <= 1.0f) {
+         return;
+     }
+-    for (i = 0; i < ARRAY_COUNT(data->unk_08); i++) {
+-        unk2C0C0StructE0* buffer = data->unk_08[i];
++    for (i = -1; i < ARRAY_COUNT(data->unk_08); i++) {
++        unk2C0C0StructE0* buffer = i < 0 ? data->unk_04 : data->unk_08[i];
+ 
+         if (buffer == NULL) {
+             continue;
+         }
+-        for (j = 0; j < i; j++) {
+-            if (data->unk_08[j] == buffer) {
++        for (j = -1; j < i; j++) {
++            if ((j < 0 ? data->unk_04 : data->unk_08[j]) == buffer) {
+                 break;
+             }
+         }
+@@ -2942,7 +2962,7 @@ static void bandstand_cursor_parked(u8* sprite) {
      f32 width;
      s16 x;
  
@@ -2577,7 +2630,7 @@ index e412d07..9fb1d80 100644
          return;
      }
      group = D_800EE330[BANDSTAND_CURSOR_GROUP];
-@@ -2996,7 +3004,7 @@ void widescreen_slot_dark_start(u8* sprite) {
+@@ -2996,7 +3016,7 @@ void widescreen_slot_dark_start(u8* sprite) {
      }
      frame = *(u8**)data + *(s16*)(sprite + 0x52) * 12;
      width = *(u16*)(frame + 0x4) * *(f32*)(sprite + 0x14);
@@ -4152,7 +4205,7 @@ index 127305c..3fe2392 100644
      };
  
 diff --git a/us.toml b/us.toml
-index 49ca277..5c5ac5e 100644
+index 49ca277..a27b470 100644
 --- a/us.toml
 +++ b/us.toml
 @@ -53,6 +53,13 @@ func = "DataRead"
@@ -4195,7 +4248,7 @@ index 49ca277..5c5ac5e 100644
  # A minigame's corner HUD at the window's sides (lib/mario-party-engine/src/hud.cpp says how): Grab Bag, Crane Game and
  # Bash 'n' Cash each make their four players' names, coin icons and coins' digits as basic sprites at 4:3's corners, at
  # the end of the function that makes them (after its last call, before it restores ra), and keep their indexes, s16s,
-@@ -1780,3 +1806,37 @@ text = "{ void online_pipe_first(uint8_t*, recomp_context*); recomp_context save
+@@ -1780,3 +1806,43 @@ text = "{ void online_pipe_first(uint8_t*, recomp_context*); recomp_context save
  func = "func_800F731C_GameModeOverworld"
  before_vram = 0x800F7764
  text = "{ void online_pipe_chosen(uint8_t*, recomp_context*); recomp_context saved = *ctx; ctx->r4 = ctx->r23; ctx->r5 = ctx->r2; online_pipe_chosen(rdram, ctx); gpr chosen = ctx->r2; *ctx = saved; ctx->r2 = chosen; }"
@@ -4233,3 +4286,9 @@ index 49ca277..5c5ac5e 100644
 +func = "func_800429CC"
 +before_vram = 0x80042AC8
 +text = "{ void mpu_portrait(uint8_t*, gpr, int); mpu_portrait(rdram, ctx->r16, (int)(ctx->r19 & 0xFF)); }"
++
++# Hot Rope Jump's players are unseen till they run in (patches/widescreen.c, widescreen_rope_waits), the player in s3.
++[[patches.hook]]
++func = "func_800F7F14_HotRopeJump"
++before_vram = 0x800F7F94
++text = "{ void widescreen_rope_waits(uint8_t*, recomp_context*); recomp_context saved = *ctx; ctx->r4 = ctx->r19; widescreen_rope_waits(rdram, ctx); *ctx = saved; }"

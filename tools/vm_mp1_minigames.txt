@@ -130,11 +130,11 @@
 08ab20 s vm_sndp_mix
 08b160 r alCents2Ratio
 # music
-00bebc s vm_nothing
+00bebc s vm_song
 00c144 s vm_song_state
 00c5c4 s vm_nothing
 00c64c s vm_nothing
-00c748 s vm_nothing
+00c748 s vm_song_cue
 060198 s vm_song_stop
 060214 r func_8004A9DC_main
 060268 r func_8004AA38_main

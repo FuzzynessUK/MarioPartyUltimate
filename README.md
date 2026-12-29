@@ -25,15 +25,15 @@ project, not connected with or endorsed by Nintendo or Hudson Soft.
 - **All 20 party boards:** 8 from Mario Party, 6 from Mario Party 2 and 6 from Mario Party 3. The Mario Party and
   Mario Party 2 boards keep their own intros, events and endings.
 - **Mario Party 3's items on every board,** and Mario Party 2's too. Choose one game's items, both, or your own list.
-- **Hidden blocks on every board.**
-- **Added spaces:** put Battle, Bowser, Chance Time, Game Guy and Item Spaces or a shop on Mario Party boards, and Mario
-  Party's Mushroom and Mini-Game Spaces on the others.
+- **Hidden blocks on every board:** Mario Party 3's, Mario Party's, or both.
+- **Added spaces:** put Battle, Bowser, Chance Time, Game Guy, Item and Bank Spaces or a shop on Mario Party boards, and
+  Mario Party's Mushroom and Mini-Game Spaces on the others.
 - **Choose your Boo, Bowser and Chance Time:** each can be the one from the game you like best.
 - **Handicap stars,** bonus stars on or off, 10 to 50 turns, and faster movement, maps and messages.
 - **A save every turn,** if you like: load one of your last five parties and carry on, offline or online.
 
 ### Minigames
-- **174 minigames** from the three games, mixed on every board or picked from your own list.
+- **186 minigames** from the three games, mixed on every board or picked from your own list.
 - **Free Play:** any minigame, any time.
 - **Tournament:** a set number of rounds, with points and rules for who picks.
 - **Play All Minigames:** every one of them, one after the other.

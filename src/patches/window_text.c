@@ -83,3 +83,116 @@ RECOMP_PATCH void HuSprAttrSet(s16 group, s16 member, s32 attr) {
     sprite_ptr->unk_5C |= attr;
     sprite_ptr->unk_24 = sprite_ptr->unk_5C;
 }
+
+// Several players may be the same character. Where a message names the three others, in the players' order (whom Boo, an item
+// or a duel is for), or all four, and any two of the party share a character, each has their outfit: "Peach", "Peach Western"
+// (the party page gives nobody the outfit of another in the same character; should it be so, their numbers follow).
+// The words to come in a message are given one by one, so the first are gone over again when the last is there.
+static char sNamed[4][24];
+s32 mpu_outfit(s32 pad, s32 chr); // (mpu_whose.cpp)
+static s16 sNamesWin = -1;
+static s8 sNamesOf[4] = { -1, -1, -1, -1 }; // the characters named so far, by place
+
+static s32 name_of(u32 what) { // the character a word is the name of (MP3's text, or letters as they are), or -1
+    static const char* const names[8] = { "MARIO", "LUIGI", "PEACH", "YOSHI", "WARIO", "DK", "WALUIGI", "DAISY" };
+    const u8* c = (const u8*)what;
+    s32 k, i, n;
+    if (what >= 0x1C00 && what < 0x1C08) return what - 0x1C00;
+    if (what <= 0x80000000) return -1;
+    for (k = 0; k < 8; k++) {
+        for (i = n = 0; i < 24 && c[i]; i++) {
+            u8 l = c[i] >= 'a' && c[i] <= 'z' ? c[i] - 32 : c[i];
+            if (l <= ' ') continue; // (colours)
+            if (names[k][n] == 0 || l != (u8)names[k][n]) break;
+            n++;
+        }
+        if (c[i] == 0 && names[k][n] == 0) return k;
+    }
+    return -1;
+}
+static void insert(s16 win_id, u32 what, s8 place) { // func_8005B6BC_main as it was
+    TextWindow* win = &D_800CC69C_main[win_id];
+    if (win->unk_B8[place] != 0 && win->usingStringIDBool[place] != 0) func_800365E8_main(win->unk_B8[place]);
+    if (0x80000000 < what) {
+        win->usingStringIDBool[place] = 0;
+        win->unk_B8[place] = (char*)what;
+    } else {
+        win->usingStringIDBool[place] = 1;
+        win->unk_B8[place] = func_800364DC_main((void*)what);
+    }
+    win->unk_B2[place] = -1;
+}
+u32 mpu_numbered_name(s32 p) { // player p's name with their outfit, or 0 where nobody shares a character
+    static const char* const names[8] = { "Mario", "Luigi", "Peach", "Yoshi", "Wario", "DK", "Waluigi", "Daisy" };
+    static const char* const lands[6] = { "", " Western", " Pirate", " Horror", " Space", " Mystery" };
+    s32 k, i, n, outfit, shared = 0, alike = 0;
+    const char* name;
+    for (k = 1; k < 4; k++) for (i = 0; i < k; i++) shared |= GwPlayer[i].chr == GwPlayer[k].chr;
+    if (!shared || p < 0 || p > 3 || GwPlayer[p].chr > 7) return 0;
+    name = names[GwPlayer[p].chr];
+    outfit = mpu_outfit(GwPlayer[p].pad, GwPlayer[p].chr);
+    for (k = 0; k < 4; k++) alike |= k != p && GwPlayer[k].chr == GwPlayer[p].chr && mpu_outfit(GwPlayer[k].pad, GwPlayer[k].chr) == outfit;
+    for (n = 0; name[n]; n++) sNamed[p][n] = name[n];
+    name = lands[outfit < 0 || outfit > 5 ? 0 : outfit];
+    for (i = 0; name[i]; i++) sNamed[p][n++] = name[i];
+    if (alike) {
+        sNamed[p][n++] = ' ';
+        sNamed[p][n++] = 'P';
+        sNamed[p][n++] = '1' + p;
+    }
+    sNamed[p][n] = 0;
+    return (u32)sNamed[p];
+}
+s32 mpu_longest_name(void) { // the letters of the longest of them, 0 where nobody shares a character
+    s32 p, n, most = 0;
+    for (p = 0; p < 4; p++) {
+        const char* name = (const char*)mpu_numbered_name(p);
+        if (name == NULL) return 0;
+        for (n = 0; name[n]; n++) {}
+        if (n > most) most = n;
+    }
+    return most;
+}
+// How wide a word to come is (func_8006022C_main as it was): what a window's size is reckoned by, before it is there.
+void func_800605A4_main(u32 what);
+static s8 sMeasured[4] = { -1, -1, -1, -1 };
+static void measure(u32 what, s16 place) {
+    *(u8*)0x800BDA6A = 1;
+    *(s16*)0x800BDA6E = 0;
+    *(s16*)0x800BDA6C = 0;
+    func_800605A4_main(what);
+    *(u8*)0x800CD2A4 = 0;
+    *(u8*)(0x800D5206 + place) = *(u8*)0x800BDA6D;
+}
+static void number_names(s16 win_id, s32 count, const s8* of) { // (no window: their widths)
+    s32 who[4], k, p;
+    for (k = p = 0; k < count; k++, p++) {
+        if (count == 3 && p == GwSystem.current_player_index) p++;
+        if (p > 3 || of[k] != GwPlayer[p].chr) return;
+        who[k] = p;
+    }
+    for (k = 0; k < count; k++) {
+        const u32 name = mpu_numbered_name(who[k]);
+        if (name && win_id < 0) measure(name, k);
+        else if (name) insert(win_id, name, k);
+    }
+}
+RECOMP_PATCH void func_8006022C_main(u32 what, s16 place) {
+    s32 k;
+    measure(what, place);
+    if (place < 0 || place > 3) return;
+    if (place == 0) for (k = 0; k < 4; k++) sMeasured[k] = -1;
+    sMeasured[place] = name_of(what);
+    if (place >= 2) number_names(-1, place + 1, sMeasured);
+}
+RECOMP_PATCH void func_8005B6BC_main(s16 win_id, u32 what, s8 place) {
+    s32 k;
+    insert(win_id, what, place);
+    if (place < 0 || place > 3) return;
+    if (sNamesWin != win_id || place == 0) {
+        for (k = 0; k < 4; k++) sNamesOf[k] = -1;
+        sNamesWin = win_id;
+    }
+    sNamesOf[place] = name_of(what);
+    if (place >= 2) number_names(win_id, place + 1, sNamesOf);
+}

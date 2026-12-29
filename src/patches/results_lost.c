@@ -1,0 +1,403 @@
+// MP3's results after a minigame on a board, as they are but for coins lost. No minigame of MP3's takes any there; many of MP1's do
+// (Bowl Over, Limbo Dance, Pedal Power, Hot Bob-omb...). As it was, a player's total didn't count down before the board, and with nobody
+// winning any its step that gives the coins was left out: what was lost stayed.
+#include "patches.h"
+#include "common.h"
+#include "overlays/ovl_80_shared_board/105D50.h"
+
+typedef struct PlayerResult {
+    /* 0x00 */ s8 idx;
+    /* 0x01 */ s8 unk_01;
+    /* 0x02 */ s8 unk_02;
+    /* 0x03 */ s8 unk_03;
+    /* 0x04 */ s16 score;
+    /* 0x06 */ s16 coin;
+    /* 0x08 */ s16 gameCoin;
+    /* 0x0A */ s16 bonusCoin;
+} PlayerResult; // sizeof 0x0C
+extern PlayerResult D_8010B018_mgresultboard[4];
+extern PlayerResult D_8010B048_mgresultboard[4];
+extern s8 D_8010AAFC_mgresultboard;
+
+void func_8000BBFC_main(u16, u8);
+void func_8000BC48_main(u16, u16); 
+void func_8000BEAC_main(u16, u8, u8, u8);
+void func_8010705C_mgresultboard(Gfx**, s32, s32);
+void func_80107B40_mgresultboard(void);
+void func_80107D00_mgresultboard(void);
+void func_80108700_mgresultboard(void);
+void func_8010A000_mgresultboard(void);
+void func_8010A930_mgresultboard(void);
+void func_80105C08_mgresultboard(void);
+void func_80105CE8_mgresultboard(omObjData *);
+void func_80106DE8_mgresultboard(void);
+void func_80106F40_mgresultboard(omObjData *);
+void func_80106FC8_mgresultboard(void);
+void func_80107188_mgresultboard(void);
+void func_80107234_mgresultboard(void);
+void func_800E6630_shared_board(u32);
+void MBBackCreate(s32, s32);
+void func_80107024_mgresultboard(void);
+extern s32 D_8010AD0C_mgresultboard[];
+void MBBackClose(void);
+void MBBackKill(void);
+s32 func_80106A80_mgresultboard(s8);
+s32 func_80106C80_mgresultboard(s8);
+s32 func_80106D50_mgresultboard(s32, s32);
+s32 func_80106D88_mgresultboard(s32, s16);
+s32 func_80106DB8_mgresultboard(s8, s16);
+void func_80107234_mgresultboard(void);
+void func_80107650_mgresultboard(s8);
+void func_80107800_mgresultboard(s32);
+void func_801079B0_mgresultboard(s32);
+void func_80107A58_mgresultboard(void);
+s32 func_80109A90_mgresultboard(s32, s8, s16);
+
+typedef struct Unk {
+    s32 unk_00;
+} Unk;
+
+extern Unk D_8010AEA0_mgresultboard; //unknown size
+extern u32 D_8010AAF0_mgresultboard;
+extern f32 D_8010AAF4_mgresultboard;
+extern s32 D_8010AAF8_mgresultboard;
+extern s32 D_8010AD90_mgresultboard;
+extern s8 D_8010AD94_mgresultboard;
+s32 func_8010A864_mgresultboard(omObjData *, s8, s8); /* extern */
+extern omObjData *D_8010AFE0_mgresultboard;
+
+// updates mg star coins on results scene load
+// main state machine behind scoreboard and how it animates
+RECOMP_PATCH void func_80105CE8_mgresultboard(omObjData *arg0) {
+    PlayerResult *temp_v0_13;
+    s32 coinTotal;
+    s32 currentCoin;
+    s16 var_a1;
+    s32 temp_v0;
+    s8 var_a0;
+    u16 buttonPressed;
+    u16 cpuCount;
+    s32 var_s3;
+    s32 var_s5;
+    u32 state;
+    s32 var_v1_3;
+    PlayerResult *temp_a0_5;
+    s8 i;
+    s8 playerIdx;
+
+    var_s5 = 0;
+    state = D_8010AAF0_mgresultboard;
+    var_s3 = 0;
+
+    switch (state) {
+        case 0:
+            HuAudSeqPlay(0x14);
+            D_8010AD90_mgresultboard = 0;
+            state++;
+            break;
+        case 1:
+            if (D_8010AAF8_mgresultboard == 1) {
+                WipeCreateIn(0xFF, 0x10);
+                state++;
+            }
+            break;
+        case 2:
+            D_8010AD90_mgresultboard++;
+            if (D_8010AD90_mgresultboard >= 0x14) {
+                D_8010AD94_mgresultboard = 0;
+                D_8010AD90_mgresultboard = 0;
+                state++;
+            }
+            break;
+        case 3:
+            D_8010AD90_mgresultboard++;
+            if (D_8010AD90_mgresultboard >= ((s32)(40.0f / D_8010AAF4_mgresultboard) + (s32)(15.0f / D_8010AAF4_mgresultboard))) {
+                D_8010AD90_mgresultboard = 0;
+                D_8010AD94_mgresultboard = 0;
+                state++;
+            }
+            break;
+        case 4:
+            D_8010AD94_mgresultboard = 0;
+            for (i = 0; i < MB_MAX_PLAYERS; i++) {
+                coinTotal = GwPlayer[D_8010B048_mgresultboard[i].idx].bonusCoin;
+                coinTotal += GwPlayer[D_8010B048_mgresultboard[i].idx].gameCoin;
+                if (coinTotal <= 0) {
+                    D_8010AD94_mgresultboard++;
+                }
+            }
+
+            if (D_8010AD94_mgresultboard >= 4) {
+                D_8010AD90_mgresultboard = 0;
+                state = 0x10;
+                for (i = 0; i < MB_MAX_PLAYERS; i++) if (GwPlayer[i].gameCoin + GwPlayer[i].bonusCoin != 0) state = 8; // nobody has won any, some have lost some
+            } else {
+                D_8010AD94_mgresultboard = 0;
+                D_8010AD90_mgresultboard = 0;
+                state++;
+            }
+            break;
+        case 5:
+            var_s3 = 0;
+            for (i = 0; i < MB_MAX_PLAYERS; i++) {
+                playerIdx = D_8010B048_mgresultboard[i].idx;
+                coinTotal = GwPlayer[playerIdx].gameCoin;
+                coinTotal += GwPlayer[playerIdx].bonusCoin;
+                if (coinTotal > 0) {
+                    var_s5++;
+                    var_s3 = func_80106D88_mgresultboard(i, ((((rand8()) << 8) | (rand8())) % 1000));
+                    func_80107800_mgresultboard(i);
+                } else {
+                    func_80107650_mgresultboard(i);
+                }
+            }
+
+            if (var_s3 == 1) {
+                if (++D_8010AD90_mgresultboard >= 2) {
+                    D_8010AD90_mgresultboard = 0;
+                    state++;
+                }
+            }
+            break;
+        case 6:
+            var_s3 = 0;
+            for (i = 0; i < MB_MAX_PLAYERS; i++) {
+                coinTotal = GwPlayer[D_8010B048_mgresultboard[i].idx].gameCoin;
+                coinTotal += GwPlayer[D_8010B048_mgresultboard[i].idx].bonusCoin;
+                if (coinTotal > 0) {
+                    var_s3 = func_80106D88_mgresultboard(i, coinTotal);
+                    func_80107800_mgresultboard(i);
+                    var_s5++;
+                } else {
+                    func_80107650_mgresultboard(i);
+                }
+            }
+
+            for (i = 0; i < MB_MAX_PLAYERS; i++) {
+                coinTotal = GwPlayer[D_8010B048_mgresultboard[i].idx].bonusCoin;
+                if (coinTotal >= 10) {
+                    func_80106D50_mgresultboard(i, 4);
+                    var_s5++;
+                }
+            }
+            if (var_s3 == 1) {
+                D_8010AD90_mgresultboard = 0;
+                state++;
+            }
+
+            break;
+        case 7:
+            D_8010AD90_mgresultboard++;
+            if (!(D_8010AD90_mgresultboard < ((s32)(40.0f / D_8010AAF4_mgresultboard) + (s32)(15.0f / D_8010AAF4_mgresultboard)))) {
+                D_8010AD90_mgresultboard = 0;
+                state++;
+            }
+            break;
+        case 8:
+            var_s3 = 0;
+            for (i = 0; i < MB_MAX_PLAYERS; i++) {
+                coinTotal = GwPlayer[D_8010B048_mgresultboard[i].idx].gameCoin;
+                coinTotal += GwPlayer[D_8010B048_mgresultboard[i].idx].bonusCoin;
+                if (coinTotal != 0) {
+                    var_s5++;
+                    var_s3 = func_80106DB8_mgresultboard(i, ((((rand8()) << 8) | (rand8())) % 1000));
+                    func_80107800_mgresultboard(i);
+
+                } else {
+                    func_80107650_mgresultboard(i);
+                }
+            }
+
+            if (var_s3 == 1) {
+                D_8010AD90_mgresultboard++;
+                if (D_8010AD90_mgresultboard >= 2) {
+                    D_8010AD90_mgresultboard = 0;
+                    state++;
+                }
+                break;
+            }
+            break;
+        case 9:
+            var_s3 = 0;
+            for (i = 0; i < MB_MAX_PLAYERS; i++) {
+                currentCoin = GwPlayer[D_8010B048_mgresultboard[i].idx].coin;
+                coinTotal = GwPlayer[D_8010B048_mgresultboard[i].idx].gameCoin;
+                if ((coinTotal += GwPlayer[D_8010B048_mgresultboard[i].idx].bonusCoin) != 0) {
+                    var_s3 = func_80106DB8_mgresultboard(i, currentCoin + coinTotal);
+                    func_80107800_mgresultboard(i);
+                    var_s5++;
+                } else {
+                    func_80107650_mgresultboard(i);
+                }
+            }
+
+            if (var_s3 == 1) {
+                D_8010AD90_mgresultboard = 0;
+                state++;
+            }
+            break;
+        case 10:
+            D_8010AD90_mgresultboard++;
+            if (!(D_8010AD90_mgresultboard < ((s32)(40.0f / D_8010AAF4_mgresultboard) + (s32)(15.0f / D_8010AAF4_mgresultboard)))) {
+                D_8010AD90_mgresultboard = 0;
+                state++;
+            }
+            break;
+        case 11:
+            for (i = 0; i < MB_MAX_PLAYERS; i++) {
+                D_8010B018_mgresultboard[i] = D_8010B048_mgresultboard[i];
+                playerIdx = D_8010B048_mgresultboard[i].idx;
+                currentCoin = GwPlayer[playerIdx].coin;
+                coinTotal = GwPlayer[playerIdx].gameCoin;
+                coinTotal += GwPlayer[playerIdx].bonusCoin;
+
+                if (currentCoin + coinTotal < 0x3E8) {
+                    GwPlayer[playerIdx].coin = currentCoin + coinTotal;
+                } else {
+                    GwPlayer[playerIdx].coin = 0x3E7;
+                }
+                GwPlayer[playerIdx].gameCoin = 0;
+                GwPlayer[playerIdx].bonusCoin = 0;
+            }
+            state++;
+            func_80107234_mgresultboard();
+            break;
+        case 12:
+            D_8010AD94_mgresultboard = 0;
+            for (i = 0; i < MB_MAX_PLAYERS; i++) {
+                var_a0 = 0;
+                if (D_8010B048_mgresultboard[i].unk_01 != D_8010B018_mgresultboard[i].unk_01) {
+                    D_8010AD94_mgresultboard++;
+                    var_a0 = 1;
+                }
+
+                if (D_8010B048_mgresultboard[i].idx != D_8010B018_mgresultboard[i].idx) {
+                    D_8010AD94_mgresultboard++;
+                    var_a0++;
+                }
+
+                if (D_8010B018_mgresultboard[i].bonusCoin >= 10) {
+                    D_8010AD94_mgresultboard++;
+                    var_a0++;
+                }
+
+                if (var_a0 > 0) {
+                    playerIdx = D_8010B048_mgresultboard[i].idx;
+                    if (GwPlayer[playerIdx].stat & 1) {
+                        continue;
+                    } else {
+                        omVibrate(playerIdx, 5, 0, 5);
+                    }
+                }
+            }
+
+            if (D_8010AD94_mgresultboard == 0) {
+                D_8010AD90_mgresultboard = 0;
+                state = 0xF;
+            } else {
+                D_8010AD94_mgresultboard = 0;
+                state++;
+            }
+            break;
+        case 13:
+            var_s3 = 0;
+            for (i = 0; i < MB_MAX_PLAYERS; i++) {
+                var_a1 = D_8010B048_mgresultboard[i].unk_01 != D_8010B018_mgresultboard[i].unk_01;
+                if (D_8010B048_mgresultboard[i].idx != D_8010B018_mgresultboard[i].idx) {
+                    var_a1 = 1;
+                }
+                if (D_8010B018_mgresultboard[i].bonusCoin >= 10) {
+                    var_a1 = 1;
+                }
+                if (var_a1 == 1) {
+                    var_s3 = func_80106A80_mgresultboard(i);
+                    func_80107800_mgresultboard(i);
+                    var_s5 += 1;
+                } else {
+                    func_80107650_mgresultboard(i);
+                }
+            }
+
+            if (var_s3 == 1) {
+                D_8010AD94_mgresultboard += 1;
+            }
+            if (D_8010AD94_mgresultboard >= 2) {
+                D_8010AD94_mgresultboard = 0;
+                state++;
+            }
+            break;
+        case 14:
+            for (i = 0; i < MB_MAX_PLAYERS; i++) {
+                var_a1 = D_8010B048_mgresultboard[i].unk_01 != D_8010B018_mgresultboard[i].unk_01;
+                if (D_8010B048_mgresultboard[i].idx != D_8010B018_mgresultboard[i].idx) {
+                    var_a1 = 1;
+                }
+                if (D_8010B018_mgresultboard[i].bonusCoin >= 10) {
+                    var_a1 = 1;
+                }
+                if (var_a1 == 1) {
+                    var_s3 = func_80106C80_mgresultboard(i);
+                    func_80107800_mgresultboard(i);
+                    var_s5++;
+                }
+            }
+
+            if (var_s3 == 1) {
+                D_8010AD90_mgresultboard = 0;
+                state++;
+            }
+            break;
+        case 15:
+            D_8010AD90_mgresultboard++;
+            if (D_8010AD90_mgresultboard >= 30) {
+                for (i = 0; i < MB_MAX_PLAYERS; i++) {
+                    func_80107800_mgresultboard(i);
+                }
+                D_8010AD90_mgresultboard = 0;
+                state++;
+            }
+            break;
+        case 16:
+            D_8010AD90_mgresultboard++;
+            if (D_8010AD90_mgresultboard >= 40) {
+                D_8010AD90_mgresultboard = 0;
+                state++;
+            }
+            break;
+        case 17:
+            for (i = 0; i < MB_MAX_PLAYERS; i++) {
+                MBPlayerCoinAdd(i, 0);
+            }
+            WipeCreateOut(0, 0x14);
+            HuAudSeqFadeOut(0x1E);
+            state++;
+            break;
+        case 18:
+            if (WipeStatGet() == 0) {
+                func_80037258_main();
+                MBBackKill();
+                MBBackClose();
+                omOvlReturnEx(1);
+            }
+            break;
+    }
+
+    if (var_s5 > 0) {
+        func_801079B0_mgresultboard(var_s5);
+    } else {
+        func_80107A58_mgresultboard();
+    }
+
+    D_8010AAF0_mgresultboard = state;
+    buttonPressed = 0;
+    cpuCount = 0;
+    for (i = 0; i < MB_MAX_PLAYERS; i++) {
+        if (!(GwPlayer[i].stat & 1)) {
+            buttonPressed |= D_800CDA7C_main[GwPlayer[i].pad];
+        } else {
+            cpuCount++;
+        }
+    }
+
+    D_8010AAF4_mgresultboard = ((buttonPressed & 0x8000) || (cpuCount >= 4)) ? 4.0f : 1.0f;
+}

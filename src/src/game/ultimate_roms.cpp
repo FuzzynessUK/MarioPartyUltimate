@@ -893,19 +893,19 @@ namespace {
         }
         return out;
     }
+    // The program's own sign for a game whose logo isn't there (no ROM of it): "MARIO PARTY n" in white. No logo comes with it.
+    std::vector<uint8_t> plain_sign(int game) {
+        std::ifstream f(mpu_program_dir() / "assets" / "ultimate" / ("wheel_mp" + std::to_string(game) + ".png"), std::ios::binary);
+        const std::vector<uint8_t> file((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        int w = 0, h = 0, n = 0;
+        stbi_uc* pixels = file.empty() ? nullptr : stbi_load_from_memory(file.data(), (int)file.size(), &w, &h, &n, 4);
+        if (!pixels) return {};
+        const std::vector<uint8_t> in(pixels, pixels + size_t(w) * h * 4);
+        stbi_image_free(pixels);
+        return logo_file(in, w, h);
+    }
+    // The logo in the player's own ROM of the game, read as the program starts; nothing of it is kept on the disk.
     std::vector<uint8_t> title_logo(const std::vector<uint8_t>& joined, int game) {
-        // The program's own large picture of it, if it is there.
-        {
-            std::ifstream f(mpu_program_dir() / "assets" / "ultimate" / ("wheel_mp" + std::to_string(game) + ".png"), std::ios::binary);
-            const std::vector<uint8_t> file((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-            int w = 0, h = 0, n = 0;
-            if (stbi_uc* pixels = file.empty() ? nullptr : stbi_load_from_memory(file.data(), (int)file.size(), &w, &h, &n, 4)) {
-                const std::vector<uint8_t> in(pixels, pixels + size_t(w) * h * 4);
-                stbi_image_free(pixels);
-                const std::vector<uint8_t> out = logo_file(in, w, h);
-                if (!out.empty()) return out;
-            }
-        }
         if (game == 2) return logo_file(mp2_logo(title_background(joined, Mp2Offset + 0x1164160, 0x3E)), 262, 82);
         std::vector<uint8_t> in = game == 3 ? fs_file_in(joined, 0x557E20, 0x10, 2) : present[1] ? fs_file_in(joined, Mp1Offset + 0x31C7E0, 9, 0x72) : std::vector<uint8_t>();
         if (in.size() < 0x2C || in[0x19] != 32) return {};
@@ -937,7 +937,10 @@ namespace {
             if (const char* to = std::getenv("MPU_LAB_COSTUME_FILES")) std::ofstream(std::string(to) + std::to_string(k) + ".hmf", std::ios::binary).write((const char*)all.back().data(), all.back().size()); // (tests)
         }
         fprintf(stderr, "[ultimate] Waluigi's and Daisy's costumes: %d of 30 models made, %d ms\n", costumes_made, (int)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
-        for (int game = 1; game <= 3; game++) all.push_back(title_logo(joined, game)); // 40, 41, 42
+        for (int game = 1; game <= 3; game++) { // 40, 41, 42
+            all.push_back(title_logo(joined, game));
+            if (all.back().empty()) all.back() = plain_sign(game);
+        }
         all.push_back(mushroom_tile(joined)); // 43
         const int count = (int)all.size();
         std::vector<uint8_t> fs(8 + 4 + 4 * count, 0); // one directory at 8
@@ -1737,6 +1740,52 @@ static void carried(std::vector<uint8_t>& b, const std::vector<uint8_t>& own, co
         for (uint32_t j = 0; j < keys; j++) mpu_rerig::setf(b, values + 4 * (first + 3 * j), (float)(mpu_rerig::f32(b, values + 4 * (first + 3 * j)) + off[axis]));
     }
 }
+// Which of MP3's motions is Waluigi's own for a win or a loss in a minigame of MP1's or MP2's (their Luigi's was moved to him),
+// by its number there; -1 neither. MP2 and MP3 number a character's seven wins, then five
+// losses, the same way; MP1 has them in another order (tmp/pyz/walall.py draws each beside his).
+static int won_as(bool two, uint32_t n) {
+    if (two) return n >= 78 && n <= 89 ? (int)n - 78 + 47 : -1;
+    static const int8_t mp1[8] = { 47, 50, 51, 51, 54, 57, 58, 58 }; // 56 to 63
+    return n >= 56 && n <= 63 ? mp1[n - 56] : n == 15 ? 48 : n == 16 ? 55 : -1; // (16: Luigi sits down, sad)
+}
+// MP1's scenes ask a character's model for a part by its name (the head on a pin of Bowl Over, on a balloon). Luigi's (so
+// Waluigi's too) and Yoshi's parts have other names in MP2's and MP3's models: MP1's, where one is asked for.
+static void mp1_names(std::vector<uint8_t>& b) {
+    static const std::pair<std::string, std::string> kNames[] = { { "c001_000-atama_2", "Luigi1-atama_2" },
+        { "c001_000-karada_1", "Luigi1-karada_1_2_1" }, { "c003_000-yoshi_body_2_3", "c003_000-yoshi_body_2" } };
+    const auto r32 = [&](size_t i) { return (uint32_t)b[i] << 24 | b[i + 1] << 16 | b[i + 2] << 8 | b[i + 3]; };
+    const auto w32 = [&](size_t i, uint32_t v) { for (int k = 0; k < 4; k++) b[i + k] = (uint8_t)(v >> (24 - 8 * k)); };
+    if (b.size() < 20 || r32(0) != 0x464F524D) return;
+    for (size_t at = 12; at + 10 <= b.size();) {
+        const uint32_t size = r32(at + 4);
+        if (size > b.size() - at - 8) return;
+        if (r32(at) != 0x53545247) { at += 8 + size + (size & 1); continue; } // "STRG"
+        const size_t from = at + 8, count = b[from] << 8 | b[from + 1];
+        std::vector<uint8_t> lengths, text;
+        size_t s = from + 2 + count;
+        if (s > from + size) return;
+        for (size_t k = 0; k < count; k++) {
+            const size_t len = b[from + 2 + k];
+            if (s + len > from + size) return;
+            std::string name(b.begin() + s, b.begin() + s + len);
+            for (const auto& q : kNames) if (name == q.first) { name = q.second; break; }
+            lengths.push_back((uint8_t)name.size());
+            text.insert(text.end(), name.begin(), name.end());
+            s += len;
+        }
+        const size_t end = std::min(b.size(), from + size + (size & 1));
+        std::vector<uint8_t> now = { b[from], b[from + 1] };
+        now.insert(now.end(), lengths.begin(), lengths.end());
+        now.insert(now.end(), text.begin(), text.end());
+        now.insert(now.end(), b.begin() + s, b.begin() + from + size);
+        w32(at + 4, (uint32_t)now.size());
+        w32(4, r32(4) + (uint32_t)(now.size() + (now.size() & 1)) - (uint32_t)(end - from));
+        if (now.size() & 1) now.push_back(0);
+        b.erase(b.begin() + from, b.begin() + end);
+        b.insert(b.begin() + from, now.begin(), now.end());
+        return;
+    }
+}
 extern "C" void mpu_vm_own_file(uint8_t* rdram, recomp_context* ctx) {
     static std::map<uint32_t, std::vector<uint8_t>> all_files[2];
     static mpu_rerig::Carry all_carries[2][8];
@@ -1760,7 +1809,7 @@ extern "C" void mpu_vm_own_file(uint8_t* rdram, recomp_context* ctx) {
     const int worn_now = mpu_worn_by(chr, a_model ? id : 0, MEM_W(0, (gpr)(int32_t)0x800CE200), a_model && to != 0);
     const int costume = worn_now >= 1 && worn_now <= 5 && present[2] && (chr < 6 || costumes_made == 30) ? worn_now : 0;
     if (chr < 6 && (two || costume == 0)) return;
-    const bool body = dir == stand, picture = chr < 6 ? false : two ? mpu_faces2::whose(id) == k : (dir == 0 || dir == 10 || dir == 16 || dir == 0x30) &&
+    const bool body = dir == stand, picture = chr < 6 ? false : two ? mpu_faces2::whose(id) == k : (dir == 0 || dir == 10 || dir == 16 || dir == 0x30 || dir == 0x3A || dir == 0x43) &&
         (mpu_faces::portrait(id) ? (id < 0x100082) == (k == 0) : mpu_faces::whose(id) == k);
     if (chr >= 6) {
         static std::map<uint32_t, std::vector<uint8_t>> all_parts[2];
@@ -1802,13 +1851,14 @@ extern "C" void mpu_vm_own_file(uint8_t* rdram, recomp_context* ctx) {
                                load(false, stand, 0), k == 0, k == 0 ? 0.92 : 1.0, carries[chr]);
     };
     const bool out = !two && chr == 7 && body && (ctx->r7 & 0x200) != 0;
-    const uint32_t mine = picture ? id : id | (uint32_t)costume << 24 | (out ? 1u << 27 : 0) | (uint32_t)chr << 28, whole = stand << 16 | high | (uint32_t)costume << 24 | (uint32_t)chr << 28;
+    const int won = !picture && chr == 6 && (ctx->r7 & 0x400) != 0 ? won_as(two, n) : -1;
+    const uint32_t mine = picture ? id : (won >= 0 ? 1u << 31 : 0) | id | (uint32_t)costume << 24 | (out ? 1u << 27 : 0) | (uint32_t)chr << 28, whole = stand << 16 | high | (uint32_t)costume << 24 | (uint32_t)chr << 28;
     auto it = files.find(mine);
     if (it == files.end()) {
         std::vector<uint8_t> b;
         if (picture) b = two ? mpu_faces2::redrawn(load, id) : mpu_faces::redrawn(load, id);
         else {
-            if (!files.count(whole)) { std::vector<uint8_t> made = model(); files[whole] = std::move(made); }
+            if (!files.count(whole)) { std::vector<uint8_t> made = model(); if (!two) mp1_names(made); files[whole] = std::move(made); }
             if (n >= high && n <= (two ? 0xDDu : low)) b = files[whole]; // (MP2's from 0xD4 on: the teams' colours)
             else if (carries[chr].ok()) {
                 b = load(false, stand, n);
@@ -1837,7 +1887,14 @@ extern "C" void mpu_vm_own_file(uint8_t* rdram, recomp_context* ctx) {
                     const auto& st = models[two].at(theirs);
                     static std::map<uint32_t, double> floors[2];
                     if (st.rig.ok && !floors[two].count(theirs)) floors[two][theirs] = st.lowest(pose_at(load(false, stand, 0), st.rig.rest, 0));
-                    if (st.rig.ok) planted(b, load(false, stand, n), st, models[two].at(whole), floors[two][theirs]);
+                    if (won >= 0 && st.rig.ok) {
+                        static const mpu_rerig::Corners self(load(true, 8, 160));
+                        std::vector<uint8_t> own = brought(load(true, 8, won), self, load(true, 8, 0), models[two].at(whole), carries[chr], floors[two][theirs]);
+                        if (!own.empty()) b = std::move(own);
+                    } else if (st.rig.ok) planted(b, load(false, stand, n), st, models[two].at(whole), floors[two][theirs]);
+                    // (what holds the drill of Crazy Cutter, and what plays Mario Bandstand's drums and violin)
+                    if (st.rig.ok && !two && chr == 6 && (n == 0x54 || n == 0x88 || n == 0x89 || n == 0x8B || n == 0x8C || n == 0x91))
+                        held(b, load(false, stand, n), st, models[two].at(whole), n == 0x88 || n == 0x89 ? V{ -3, -12, -4 } : V{}); // (his bigger glove behind the violin's neck)
                     if (st.rig.ok && !two && chr == 7) carried(b, load(false, stand, n), st.rig, models[two].at(whole).rig, out ? 12.0 : 0.0);
                 }
             }

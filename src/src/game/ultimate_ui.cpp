@@ -845,7 +845,7 @@ namespace {
         { 5, "? Light beam", 42 }, { 5, "Bob-omb 1", 103 }, { 5, "Bob-omb 2", 109 }, { 5, "Relic's curse 1", 105 }, { 5, "Relic's curse 2", 111 }, { 5, "Boo", 108 }, { 5, "Locked gate 1 (with a key)", 40107 }, { 5, "Locked gate 1 (no key)", 50107 }, { 5, "Locked gate 2 (with a key)", 40110 }, { 5, "Locked gate 2 (no key)", 50110 }, { 5, "Bank", 53 }, { 5, "Shop", 106 }, { 5, "Star space", 998 },
         { 6, "? Pipe 1", 5 }, { 6, "? Pipe 2", 65 }, { 6, "? Blooper's show", 9 }, { 6, "Show's way out", 92 }, { 6, "Parade, way 1", 900 }, { 6, "Parade, way 2", 901 }, { 6, "Parade, way 3", 902 }, { 6, "Parade, way 4", 903 }, { 6, "Parade, way 5", 904 }, { 6, "Parade office", 130 }, { 6, "Arrows 1", 150 }, { 6, "Arrows 2", 152 }, { 6, "Boo", 149 }, { 6, "Locked gate 1 (with a key)", 40132 }, { 6, "Locked gate 1 (no key)", 50132 }, { 6, "Locked gate 2 (with a key)", 40148 }, { 6, "Locked gate 2 (no key)", 50148 }, { 6, "Bank", 44 }, { 6, "Shop", 140 }, { 6, "Star space", 998 },
         // The spaces a board got from Ultimate, and who stands where the star isn't (ultimate_boards.c event_test).
-        { 7, "The new shop", 996 }, { 8, "The new shop", 996 }, { 9, "The new shop", 996 }, { 10, "The new shop", 996 }, { 11, "The new shop", 996 }, { 12, "The new shop", 996 }, { 13, "The new shop", 996 }, { 14, "The new shop", 996 },
+        { 7, "The new shop", 996 }, { 7, "The new banks: land, pass, land, land", 992 }, { 8, "The new shop", 996 }, { 8, "The new banks: land, pass, land, land", 992 }, { 9, "The new shop", 996 }, { 9, "The new banks: land, pass, land, land", 992 }, { 10, "The new shop", 996 }, { 10, "The new banks: land, pass, land, land", 992 }, { 11, "The new shop", 996 }, { 11, "The new banks: land, pass, land, land", 992 }, { 12, "The new shop", 996 }, { 12, "The new banks: land, pass, land, land", 992 }, { 13, "The new shop", 996 }, { 13, "The new banks: land, pass, land, land", 992 }, { 14, "The new shop", 996 }, { 14, "The new banks: land, pass, land, land", 992 },
         { 1, "Baby Bowser's black star", 997 }, { 1, "The false Toad", 995 }, { 1, "Baby Bowser's shop", 994 }, { 1, "Bowser Bomb item game", 993 }, { 2, "Baby Bowser's black star", 997 }, { 2, "The false Toad", 995 }, { 2, "Baby Bowser's shop", 994 }, { 2, "Bowser Bomb item game", 993 }, { 3, "Baby Bowser's black star", 997 }, { 3, "The false Toad", 995 }, { 3, "Baby Bowser's shop", 994 }, { 3, "Bowser Bomb item game", 993 }, { 4, "Baby Bowser's black star", 997 }, { 4, "The false Toad", 995 }, { 4, "Baby Bowser's shop", 994 }, { 4, "Bowser Bomb item game", 993 }, { 5, "Baby Bowser's black star", 997 }, { 5, "The false Toad", 995 }, { 5, "Baby Bowser's shop", 994 }, { 5, "Bowser Bomb item game", 993 }, { 6, "Baby Bowser's black star", 997 }, { 6, "The false Toad", 995 }, { 6, "Baby Bowser's shop", 994 }, { 6, "Bowser Bomb item game", 993 },
         { 100, "? Happening Space", 199 }, { 101, "? Happening Space", 199 }, { 102, "? Happening Space", 199 }, { 103, "? Happening Space", 199 }, { 104, "? Happening Space", 199 }, { 105, "? Happening Space", 199 }, 
         { 100, "Snowman (everyone presses)", 143 }, { 100, "Boo", 146 },
@@ -867,8 +867,8 @@ namespace {
     const char* const kDebugWalk[] = { "forwards", "backwards", "back from a locked gate" };
     const char* const kDebugItems[] = { "none", "Mushroom", "Skeleton Key", "Poison Mushroom", "Reverse Mushroom", "Cellular Shopper", "Warp Block",
         "Plunder Chest", "Bowser Phone", "Dueling Glove", "Lucky Lamp", "Golden Mushroom", "Boo Bell", "Boo Repellent", "Bowser Suit", "Magic Lamp",
-        "Koopa Kard", "Barter Box", "Lucky Charm", "Wacky Watch" }; // MP3's numbers + 1
-    const char* const kDebugHidden[] = { "as usual", "always a star", "always coins", "always an item", "always the Bowser Bomb" };
+        "Koopa Kard", "Barter Box", "Lucky Charm", "Wacky Watch", "Boo Repellent (one player)", "Boo Repellent (two players)" }; // MP3's numbers + 1, then two more
+    const char* const kDebugHidden[] = { "as usual", "always a star", "always coins", "always an item", "always the Bowser Bomb", "MP1's: always Boo", "MP1's: always Koopa", "MP1's: always Bowser" };
     std::atomic<int> debug_bowser{ 0 }, debug_walk{ 0 }, debug_item{ 0 }, debug_hidden{ 0 };
     Button *debug_hidden_button = nullptr, *debug_boo_button = nullptr;
     Button* debug_item_button = nullptr;
@@ -938,6 +938,9 @@ namespace {
     std::atomic<int> party_shops{ 1 };            // item shops added to MP1's boards: 0 or 1
     std::atomic<int> party_items{ 0 };            // item spaces added to MP1's boards: 0 to 2
     std::atomic<int> party_boo{ 0 };              // whose Boo is on every board: 0 MP2's and MP3's, 1 MP1's
+    std::atomic<int> party_hidden{ 0 };           // whose hidden blocks: 0 MP3's, 1 MP1's, 2 both
+    std::atomic<int> party_banks{ 0 };            // bank spaces added to MP1's boards (2 at most)
+    int wheel_word() { return party_wheel.load() | party_hidden.load() << 8 | party_banks.load() << 10; }
     std::atomic<int> party_dark{ 0 };             // Baby Bowser's black star space on MP3's boards, and with it the Bowser Bomb there and his Appearing Act
     std::atomic<int> party_chance_from{ 0 };      // whose Chance Time comes, on every board: 0 any, else that game's
     std::atomic<int> party_chances{ 0 };          // Chance Time spaces added there, the same (one at most on Yoshi's Tropical Island: patches/ultimate_boards.c)
@@ -1248,7 +1251,7 @@ namespace {
         o << "\nitempool " << party_pool.load() << "\nitemsout";
         for (int i = 0; i < item_count; i++) if (item_off[i]) o << ' ' << i;
         o << "\nmp1adds " << party_shops.load() << ' ' << party_items.load();
-        o << "\nmp1chance " << party_chances.load() << "\nchancefrom " << party_chance_from.load() << "\nblackstar " << party_dark.load() << "\nboo " << party_boo.load();
+        o << "\nmp1chance " << party_chances.load() << "\nchancefrom " << party_chance_from.load() << "\nblackstar " << party_dark.load() << "\nboo " << party_boo.load() << "\nhidden " << party_hidden.load() << "\nbanks " << party_banks.load();
         o << "\ndebug " << debug_on.load() << "\nnewcostumes " << new_costumes.load();
         o << "\nhandicap";
         for (auto& v : party_stars) o << ' ' << v.load();
@@ -1308,6 +1311,8 @@ namespace {
             if (key == "speedrun") run::read(v);
             if (key == "customout") for (int i : v) if (i >= 0 && i < custom_count) custom_off[i] = true;
             if (key == "driversed" && v.size() == 1 && drivers_ed >= 0) custom_off[drivers_ed] = v[0] == 0;
+            if (key == "banks" && v.size() == 1 && in_range(0, 2)) party_banks = v[0];
+            if (key == "hidden" && v.size() == 1 && in_range(0, 2)) party_hidden = v[0];
             if (key == "boo" && v.size() == 1 && in_range(0, 1)) party_boo = v[0];
             if (key == "blackstar" && v.size() == 1 && in_range(0, 1)) party_dark = v[0];
             if (key == "chancefrom" && v.size() == 1 && in_range(0, 3)) party_chance_from = v[0];
@@ -1823,7 +1828,7 @@ namespace {
         const int m = looked[17];
         const uint32_t e = uint32_t(looked[kExtrasWord]);
         const std::pair<const std::atomic<int>*, int> all[] = {
-            { &party_duels, looked[15] == 1 ? 0 : looked[15] }, { &party_wheel, looked[16] }, { &party_onep, looked[18] },
+            { &party_duels, looked[15] == 1 ? 0 : looked[15] }, { &party_wheel, looked[16] & 0xFF }, { &party_hidden, looked[16] >> 8 & 3 }, { &party_banks, looked[16] >> 10 & 3 }, { &party_onep, looked[18] },
             { &party_mushrooms, m >> 30 & 1 ? 4 : int(m & 3) }, { &party_chance_from, m >> 2 & 3 }, { &party_shops, m & 16 ? 0 : 1 }, { &party_items, m >> 5 & 3 },
             { &party_boo, m >> 31 & 1 }, { &party_dark, m >> 27 & 1 }, { &party_chances, m >> 28 & 3 }, { &party_guys, (e >> 1 & 3) == 3 ? 0 : int(e >> 1 & 3) },
             { &party_guys2, (e >> 1 & 3) == 3 ? 0 : int(e >> 1 & 3) }, { &party_new_mushrooms3, int(e >> 23 & 3) }, { &party_new_minis3, int(e >> 25 & 3) },
@@ -1935,18 +1940,20 @@ namespace {
         custom::button = list("Custom Minigames", []() { custom::from_room = false; custom::open(); });
         line("Item Wheel Includes MP1 1-Player Minigames", "ITEM WHEEL INCLUDES MP1 1-PLAYER MINIGAMES", party_item_onep, { { 0, "Off" }, { 1, "On" } });
         line("Include MP1 Bumper Ball Mazes", "INCLUDE MP1 BUMPER BALL MAZES", party_mazes, { { 0, "Off" }, { 1, "On" } });
+        line("MP1 Minigame Spaces", "MP1 MINIGAME SPACES", party_onep, { { 6, "MP1 1-Player" }, { 7, "Item Space" }, { 4, "Mario Party" }, { 2, "Mario Party 2" }, { 3, "Mario Party 3" }, { 1, "All Games" }, { 5, "Custom" } });
         column();
         group("Items and Spaces");
         line("Item Pool", "ITEM POOL", party_pool, { { 1, "MP2" }, { 2, "MP3" }, { 0, "MP2 + MP3" }, { 3, "Custom" } });
         itempool::button = list("Custom Items", itempool::open);
         line("Boo", "BOO", party_boo, { { 1, "Mario Party" }, { 0, "Mario Party 2 and 3" } });
+        line("Hidden Blocks", "HIDDEN BLOCKS", party_hidden, { { 1, "Mario Party" }, { 0, "Mario Party 3" }, { 2, "MP1 + MP3" } });
         line("Bowser Spaces From", "BOWSER SPACES FROM", party_bowser_kind, { { 0, "MP2 + MP3" }, { 1, "Mario Party 2" }, { 2, "Mario Party 3" } });
         line("Chance Time From", "CHANCE TIME FROM", party_chance_from, { { 0, "MP1 + MP2 + MP3" }, { 1, "Mario Party" }, { 2, "Mario Party 2" }, { 3, "Mario Party 3" } });
         line("MP1 Mushroom Spaces", "MP1 MUSHROOM SPACES", party_mushrooms, { { 1, "Vanilla" }, { 4, "Mushroom Items" }, { 0, "Items" }, { 2, "Shops" }, { 3, "Minigames" } });
-        line("MP1 Minigame Spaces", "MP1 MINIGAME SPACES", party_onep, { { 6, "MP1 1-Player" }, { 7, "Item Space" }, { 4, "Mario Party" }, { 2, "Mario Party 2" }, { 3, "Mario Party 3" }, { 1, "All Games" }, { 5, "Custom" } });
         tab(1);
         column();
         group("Mario Party Boards");
+        line("Add Bank Spaces", "ADD BANK SPACES", party_banks, count);
         line("Add Battle Spaces", "ADD BATTLE SPACES", party_battles, count);
         line("Add Bowser Spaces", "ADD BOWSER SPACES", party_bowsers, count);
         line("Add Chance Time Spaces", "ADD CHANCE TIME SPACES", party_chances, count);
@@ -2638,7 +2645,7 @@ namespace {
         if (pick >= 4400 && pick < 4500) {
             int o[5] = {};
             if (const char* e = std::getenv("MPU_LAB_DEBUG")) sscanf(e, "%d,%d,%d,%d,%d", &o[0], &o[1], &o[2], &o[3], &o[4]);
-            debug_hidden = std::clamp(o[4], 0, 4);
+            debug_hidden = std::clamp(o[4], 0, 7);
             debug_space = o[0] % int(std::size(kDebugSpaces)); debug_star = o[1]; debug_duels = o[2]; debug_bomb = o[3];
             party_debug = 4;
             pick = 4000 + pick % 100;
@@ -2658,6 +2665,8 @@ namespace {
         if (const char* e = std::getenv("MPU_LAB_WHEEL")) party_wheel = atoi(e) % 5; // tests: whose minigames
         if (const char* e = std::getenv("MPU_LAB_MUSHROOMS")) party_mushrooms = atoi(e) % 5; // tests
         if (const char* e = std::getenv("MPU_LAB_MP1ADDS")) { party_shops = atoi(e) & 1; party_items = std::min(atoi(e) >> 1 & 3, 2); party_chances = std::min(atoi(e) >> 3 & 3, 2); party_dark = atoi(e) >> 5 & 1; } // tests: a shop, 2 * the item spaces, 8 * the Chance Time ones, 32 MP3's black star
+        if (const char* e = std::getenv("MPU_LAB_BANKS")) party_banks = std::min(atoi(e) & 3, 2); // tests
+        if (const char* e = std::getenv("MPU_LAB_HIDDEN")) party_hidden = atoi(e) % 3; // tests: whose hidden blocks
         if (const char* e = std::getenv("MPU_LAB_BOO")) party_boo = atoi(e) & 1; // tests: whose Boo
         if (const char* e = std::getenv("MPU_LAB_CHANCE")) party_chance_from = atoi(e) & 3; // tests: whose Chance Time
         if (const char* e = std::getenv("MPU_LAB_ONEP")) party_onep = atoi(e) % 8; // tests
@@ -2940,7 +2949,7 @@ void mpu_online_party(int32_t v[kOnlineWords]) {
     v[at++] = debug;
     if (debug == 4) v[1] = kDebugTurns[debug_turns.load()];
     v[at++] = party_duels.load();
-    v[at++] = party_wheel.load();
+    v[at++] = wheel_word();
     v[at++] = mushrooms_word();
     v[at++] = party_onep.load();
     for (int i = 0; i < 4; i++) v[at++] = stars_given(i);
@@ -2952,7 +2961,7 @@ void mpu_online_party(int32_t v[kOnlineWords]) {
     const char* test = std::getenv("MPU_LAB_EVENT"); // tests: the space itself
     v[at++] = debug == 4;
     v[at++] = debug_bomb.load() ? 21 : kDebugSpaces[debug_space.load()].type;
-    v[at++] = (debug_duels.load() ? 1 : 0) | (debug_star.load() ? 4 << debug_star.load() : 0) | debug_bowser.load() << 12 | (debug_walk.load() ? 1024 : 0) | (debug_walk.load() == 2 ? 2048 : 0) | debug_item.load() << 16 | debug_hidden.load() << 25 | (std::getenv("MPU_LAB_BABY") ? 1 << 28 : 0) | 64; // (64: no opening, no dice for the order, straight to the first turn)
+    v[at++] = (debug_duels.load() ? 1 : 0) | (debug_star.load() ? 4 << debug_star.load() : 0) | debug_bowser.load() << 12 | (debug_walk.load() ? 1024 : 0) | (debug_walk.load() == 2 ? 2048 : 0) | debug_item.load() << 16 | debug_hidden.load() << 25 | (std::getenv("MPU_LAB_BABY") ? 1 << 28 : 0) | (std::getenv("MPU_LAB_POOR") ? 1 << 29 : 0) | 64; // (64: no opening, no dice for the order, straight to the first turn)
     v[at++] = ev ? ev->space + 1 : test ? std::atoi(test) + 1 : 0;
     if (party_mode.load() == 5 && std::getenv("MPU_LAB_PARTY") == nullptr) for (int i = 0; i < 4; i++) v[6 + i] = i > 0, v[10 + i] = 1;
     tour::write_words(v, party_mode.load(), 1, nullptr);

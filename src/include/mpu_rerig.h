@@ -294,6 +294,9 @@ namespace mpu_rerig {
     struct Carry {
         std::vector<V> shift;
         double rest_y = 0, legs = 1;
+        std::vector<M> turn;   // (made: what his mesh was turned by, by the stand-in's bones,
+        std::vector<int> to;   // whose of his each is,
+        double size = 1;       // and how big he was made: for `brought`)
         double value(int bone, int axis, double v) const {
             if (bone < 0 || bone >= (int)shift.size()) return v;
             if (bone == 0 && axis == 1 && v < rest_y) return rest_y + shift[0][1] + (v - rest_y) * legs;
@@ -367,6 +370,187 @@ namespace mpu_rerig {
         std::vector<int> to(s.bones.size());
         for (size_t n = 0; n < to.size(); n++) to[n] = (int)n;
         return with_motions(b, b, r, r, to, carry);
+    }
+
+    // A turn as angles (degrees), the nearer of its two names to `was`, the frame before's, without a jump round.
+    inline std::array<double, 3> angles(const M& m, const double* was) {
+        std::array<double, 3> e;
+        e[1] = asin(std::clamp(-m[0][2], -1.0, 1.0));
+        if (fabs(cos(e[1])) > 1e-5) { e[0] = atan2(m[1][2], m[2][2]); e[2] = atan2(m[0][1], m[0][0]); }
+        else { e[0] = 0; e[2] = atan2(-m[1][0], m[1][1]); }
+        for (double& v : e) v /= DEG;
+        if (was == nullptr) return e;
+        std::array<double, 3> other = { e[0] + 180, 180 - e[1], e[2] + 180 };
+        double off[2] = { 0, 0 };
+        for (int k = 0; k < 3; k++) {
+            e[k] -= 360 * round((e[k] - was[k]) / 360);
+            other[k] -= 360 * round((other[k] - was[k]) / 360);
+            off[0] += fabs(e[k] - was[k]);
+            off[1] += fabs(other[k] - was[k]);
+        }
+        return off[1] < off[0] ? other : e;
+    }
+
+    // A motion (its name and marks `motion`'s) of the body's place and each bone's turn, frame by frame.
+    inline Bytes written(const Bytes& motion, const std::vector<std::vector<double>>& track, uint32_t last) {
+        // Each track's keys: every 12th frame, or as many as it takes to be within half a degree of it.
+        std::vector<uint32_t> times;
+        std::vector<double> values;
+        struct Track { uint32_t time, value, keys; };
+        std::vector<Track> done;
+        for (const std::vector<double>& t : track) {
+            std::vector<uint32_t> at;
+            const auto slope = [&](uint32_t f) { return (t[std::min(f + 1, last)] - t[f == 0 ? 0 : f - 1]) / (f == 0 || f == last ? 1 : 2); };
+            if (*std::max_element(t.begin(), t.end()) - *std::min_element(t.begin(), t.end()) < 0.05) at = { 0 };
+            for (uint32_t step : { 12u, 8u, 6u, 4u, 3u, 2u, 1u }) {
+                if (!at.empty()) break;
+                for (uint32_t f = 0; f < last; f += step) at.push_back(f);
+                at.push_back(last);
+                double most = 0;
+                for (size_t k = 0; k + 1 < at.size(); k++) for (uint32_t f = at[k]; f < at[k + 1]; f++) {
+                    const double d = at[k + 1] - at[k], u = (f - at[k]) / d, uu = u * u, uuu = uu * u;
+                    most = std::max(most, fabs(t[at[k]] * (2 * uuu - 3 * uu + 1) + t[at[k + 1]] * (3 * uu - 2 * uuu) + d * (slope(at[k]) * (uuu - 2 * uu + u) + slope(at[k + 1]) * (uuu - uu)) - t[f]));
+                }
+                if (most > 0.5 && step > 1) at.clear();
+            }
+            done.push_back({ (uint32_t)times.size(), (uint32_t)values.size(), (uint32_t)at.size() });
+            for (uint32_t f : at) {
+                times.push_back(f);
+                values.push_back(t[f]);
+                values.push_back(at.size() == 1 ? 0 : slope(f));
+                values.push_back(at.size() == 1 ? 0 : slope(f));
+            }
+        }
+        if (values.size() > 0xFFFF) return {};
+        const auto even = [](size_t v) { return (v + 3) & ~(size_t)3; };
+        const size_t count = done.size(), kinds = 24 + 4 * count, first_time = even(kinds + count), first_value = even(first_time + 2 * times.size()), records = first_value + 4 * values.size();
+        Bytes b(records + 16 * count);
+        std::copy(motion.begin(), motion.begin() + 4, b.begin());
+        set32(b, 4, (uint32_t)b.size() - 4);
+        set16(b, 8, (uint32_t)count);
+        set16(b, 10, last);
+        set32(b, 12, (uint32_t)kinds);
+        set32(b, 16, (uint32_t)first_time);
+        set32(b, 20, (uint32_t)first_value);
+        for (size_t k = 0; k < count; k++) {
+            const size_t r = records + 16 * k;
+            set32(b, 24 + 4 * k, (uint32_t)r);
+            b[kinds + k] = 0x0D;
+            b[r] = k < 3 ? 0x17 : 0x4C;
+            b[r + 1] = (uint8_t)(0x45 + k % 3);
+            b[r + 2] = 0x23;
+            set32(b, r + 4, last);
+            set16(b, r + 8, 0x8000 | (k < 3 ? 0 : (uint32_t)(k / 3 - 1)));
+            set16(b, r + 10, done[k].time);
+            set16(b, r + 12, done[k].value);
+            set16(b, r + 14, done[k].keys);
+        }
+        for (size_t k = 0; k < times.size(); k++) set16(b, first_time + 2 * k, times[k]);
+        for (size_t k = 0; k < values.size(); k++) setf(b, first_value + 4 * k, values[k]);
+        return b;
+    }
+
+    // A motion moved to him, `b` (from `own`, the stand-in's), in which the hands hold something that stands by itself (the
+    // drill of Crazy Cutter, the violin and the drums of Mario Bandstand): his arms bent anew, frame by frame, for his hands to
+    // be where the stand-in's are (the left one `left` from there). (His shoulders are higher and his arms longer: they flew round the handle.)
+    inline void held(Bytes& b, const Bytes& own, const Corners& stand, const Corners& his, const V& left) {
+        const size_t n = his.rig.bones.size();
+        if (!stand.rig.ok || !his.rig.ok || stand.rig.bones.size() != n || b.size() < 24) return;
+        const uint32_t last = u16(b, 10);
+        if (last == 0 || last > 600) return;
+        struct Arm { int upper, fore, hook; V his, theirs; }; // (the glove is the forearm's own: what the right one carries
+        std::vector<Arm> arms;                                // hangs at its end, and the left one is the same turned round)
+        const auto kid = [&](int of) { for (size_t k = 0; k < n; k++) if (his.rig.bones[k].parent == of) return (int)k; return -1; };
+        for (size_t k = 1; k < n; k++) if (his.rig.bones[k].parent == 0 && stand.rig.rest[k][1] > 8 && fabs(stand.rig.rest[k][0]) > 6) {
+            const int fore = kid((int)k);
+            if (fore >= 0) arms.push_back({ (int)k, fore, kid(fore), {}, {} });
+        }
+        if (arms.size() != 2 || (arms[0].hook < 0) == (arms[1].hook < 0)) return;
+        const int hook = std::max(arms[0].hook, arms[1].hook);
+        for (Arm& arm : arms) for (int k = 0; k < 3; k++) {
+            const double round = arm.hook < 0 && k == 0 ? -1 : 1;
+            arm.his[k] = his.rig.rest[hook][k] * round;
+            arm.theirs[k] = stand.rig.rest[hook][k] * round;
+        }
+        const auto length = [](const V& v) { return sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); };
+        std::vector<std::vector<double>> track(3 + 3 * n, std::vector<double>(last + 1));
+        for (uint32_t f = 0; f <= last; f++) {
+            const Pose p = pose_at(b, his.rig.rest, f);
+            std::vector<M> turn, theirs;
+            std::vector<V> place, goal;
+            world(his.rig, p, turn, place);
+            world(stand.rig, pose_at(own, stand.rig.rest, f), theirs, goal);
+            std::vector<M> now = turn;
+            for (const auto& [upper, fore, carries, tip, tip_theirs] : arms) {
+                const V a = place[fore] - place[upper], c = tip * turn[fore], to = tip_theirs * theirs[fore] + goal[fore] - place[upper] + (carries < 0 ? left : V{});
+                const double la = length(a), lc = length(c), whole = length(to);
+                if (la < 1e-3 || lc < 1e-3 || whole < 1e-3) return;
+                const double d = std::clamp(whole, fabs(la - lc) + 0.01, la + lc - 0.01), x = (la * la - lc * lc + d * d) / (2 * d);
+                V dir = to, out = a;
+                for (double& v : dir) v /= whole;
+                double along = 0;
+                for (int k = 0; k < 3; k++) along += a[k] * dir[k];
+                for (int k = 0; k < 3; k++) out[k] -= along * dir[k];
+                const double side = std::max(length(out), 1e-6), high = sqrt(std::max(0.0, la * la - x * x));
+                V elbow, rest;
+                for (int k = 0; k < 3; k++) { elbow[k] = dir[k] * x + out[k] / side * high; rest[k] = dir[k] * d - elbow[k]; }
+                now[upper] = turn[upper] * between(a, elbow);
+                now[fore] = turn[fore] * between(c, rest);
+            }
+            for (int k = 0; k < 3; k++) track[k][f] = p[0][k];
+            for (size_t k = 0; k < n; k++) {
+                const int parent = his.rig.bones[k].parent;
+                const double was[3] = { track[3 + 3 * k][f == 0 ? 0 : f - 1], track[4 + 3 * k][f == 0 ? 0 : f - 1], track[5 + 3 * k][f == 0 ? 0 : f - 1] };
+                const auto e = angles(parent < 0 ? now[k] : now[k] * flipped(now[parent]), f == 0 ? nullptr : was);
+                for (int j = 0; j < 3; j++) track[3 + 3 * k + j][f] = e[j];
+            }
+        }
+        Bytes made = written(b, track, last);
+        if (!made.empty()) b = std::move(made);
+    }
+
+    // A motion of his own (`motion`, for the bones of `own`) as one for him made over (`his`, by the same `carry`): the pose
+    // itself, bone by bone, and as high over `floor` as he is over his own (where `own_idle` rests).
+    inline Bytes brought(const Bytes& motion, const Corners& own, const Bytes& own_idle, const Corners& his, const Carry& carry, double floor) {
+        const size_t n = his.rig.bones.size();
+        if (!own.rig.ok || !his.rig.ok || carry.turn.size() != n || carry.to.size() != n || motion.size() < 24 || u32(motion, 0) != 0x4D544E58) return {};
+        const uint32_t last = u16(motion, 10);
+        if (last == 0 || last > 600) return {};
+        const double ground = own.lowest(pose_at(own_idle, own.rig.rest, 0));
+        const V from = { own.rig.rest[0][0], 0, own.rig.rest[0][2] };
+        std::vector<std::vector<double>> track(3 + 3 * n, std::vector<double>(last + 1)); // the body's place, then each bone's turn
+        for (uint32_t f = 0; f <= last; f++) {
+            const Pose p = pose_at(motion, own.rig.rest, f);
+            std::vector<M> turn, mine(n);
+            std::vector<V> place;
+            world(own.rig, p, turn, place);
+            Pose q = his.rig.rest;
+            for (int b : his.rig.walk) {
+                const int parent = his.rig.bones[b].parent;
+                mine[b] = flipped(carry.turn[b]) * turn[carry.to[b]];
+                const M m = parent < 0 ? mine[b] : mine[b] * flipped(mine[parent]);
+                double e[3];
+                e[1] = asin(std::clamp(-m[0][2], -1.0, 1.0));
+                if (fabs(cos(e[1])) > 1e-5) { e[0] = atan2(m[1][2], m[2][2]); e[2] = atan2(m[0][1], m[0][0]); }
+                else { e[0] = 0; e[2] = atan2(-m[1][0], m[1][1]); }
+                for (int k = 0; k < 3; k++) e[k] /= DEG;
+                // (the same turn has two names: the nearer to the frame before, without a jump round)
+                double other[3] = { e[0] + 180, 180 - e[1], e[2] + 180 }, off[2] = { 0, 0 };
+                for (int k = 0; f > 0 && k < 3; k++) {
+                    const double was = track[3 + 3 * b + k][f - 1];
+                    e[k] -= 360 * round((e[k] - was) / 360);
+                    other[k] -= 360 * round((other[k] - was) / 360);
+                    off[0] += fabs(e[k] - was);
+                    off[1] += fabs(other[k] - was);
+                }
+                for (int k = 0; k < 3; k++) q[b][3 + k] = track[3 + 3 * b + k][f] = f > 0 && off[1] < off[0] ? other[k] : e[k];
+            }
+            q[0][0] = his.rig.rest[0][0] + (p[0][0] - from[0]) * carry.size;
+            q[0][2] = his.rig.rest[0][2] + (p[0][2] - from[2]) * carry.size;
+            q[0][1] += floor + (own.lowest(p) - ground) * carry.size - his.lowest(q);
+            for (int k = 0; k < 3; k++) track[k][f] = q[0][k];
+        }
+        return written(motion, track, last);
     }
 
     // `own` made over on `stand`'s skeleton, `size` times as big; empty if it can't be.
@@ -447,6 +631,9 @@ namespace mpu_rerig {
         write(out);
         // The feet where the stand-in's are, idle.
         carry.shift.assign(n, V{});
+        carry.turn = a;
+        carry.to = to;
+        carry.size = size;
         for (size_t b = 1; b < n; b++) for (int k = 0; k < 3; k++) carry.shift[b][k] = rest[b][k] - s.rest[b][k];
         Pose idle = ps;
         for (size_t b = 1; b < n; b++) for (int k = 0; k < 3; k++) idle[b][k] += carry.shift[b][k];

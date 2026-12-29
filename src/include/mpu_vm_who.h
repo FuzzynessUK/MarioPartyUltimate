@@ -147,7 +147,7 @@ namespace who {
 
     // Places in its code where that is said: an instruction no such processor has stands there (31, what to do and the
     // place's number), and the one it stands for is run after it. (engines/mp2/us.toml's hooks of the same names.)
-    enum What { NAMES, DRAWN, PLAYER_B2, DANCE, PLAYER_16, PLAYER_4C, PLAYER_17, VOICE_17, VOICE_18, VOICE_START, BAND_FILE, BAND_ICON };
+    enum What { NAMES, DRAWN, PLAYER_B2, DANCE, PLAYER_16, PLAYER_4C, PLAYER_17, VOICE_17, VOICE_18, VOICE_START, BAND_FILE, BAND_ICON, BAND_FACE };
     struct Place { uint32_t at; int overlay; What what; uint32_t was = 0; };
     Place places[] = {
         { 0x800691FC, -1, NAMES }, { 0x8006BEE8, -1, DRAWN }, { 0x8006C3F4, -1, DRAWN }, { 0x8006F10C, -1, DRAWN },
@@ -341,17 +341,19 @@ namespace who {
         if (all) fprintf(stderr, "[ultimate-vm] effect %X: %s's\n", id, k == 0 ? "waluigi" : "daisy");
     }
     Place places1[] = { { 0x80010CE4, -1, VOICE_17 }, { 0x80010F40, -1, VOICE_18 }, { 0x8000DECC, -1, VOICE_START },
-        { 0x80075CCC, -1, NAMES }, { 0x80077838, -1, DRAWN }, { 0x80077FC4, -1, DRAWN }, { 0x8007A0FC, -1, DRAWN }, { 0x8007A978, -1, DRAWN } };
-    void voices1(uint8_t* rdram) {
+        { 0x80075CCC, -1, NAMES }, { 0x80077838, -1, DRAWN }, { 0x80077FC4, -1, DRAWN }, { 0x8007A0FC, -1, DRAWN }, { 0x8007A978, -1, DRAWN },
+        { 0x800FBC54, 0x26, BAND_FACE } }; // Mario Bandstand: the faces by the staves and the conductor's
+    void put1(uint8_t* rdram, int overlay) {
         for (size_t n = 0; n < std::size(places1); n++) {
             Place& p = places1[n];
+            if (p.overlay != overlay) continue;
             const uint32_t now = rd32(rdram, win(p.at));
             if (now >> 26 != 31) p.was = now;
             wr32(rdram, win(p.at), 31u << 26 | 0x100u | (uint32_t)n);
         }
     }
     void begin1(uint8_t* rdram) {
-        voices1(rdram);
+        put1(rdram, -1);
         names1(rdram, 0x800C0000u, 0x800E0000u);
     }
     uint32_t at_place1(uint8_t* rdram, recomp_context* ctx, uint32_t n) {
@@ -362,6 +364,9 @@ namespace who {
             case VOICE_18: voice1(rdram, (uint32_t)ctx->r18 & 0xFFFF, out, 0); break;
             case NAMES: big_names1(rdram, ctx); break;
             case DRAWN: big_names1_drawn(rdram); break;
+            case BAND_FACE: // (whose part it is, for each player: 0x800FD532)
+                for (int q = 0; q < 4; q++) if (MEM_BU(q, (gpr)(int32_t)win(0x800FD532u)) == (uint8_t)ctx->r18) for_player(rdram, q);
+                break;
             default: voice1(rdram, rd32(rdram, (uint32_t)ctx->r16 + 0x14) >> 16, out, (uint32_t)ctx->r16 + 4); break;
         }
         return p.was;

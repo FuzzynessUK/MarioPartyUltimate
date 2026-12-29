@@ -378,6 +378,12 @@ static void their_camera(s32 game, s16 camIndex, Gfx** dispList) {
         left = (s32)camera->screenLeft;
         right = (s32)camera->screenRight;
         view = camera_view_split(left, right) ? CAMERA_VIEW_SPLIT : camera_view_widened(left, right);
+        // Tipsy Tourney's quarters are drawn in one pass with its clouds, which RT64 stretches to the window: the paintings
+        // and players were as much wider as the window is (only drawn so: the camera's own viewport is worked out below).
+        if ((theirs.overlay == 0x21) && !view && recomp_bg_zoom_2d() && (viewport != &camera->viewports[D_800D418E_main]) &&
+            (mp_aspect_ratio() > 4.0f / 3.0f)) {
+            viewport->vp.vscale[0] = (s16)(viewport->vp.vscale[0] * (4.0f / 3.0f) / mp_aspect_ratio());
+        }
     } else {
         view = their_widened(camera) || their_stacked(camera, &stacked[0], &stacked[1], &stacked[2], &stacked[3]);
         if (!view && their_margin(camera, &left, &right, mp_aspect_ratio())) {

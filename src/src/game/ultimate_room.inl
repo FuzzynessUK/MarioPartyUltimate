@@ -130,7 +130,7 @@ namespace online {
         v[0] = all_boards()[party_board_index.load()].choice;
         v[1] = party_turns.load();
         for (int i = 0; i < 12; i++) v[2 + i] = party_players[i].load();
-        v[15] = party_duels.load(); v[16] = party_wheel.load(); v[17] = mushrooms_word(); v[18] = party_onep.load();
+        v[15] = party_duels.load(); v[16] = wheel_word(); v[17] = mushrooms_word(); v[18] = party_onep.load();
         for (int i = 0; i < 4; i++) v[19 + i] = stars_given(i);
         for (int i = 0; i < 5; i++) v[23 + i] = game_opts[i].load();
         for (int i = 0; i < 4; i++) v[28 + i] = worn(party_players[i].load(), party_costumes[i].load());
@@ -355,7 +355,7 @@ namespace online {
         else if (!unpacked(view.info, v)) v.assign(kOnlineWords + 1, 0);
         for (int i = 0; i < 12; i++) chrs[i] = i < 4 ? v[2 + i] & 7 : v[2 + i];
         for (int i = 0; i < 4; i++) costumes[i] = std::clamp<int>(v[28 + i], 0, 5);
-        board = v[0]; turns = v[1]; turn = v[kOnlineWords]; wheel = v[16];
+        board = v[0]; turns = v[1]; turn = v[kOnlineWords]; wheel = v[16] & 0xFF;
         const bool loaded = turn > 0;
         if (looking && !h && (page_now == 6 || (page_now >= 15 && page_now <= 17)) && v != looked) { // (the host has changed something)
             looked = v;

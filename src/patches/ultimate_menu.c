@@ -437,7 +437,7 @@ static void debug_hidden(void) {
     if (what == 0) return;
     D_800D4080_main = what == 1;
     D_800D2130_main = what == 2;
-    D_800D1708_main = what >= 3;
+    D_800D1708_main = what == 3 || what == 4;
 }
 static void debug_spaces(void) {
     s32 lab[20];
@@ -479,6 +479,7 @@ void mpu_debug_frame(void) {
 static s32 sDuels;           // the Party page's option: whose duels every board's duel wheel has, 2 MP2's, 3 MP3's, else both
 static s32 sOnePGames;       // and whose minigames the 1P spaces of MP1's boards: 0 item spaces, 1 all, 2 MP2's, 3 MP3's
 
+extern s32 mpu_hidden_from, mpu_banks; // (ultimate_boards.c; in the word above the wheel's)
 static s32 sWheelGame;       // the Party page's option: whose minigames the wheel (and battles) has, 0 every game's, 1..3, 4 the Custom list's
 static s32 sCustom[6];       // the Custom list, a bit a minigame of ultimate_minigames.h
 static void recents_forget(void);
@@ -531,7 +532,9 @@ static void load_party(void) {
     mpu_board = sSave.board < 100 ? sSave.board : 0;
     sBoardChosen = sSave.board;
     sDuels = sSave.duels;
-    sWheelGame = sSave.wheel;
+    sWheelGame = sSave.wheel & 0xFF;
+    mpu_hidden_from = sSave.wheel >> 8 & 3;
+    mpu_banks = sSave.wheel >> 10 & 3;
     for (i = 0; i < 6; i++) sCustom[i] = sSave.custom[i];
     recents_forget();
     mpu_mushrooms_set(sSave.mushrooms);
@@ -585,7 +588,7 @@ RECOMP_PATCH void func_800500E0_main(s32 all) {
         sSave.version = 1;
         sSave.board = sBoardChosen;
         sSave.duels = sDuels;
-        sSave.wheel = sWheelGame;
+        sSave.wheel = sWheelGame | mpu_hidden_from << 8 | mpu_banks << 10;
         for (i = 0; i < 6; i++) sSave.custom[i] = sCustom[i];
         sSave.mushrooms = mpu_mushrooms_word;
         sSave.one_p = sOnePGames;
@@ -620,6 +623,7 @@ static void start_duel_mode(s32 map, const s32* p) {
     sBoardChosen = 0;
     sDuels = 3; // (its minigames are its own)
     sWheelGame = 3;
+    mpu_hidden_from = mpu_banks = 0;
     recents_forget();
     mpu_mushrooms_set(0);
     sOnePGames = 0;
@@ -664,7 +668,9 @@ static void start_party(void) {
     mpu_board = board < 100 ? board : 0;
     sBoardChosen = board;
     sDuels = p[15];
-    sWheelGame = p[16];
+    sWheelGame = p[16] & 0xFF;
+    mpu_hidden_from = p[16] >> 8 & 3;
+    mpu_banks = p[16] >> 10 & 3;
     for (i = 0; i < 6; i++) sCustom[i] = p[29 + i];
     recents_forget();
     mpu_mushrooms_set(p[17]);
@@ -1343,6 +1349,14 @@ static s32 slot_picked(void) {
 s32 mpu_wheel_alone(void) { // one of MP1's 1-player ones: who landed there alone
     s32 i = slot_picked();
     return i >= 0 && sMpuMinigames[i].type == 8;
+}
+
+// Has a Mini-Game space's wheel nothing but 1-player ones?
+s32 mpu_wheel_only_alone(void) {
+    s32 i;
+    drawn_from(WHEEL_ALL, source_of(WHEEL_ALL), NULL, 0);
+    for (i = 0; i < sDrawnCount; i++) if (sMpuMinigames[sDrawn[i]].type != 8) return 0;
+    return sDrawnCount > 0;
 }
 
 // The teams for the wheel's pick: the player who landed there is the one alone, or has a partner drawn.

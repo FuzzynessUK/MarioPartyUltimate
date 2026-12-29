@@ -38,9 +38,11 @@ namespace mpu_pick {
     }
 
     inline bool alone = false; // a minigame of one player (MP2's item minigames): everything is theirs
+    inline int each = 1; // how often the scene makes each player's model, one after the other (Balloon Burst: from near and from afar)
 
-    inline void scene(bool one_player = false) {
+    inline void scene(bool one_player = false, int times = 1) {
         alone = one_player;
+        each = times;
         for (Pair& p : pairs) {
             p.reads.clear();
             p.models.clear();
@@ -119,8 +121,9 @@ namespace mpu_pick {
         // (A board's ending can make its hero twice: there the look-up is believed.)
         if (model && !alone && hero < 0) {
             // The same model again for the same player: it is the other's.
+            int made = 0;
             for (auto& m : p.models) {
-                if (m.first == file && m.second == who && !p.counting && nth < count) {
+                if (m.first == file && m.second == who && !p.counting && nth < count * each && ++made >= each) {
                     who = (who + 1) % count;
                     p.counting = true;
                     break;

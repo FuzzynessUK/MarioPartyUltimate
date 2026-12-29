@@ -113,11 +113,59 @@ index b5fcf82..8422657 100644
  }
  
  // An edge of a split screen's piece as gEXSetScissor takes it: the origin as far across the window (its x from there
+diff --git a/src/crash_report.cpp b/src/crash_report.cpp
+index d96b505..3cbc011 100644
+--- a/src/crash_report.cpp
++++ b/src/crash_report.cpp
+@@ -255,6 +255,16 @@ void write_game_state() {
+             game_half(rdram, entry + 6));
+     }
+     put("\r\n");
++    auto& game = mp_crash_report::game;
++    const uint32_t noted = game.noted.load(std::memory_order_relaxed);
++    if (noted != 0) {
++        put("Last notes, oldest first:");
++        for (uint32_t i = noted > game.note_count ? noted - game.note_count : 0; i != noted; i++) {
++            const int32_t* n = game.notes[i % game.note_count];
++            put(" %d:%x,%x", static_cast<int>(n[0]), static_cast<unsigned>(n[1]), static_cast<unsigned>(n[2]));
++        }
++        put("\r\n");
++    }
+ }
+ 
+ // Hands MiniDumpWriteDump the game's RAM as one more range to hold, once.
+diff --git a/src/crash_report.h b/src/crash_report.h
+index 24d1c14..942daf0 100644
+--- a/src/crash_report.h
++++ b/src/crash_report.h
+@@ -39,6 +39,14 @@ namespace mp_crash_report {
+         std::atomic<int> history_count{ 0 };
+         // The game those scene words are, for a program that runs more than one: the report names it.
+         std::atomic<const char*> name{ nullptr };
++        // The last things the program noted of itself (three numbers each, whatever they mean to it), a ring.
++        static constexpr uint32_t note_count = 32;
++        int32_t notes[note_count][3]{};
++        std::atomic<uint32_t> noted{ 0 };
++        void note(int32_t a, int32_t b, int32_t c) {
++            int32_t* n = notes[noted.fetch_add(1, std::memory_order_relaxed) % note_count];
++            n[0] = a, n[1] = b, n[2] = c;
++        }
+     };
+     inline Game game;
+ 
 diff --git a/src/hud.cpp b/src/hud.cpp
-index 94dfe61..f08006f 100644
+index 94dfe61..04e6115 100644
 --- a/src/hud.cpp
 +++ b/src/hud.cpp
-@@ -857,7 +857,8 @@ namespace {
+@@ -803,6 +803,7 @@
+ //
+ // RT64 reads extended commands only after a gEXEnable in the same display list, so each start sends one.
+ 
++#include <chrono>
+ #include <algorithm>
+ #include <array>
+ #include <cmath>
+@@ -857,7 +858,8 @@ namespace {
      // Mario Party 2's shortest carry to or from over the character, 61 pixels (the upper left panel's, as an item is
      // put back), so the item and its hand are there at its 4:3 place over the character. A short carry, 32, stops part
      // way.
@@ -127,7 +175,7 @@ index 94dfe61..f08006f 100644
      // How tall a panel is, from its place: Mario Party 3's, whose items rest 14 to 24 pixels below it.
      constexpr float PANEL_H = 40.0f;
      // How many of the items the board has moved a panel keeps: Mario Party 3's Barter Box flies three at once.
-@@ -956,6 +957,16 @@ namespace {
+@@ -956,6 +958,16 @@ namespace {
      int32_t bar_top = 0, bar_bottom = 0;
      // Whether the bar's game's sprites are Mario Party 2's (mp_hud_bar_float), x and y floats from their centre.
      bool bar_float = false;
@@ -144,7 +192,15 @@ index 94dfe61..f08006f 100644
      // The messages' groups, 0 for none, and their members' offset in a group.
      gpr messages[MESSAGES];
      int32_t message_members = 0;
-@@ -1531,7 +1542,18 @@ namespace {
+@@ -1008,6 +1020,7 @@ namespace {
+         uint32_t unpaired;
+         int32_t trail;
+         bool trailing;
++        bool whole = false; // a button's picture in a text: drawn once over its own size, never past it
+     };
+ 
+     // By the sprite's address.
+@@ -1531,7 +1544,18 @@ namespace {
              }
          }
          float y = bar_float ? word_float(MEM_W(FLOAT_SPRITE_Y, sprite)) : (float)(int16_t)MEM_H(SPRITE_Y, sprite);
@@ -164,7 +220,7 @@ index 94dfe61..f08006f 100644
      }
  
      // A sprite's x for the bar: its left (an s16) in Mario Party's, its centre (a float) in Mario Party 2's.
-@@ -1802,6 +1824,7 @@ extern "C" void mp_hud_bar_float(uint8_t* rdram, int32_t id, gpr basic, gpr grou
+@@ -1802,6 +1826,7 @@ extern "C" void mp_hud_bar_float(uint8_t* rdram, int32_t id, gpr basic, gpr grou
      bar_top = top;
      bar_bottom = bottom;
      bar_float = true;
@@ -172,7 +228,7 @@ index 94dfe61..f08006f 100644
      bar_piece(rdram, 0, (int16_t)id, basic, groups, members, FLOAT_SPRITE_DATA);
  }
  
-@@ -1814,12 +1837,49 @@ extern "C" void mp_hud_bar_floats(uint8_t* rdram, gpr ids, int32_t count, gpr ba
+@@ -1814,12 +1839,49 @@ extern "C" void mp_hud_bar_floats(uint8_t* rdram, gpr ids, int32_t count, gpr ba
      bar_top = top;
      bar_bottom = bottom;
      bar_float = true;
@@ -222,7 +278,7 @@ index 94dfe61..f08006f 100644
      for (gpr& known : messages) {
          if (known == group) {
              known = 0;
-@@ -2269,14 +2329,22 @@ namespace {
+@@ -2269,14 +2331,22 @@ namespace {
  
      // Where a texture image (gDPSetTextureImage's address: a KSEG0 or physical one, or in a segment the same commands
      // set, segments, each 0 where they didn't) lies in RDRAM, as an address MEM_BU reads; 0 for one in a segment not
@@ -246,7 +302,40 @@ index 94dfe61..f08006f 100644
          }
          uint32_t physical = address & 0x00FFFFFFu;
          return (physical < 0x800000u) ? (gpr)(int32_t)(0x80000000u | physical) : 0;
-@@ -4053,15 +4121,15 @@ extern "C" void mp_hud_sprite_start(uint8_t* rdram, gpr gfx, gpr sprite) {
+@@ -3137,7 +3207,11 @@ namespace {
+             uint32_t op = w0 >> 24;
+             if (op == 0xF5) {
+                 uint32_t unpaired = w1;
+-                const bool unpairs = unpair_tile(unpaired);
++                bool unpairs = unpair_tile(unpaired);
++                if (nudge.whole) { // the mask RT64 takes as told apart (rt64_game_frame.cpp, sampledMask), clamped: samples the same
++                    unpaired = (w1 & ~(MASK_S | MIRROR_S)) | CLAMP_S | (11u << 4);
++                    unpairs = true;
++                }
+                 if ((nudge.unpaired != 0) && unpairs) {
+                     MEM_W(i * 8 + 4, start) = (int32_t)unpaired;
+                 }
+@@ -3544,6 +3618,19 @@ extern "C" void recomp_hud_sprite_nudge(uint8_t* rdram, recomp_context* ctx) {
+     Nudge& nudge = nudges[sprite];
+     nudge.quarters = std::clamp((int32_t)ctx->r5, 0, 8);
+     nudge.fresh = nudge.fresh || ((int32_t)ctx->r6 != 0);
++    if ((int32_t)ctx->r6 == 2) {
++        // A new sprite in an old one's stead (a text's next page): each page's the other way round than the page's before it,
++        // as two that both jumped for the first time would be paired. Those of one page come together.
++        static uint32_t way = 0;
++        static auto last = std::chrono::steady_clock::time_point{};
++        const auto now = std::chrono::steady_clock::now();
++        if (now - last > std::chrono::milliseconds(60)) {
++            way ^= 1;
++        }
++        last = now;
++        nudge.unpaired = way ^ 1; // (turned as it is next drawn)
++        nudge.whole = true;
++    }
+ }
+ 
+ // recomp_hud_sprite_trail(sprite, pixels), a native the patches call: the nudged sprite at sprite, which jumped since
+@@ -4053,15 +4140,15 @@ extern "C" void mp_hud_sprite_start(uint8_t* rdram, gpr gfx, gpr sprite) {
              // A piece starting near the screen's left edge or stopping near its right: from or to it, as much wider as
              // it was in from it (Sky Pilots' last tile, 8 short of the right edge), the same about its centre.
              float x = word_float(MEM_W(FLOAT_SPRITE_X, sprite));
@@ -265,7 +354,7 @@ index 94dfe61..f08006f 100644
                  MEM_W(FLOAT_SPRITE_SCALE_X, sprite) = float_word(word_float(bar_scale) * (to - from) / width);
              }
          } else {
-@@ -4132,6 +4200,9 @@ extern "C" void mp_hud_sprite_start(uint8_t* rdram, gpr gfx, gpr sprite) {
+@@ -4132,6 +4219,9 @@ extern "C" void mp_hud_sprite_start(uint8_t* rdram, gpr gfx, gpr sprite) {
          if (nudged != nudges.end()) {
              x += nudged->second.quarters / 4.0f;
          }
@@ -275,7 +364,7 @@ index 94dfe61..f08006f 100644
          fraction = std::clamp(x / (float)SCREEN_W, 0.0f, 1.0f);
      }
      sprite_aligned = !picture_4x3 && (over_bar || split || (side != 0) ||
-@@ -5736,6 +5807,14 @@ extern "C" void mp_hud_strips_picture_start(uint8_t* rdram, gpr gfx, uint32_t ke
+@@ -5736,6 +5826,14 @@ extern "C" void mp_hud_strips_picture_start(uint8_t* rdram, gpr gfx, uint32_t ke
      view_backdrop = false;
      view_strips = (int32_t)MEM_W(0, gfx);
  }
@@ -290,7 +379,7 @@ index 94dfe61..f08006f 100644
  
  // mp_hud_wide_strips_picture_start: mp_hud_strips_picture_start for a picture that fills the screen, stretched over
  // the window in a picture wider than 4:3 (kept to 4:3 in a 4:3 one) until mp_hud_view_picture_end. RT64 by itself
-@@ -6463,6 +6542,14 @@ extern "C" void mp_hud_rescaled_end(uint8_t* rdram, gpr gfx, uint32_t key, uint3
+@@ -6463,6 +6561,14 @@ extern "C" void mp_hud_rescaled_end(uint8_t* rdram, gpr gfx, uint32_t key, uint3
          if ((drawn & (1u << ((w1 >> 24) & 7))) == 0) {
              continue;
          }
@@ -306,7 +395,7 @@ index 94dfe61..f08006f 100644
              continue;
          }
 diff --git a/src/model_ids.cpp b/src/model_ids.cpp
-index d61200a..e6d3f01 100644
+index d61200a..662ec91 100644
 --- a/src/model_ids.cpp
 +++ b/src/model_ids.cpp
 @@ -617,6 +617,8 @@
@@ -318,7 +407,7 @@ index d61200a..e6d3f01 100644
  #include <algorithm>
  #include <cmath>
  #include <cstring>
-@@ -626,6 +628,14 @@
+@@ -626,6 +628,16 @@
  #include "display_list.h"
  #include "librecomp/helpers.hpp"
  
@@ -330,10 +419,25 @@ index d61200a..e6d3f01 100644
 +    models_carried = carried;
 +}
 +
++extern "C" int mpu_vm_minigame_on(void); // a minigame of Mario Party 1 or 2 (src/src/game/ultimate_vm.cpp)
++int mpu_vm_program(); // which of theirs: the game (1, 2) << 8 | its overlay
  namespace {
      constexpr int32_t SLOTS = 128;
      constexpr int32_t CAMERAS = 8;
-@@ -1016,6 +1026,7 @@ namespace {
+@@ -781,6 +793,12 @@ namespace {
+     bool course_full = false;
+     // Each model a loose part was queued of, numbered.
+     std::unordered_map<gpr, uint32_t> loose_models;
++    // How often each loose part was queued in the queueing (its count then): Mario Party 1's Grab Bag draws its floor and
++    // a sheet 3 units under it as one part held at two models, and as its camera came on 20 units a frame, each took the
++    // other's number for the nearer one, so the frames between bent the floor. In Mario Party 1's and 2's minigames such
++    // copies are told apart by their order in the queue, as a walk's are, where the frame before drew as many.
++    struct LooseCount { uint32_t queueing; uint8_t count; };
++    std::unordered_map<uint32_t, LooseCount> loose_counts;
+     // The matrices each camera drew a course's parts through in the frame and in the frame before (their sixteen words
+     // and elements) and each one's number in its parts' IDs, below 15 (two frames' matrices); 15 is a part's past them.
+     constexpr int32_t COURSE_MATRICES = 7;
+@@ -1016,6 +1034,7 @@ namespace {
          // Whether it is a part of a model not drawn in the frame before, whose place is a nearer one (the header says
          // why).
          bool fresh;
@@ -341,7 +445,42 @@ index d61200a..e6d3f01 100644
          // Whether it seemed to blink (copy_number): drawn at its own matrix unless its camera flew.
          bool doubt;
          // Whether it was drawn in the frame before, its origin then, and its matrix's first three rows then and now,
-@@ -1713,6 +1724,11 @@ namespace {
+@@ -1458,8 +1477,9 @@ namespace {
+     // The copy's number (the header says how it is chosen), or -1 where the part's 32 are all drawn in the frame.
+     // place is where it stands in the world, where world says its camera's view is known (world_place).
+     // rank is the how-manyth copy its walk queued it as (NO_RANK where it wasn't walked).
++    // queued_count is how many copies there are of a loose part that has a rank, 0 for the walk's own count.
+     int32_t copy_number(uint32_t part_id, const float origin[3], bool world, const float place[3], uint8_t rank,
+-                        int32_t frame) {
++                        int32_t queued_count, int32_t frame) {
+         copy_blinked = false;
+         auto found = copies.find(part_id);
+         if (found == copies.end()) {
+@@ -1530,7 +1550,7 @@ namespace {
+             for (int i = 0; i < COPIES; i++) {
+                 had_count += (c.had >> i) & 1;
+             }
+-            bool by_rank = (rank != NO_RANK) && (had_count == c.walked);
++            bool by_rank = (rank != NO_RANK) && (had_count == (queued_count > 0 ? queued_count : c.walked));
+             bool rank_hit = false;
+             for (int i = 0; i < COPIES; i++) {
+                 if (!(c.had & (1u << i)) || (c.taken & (1u << i))) {
+@@ -1589,6 +1609,14 @@ namespace {
+         return best;
+     }
+ 
++    int32_t loose_count(uint32_t id, uint8_t rank) {
++        if (!is_loose(id) || (rank == NO_RANK)) {
++            return 0;
++        }
++        auto it = loose_counts.find(id & ~((uint32_t)(CAMERAS - 1) << LOOSE_CAMERA_SHIFT));
++        return (it == loose_counts.end()) ? 0 : it->second.count;
++    }
++
+     // Whether a part's step from was to origin is a hundredth of its distance from the eye or more (TAKING).
+     bool took_far(const float was[3], const float origin[3]) {
+         float d = 0.0f;
+@@ -1713,6 +1741,11 @@ namespace {
          // The frame dealt_on last looked at the model in, and what it found.
          int32_t dealt_frame = -1;
          int32_t dealt = 0;
@@ -353,7 +492,16 @@ index d61200a..e6d3f01 100644
      };
      std::unordered_map<uint32_t, PartsDrawn> parts_drawn;
  
-@@ -1860,6 +1876,77 @@ namespace {
+@@ -1816,7 +1849,7 @@ namespace {
+                 continue;
+             }
+             const uint32_t k = queued[q] & (uint32_t)(PARTS - 1);
+-            if ((k >= (uint32_t)n) || has[k] || (queued_rank[q] != 0)) {
++            if ((k >= (uint32_t)n) || has[k] || (queued_rank[q] != 0) || is_loose(queued[q])) {
+                 return 0;
+             }
+             for (int c = 0; c < 3; c++) {
+@@ -1860,6 +1893,77 @@ namespace {
          return d.dealt;
      }
  
@@ -378,7 +526,7 @@ index d61200a..e6d3f01 100644
 +        int32_t count = 0;
 +        int32_t all = 0;
 +        for (int32_t q = 0; q < queued_end; q++) {
-+            if ((queued_at[q].queueing != queueing) || (queued_at[q].mtx == 0) || (queued_rank[q] != 0) ||
++            if ((queued_at[q].queueing != queueing) || (queued_at[q].mtx == 0) || (queued_rank[q] != 0) || is_loose(queued[q]) ||
 +                ((queued[q] & ~(uint32_t)(PARTS - 1)) != queued_base)) {
 +                continue;
 +            }
@@ -431,11 +579,18 @@ index d61200a..e6d3f01 100644
      // A walked part's ID as the part of its model (and copy) it goes on from, where the game drew the model's parts in
      // another order (the header says how): where it lies more than a fiftieth of its distance from the eye off its own
      // way, the ID of the part of the frame before it lies nearest, within a fiftieth and half as far as off its own way,
-@@ -1884,10 +1971,10 @@ namespace {
+@@ -1884,10 +1988,17 @@ namespace {
          const float near = COPY_NEAR * reach + 0.01f;
          const float own_off = own_before ? off_from(own->second, origin) : -1.0f;
          near_on = own_before && (own_off <= (BLINK * reach));
 -        if (own_taken || (own_off > near)) {
++        // Mario Party 1's Hot Bob-omb: a thrown bomb turns over at once, its six parts too few for moved_as_one, and a foot
++        // was drawn as its cap, its eyes above it. Its numbers are never dealt on: each part stays its own.
++        if (!own_taken && mpu_vm_minigame_on() && (mpu_vm_program() == 0x107)) {
++            near_on = own_before;
++            parts_drawn_of(id, frame).now.push_back(id);
++            return id;
++        }
 +        if (own_taken || ((own_off > near) && !moved_as_one(rdram, id, place, frame))) {
              const int32_t dealt = dealt_on(rdram, id, place, frame);
 -            if (dealt != 0) {
@@ -445,7 +600,7 @@ index d61200a..e6d3f01 100644
                  const uint32_t from = (id & ~(uint32_t)(PARTS - 1)) | (((id & (uint32_t)(PARTS - 1)) + (uint32_t)dealt) % n);
                  auto it = seen.find(from);
                  if ((from != id) && (it != seen.end()) && (it->second.frame == frame - 1)) {
-@@ -2134,6 +2221,9 @@ namespace {
+@@ -2134,6 +2245,9 @@ namespace {
          return false;
      }
  
@@ -455,7 +610,7 @@ index d61200a..e6d3f01 100644
      // A walked part's ID as the model its slot's parts are drawn as in this frame, chosen at the slot's first part drawn
      // in it (the header says how): the model they were drawn as in the frame before, where that part goes on from its
      // copy there and no other slot took that model yet; or else that of another slot of its camera with its data drawn
-@@ -2146,6 +2236,9 @@ namespace {
+@@ -2146,6 +2260,9 @@ namespace {
          uint32_t camera = camera_of(id);
          uint32_t slot = (id >> MODEL_SHIFT) & (SLOTS - 1);
          gpr data = slot_data[slot];
@@ -465,7 +620,7 @@ index d61200a..e6d3f01 100644
          Held& h = held[camera][slot];
          if (h.frame != frame) {
              if (followed.size() > SLOTS * 64) {
-@@ -2384,6 +2477,10 @@ namespace {
+@@ -2384,6 +2501,10 @@ namespace {
                  } else {
                      jumped = next.set_off ? STILL : (known ? STARTED : JUMPED);
                  }
@@ -476,7 +631,7 @@ index d61200a..e6d3f01 100644
                  next.hopped = !far_enough && !next.set_off &&
                                ((step / cosine) >= (JUMPING * std::fmax(before, 1e-6f)));
              }
-@@ -2497,7 +2594,7 @@ extern "C" void mp_model_camera_backdrop(uint8_t* rdram, recomp_context* ctx) {
+@@ -2497,7 +2618,7 @@ extern "C" void mp_model_camera_backdrop(uint8_t* rdram, recomp_context* ctx) {
      _return(ctx, (int32_t)cut[camera]);
  }
  
@@ -485,7 +640,7 @@ index d61200a..e6d3f01 100644
      if ((slot < 0) || (slot >= SLOTS) || (camera < 0) || (camera >= CAMERAS)) {
          walking = -1;
          return;
-@@ -2520,6 +2617,16 @@ extern "C" void mp_model_slot(uint8_t*, int32_t camera, int32_t slot, gpr data)
+@@ -2520,6 +2641,16 @@ extern "C" void mp_model_slot(uint8_t*, int32_t camera, int32_t slot, gpr data)
      walk_parts[slot] = 0;
  }
  
@@ -502,7 +657,23 @@ index d61200a..e6d3f01 100644
  extern "C" void mp_model_slot_end(uint8_t*) {
      if (walking >= 0) {
          slot_parts_sum[walking] = walk_parts_sum[walking];
-@@ -2774,6 +2881,9 @@ static void sparkle_group(uint8_t* rdram, gpr part, gpr at, uint32_t id, bool ju
+@@ -2662,6 +2793,15 @@ extern "C" void mp_model_queued(uint8_t*, int32_t place, int32_t part, gpr model
+             it = loose_models.emplace(model, (uint32_t)loose_models.size()).first;
+         }
+         queued[place] = LOOSE_ID_BASE | (it->second << MODEL_SHIFT) | (uint32_t)part;
++        if (mpu_vm_minigame_on()) {
++            LooseCount& n = loose_counts[queued[place]];
++            if (n.queueing != (uint32_t)queueing) {
++                n = { (uint32_t)queueing, 0 };
++            }
++            if (n.count < COPIES) {
++                queued_rank[place] = n.count++;
++            }
++        }
+         return;
+     }
+     if ((walking < 0) || (model != walking_data) || (part < 0) || (part >= PARTS)) {
+@@ -2774,6 +2914,9 @@ static void sparkle_group(uint8_t* rdram, gpr part, gpr at, uint32_t id, bool ju
  // A part in its stand-in's group (put back, the header says how) is drawn partway from the stand-in however its camera
  // turned or moved, and its draws again at their new place.
  static void regroup(uint8_t* rdram, Placed& p, bool keep, uint8_t turned) {
@@ -512,7 +683,16 @@ index d61200a..e6d3f01 100644
      uint8_t position = position_of(keep, turned, p.jumped);
      if (p.wrap_id != 0) {
          group(rdram, p.group, p.wrap_id, keep, position_of(keep, STILL, STILL));
-@@ -3297,6 +3407,12 @@ extern "C" gpr mp_model_push(uint8_t* rdram, gpr at, int32_t place, gpr mtx, int
+@@ -3215,7 +3358,7 @@ extern "C" gpr mp_model_push(uint8_t* rdram, gpr at, int32_t place, gpr mtx, int
+         float world_at[3];
+         bool world = world_place(camera_of(id), origin, frame, world_at);
+         int32_t copy = copy_number(id, origin, world, world_at,
+-                                    is_loose(id) ? NO_RANK : queued_rank[place], frame);
++                                    queued_rank[place], loose_count(queued[place], queued_rank[place]), frame);
+         seemed_blink = copy_blinked;
+         if (is_loose(id)) {
+             // Kept as long as a walked part's copies, which have their walk's number.
+@@ -3297,6 +3440,12 @@ extern "C" gpr mp_model_push(uint8_t* rdram, gpr at, int32_t place, gpr mtx, int
      uint8_t jumped = STILL;
      bool spun = false;
      bool keep = interpolated(id, now, origin, frame, paired, turned, went_on, moved, jumped, spun) && !cut[camera];
@@ -525,7 +705,7 @@ index d61200a..e6d3f01 100644
      std::memcpy(seen[id].rows, here.rows, sizeof(here.rows));
      // A part that set off from where it eased to a stop isn't put back (the header says why).
      steady = steady && !seen[id].set_off;
-@@ -3344,7 +3460,11 @@ extern "C" gpr mp_model_push(uint8_t* rdram, gpr at, int32_t place, gpr mtx, int
+@@ -3344,7 +3493,11 @@ extern "C" gpr mp_model_push(uint8_t* rdram, gpr at, int32_t place, gpr mtx, int
      // A part new to a model drawn in the frame before, or come back from 0, draws only itself at its own matrix (the
      // header says why).
      const bool model_before = model_drawn_before(id, frame);
@@ -538,7 +718,7 @@ index d61200a..e6d3f01 100644
      here.fresh = here.own && keep && !paired && !model_before;
      here.went_on = went_on && keep;
      here.spun = spun && keep;
-@@ -3446,6 +3566,8 @@ extern "C" gpr mp_model_push(uint8_t* rdram, gpr at, int32_t place, gpr mtx, int
+@@ -3446,6 +3599,8 @@ extern "C" gpr mp_model_push(uint8_t* rdram, gpr at, int32_t place, gpr mtx, int
          }
      }
  
@@ -547,7 +727,7 @@ index d61200a..e6d3f01 100644
      here.keep = keep;
      bool kept = drawn_kept(here, camera);
      if (!here.course) {
-@@ -3477,6 +3599,26 @@ extern "C" gpr mp_model_push(uint8_t* rdram, gpr at, int32_t place, gpr mtx, int
+@@ -3477,6 +3632,26 @@ extern "C" gpr mp_model_push(uint8_t* rdram, gpr at, int32_t place, gpr mtx, int
          group(rdram, at, id, kept, position_of(kept, turning_camera[camera], here.jumped), here.spun,
                turning_camera[camera]);
      }
@@ -2869,7 +3049,7 @@ index a2877d1..76f4408 100644
  
  // Every copy starts the game again into the match. It takes a second, so not on the UI's thread.
 diff --git a/src/netplay/session.cpp b/src/netplay/session.cpp
-index 82f61aa..4909a4e 100644
+index 82f61aa..2b11959 100644
 --- a/src/netplay/session.cpp
 +++ b/src/netplay/session.cpp
 @@ -59,7 +59,7 @@ bool Inputs::operator==(const Inputs& o) const {
@@ -2886,7 +3066,7 @@ index 82f61aa..4909a4e 100644
  
  constexpr uint32_t MAGIC = 0x504E504Du;  // "MPNP"
 -constexpr uint8_t VERSION = 5;  // 3: the seat's secret in the key; 4: a report's facts' age; 5: PEER
-+constexpr uint8_t VERSION = 15;  // 15: 1.0.2, a turn begins with a glide; 14: 1.0.1, the Bowser Bomb's price; 13: 1.0.0, the tour's and Boo's words; 12: sounds' numbers by their voices; 11: START says rollback's delay; 10: MP1's 1-player games on the item wheels; 9: the wheels draw anew, the Custom list; 8: the party has one more number; 7: rollback windows; 6: golf's carry; 3: the seat's secret in the key; 4: a report's facts' age; 5: PEER
++constexpr uint8_t VERSION = 25;  // 25: hidden blocks and banks options accepted; 21-24: hidden blocks, banks on MP1 boards, coins lost in minigames; 20: seven star places on MP1/MP2 boards, Big Boo sent away by all; 19: player numbers in the lists of names; 18: no shop in the Engine Room's top left corner; 17: MP1/MP2 minigames take their turns in their own order; 16: twelve more minigames, Boo Bell and Repellant; 15: 1.0.2, a turn begins with a glide; 14: 1.0.1, the Bowser Bomb's price; 13: 1.0.0, the tour's and Boo's words; 12: sounds' numbers by their voices; 11: START says rollback's delay; 10: MP1's 1-player games on the item wheels; 9: the wheels draw anew, the Custom list; 8: the party has one more number; 7: rollback windows; 6: golf's carry; 3: the seat's secret in the key; 4: a report's facts' age; 5: PEER
  constexpr uint32_t RING = 256;           // frames of reports, fingerprints and agreed frames kept
  // Every packet repeats all the reports the other side hasn't confirmed (runs of one report, packed), as many as fit
  // in one datagram, and up to 30 fingerprints (8 bytes each).

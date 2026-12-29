@@ -47,16 +47,17 @@ index 899372b..7976ba9 100644
 +    target_compile_definitions(recompinput PRIVATE RECOMPINPUT_RECONNECT_PLAYERS=1)
 +endif()
 diff --git a/recompinput/include/recompinput/input_state.h b/recompinput/include/recompinput/input_state.h
-index 1961e29..0dc0354 100644
+index 1961e29..225752f 100644
 --- a/recompinput/include/recompinput/input_state.h
 +++ b/recompinput/include/recompinput/input_state.h
-@@ -20,14 +20,22 @@ namespace recompinput {
+@@ -20,14 +20,23 @@ namespace recompinput {
          std::array<float, 2> rotation_delta{};
          std::array<float, 2> pending_rotation_delta{};
          bool rumble_failed;
 +        // With RECOMPINPUT_PADS_IN_ORDER, the port it plays until players are assigned (input_state.cpp,
 +        // add_controller_state), -1 for none.
 +        int port;
++        bool pressed = false; // a button of it was pressed since it was connected (claim_port)
  
 -        ControllerState() : controller{}, latest_accelerometer{}, motion{}, prev_gyro_timestamp{}, rotation_delta{}, pending_rotation_delta{}, rumble_failed{} {
 +        ControllerState() : controller{}, latest_accelerometer{}, motion{}, prev_gyro_timestamp{}, rotation_delta{}, pending_rotation_delta{}, rumble_failed{}, port{ -1 } {
@@ -74,6 +75,14 @@ index 1961e29..0dc0354 100644
      void set_rumble(int controller_num, bool on);
      void update_rumble();
      bool should_override_keystate(SDL_Scancode key, SDL_Keymod mod);
+@@ -46,6 +55,7 @@ namespace recompinput {
+     SDL_GameController *get_controller_from_joystick_id(SDL_JoystickID joystick_id);
+     void add_controller_state(SDL_JoystickID joystick_id, SDL_GameController* controller);
+     void remove_controller_state(SDL_JoystickID joystick_id);
++    void claim_port(SDL_JoystickID joystick_id); // a button of it is pressed
+     void add_rotation_deltas(SDL_JoystickID joystick_id, float rot_x, float rot_y);
+     void add_mouse_deltas(float delta_x, float delta_y);
+     void add_mouse_wheel_delta(int32_t delta);
 diff --git a/recompinput/include/recompinput/players.h b/recompinput/include/recompinput/players.h
 index 6c59b61..e169475 100644
 --- a/recompinput/include/recompinput/players.h
@@ -135,7 +144,7 @@ index 45d55a7..94a9337 100644
          if (player.controller != nullptr) {
              SDL_JoystickID assigned_id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(player.controller));
 diff --git a/recompinput/src/input_events.cpp b/recompinput/src/input_events.cpp
-index c76a1dc..dee8156 100644
+index c76a1dc..56bbde8 100644
 --- a/recompinput/src/input_events.cpp
 +++ b/recompinput/src/input_events.cpp
 @@ -5,6 +5,12 @@
@@ -285,7 +294,15 @@ index c76a1dc..dee8156 100644
              ultramodern::quit();
              return true;
          }
-@@ -188,6 +286,10 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
+@@ -122,6 +220,7 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
+     queue_if_enabled(event);
+     break;
+     case SDL_EventType::SDL_CONTROLLERBUTTONDOWN:
++        recompinput::claim_port(event->cbutton.which);
+         if (binding::is_binding() && binding::is_controller_being_bound(event->cbutton.which)) {
+             // TODO: Needs the controller profile index.
+             auto menuToggleBinding0 = profiles::get_input_binding(0, GameInput::TOGGLE_MENU, 0);
+@@ -188,6 +287,10 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
          }
          break;
      case SDL_EventType::SDL_CONTROLLERSENSORUPDATE:
@@ -296,7 +313,7 @@ index c76a1dc..dee8156 100644
          if (event->csensor.sensor == SDL_SensorType::SDL_SENSOR_ACCEL) {
              // Convert acceleration to g's.
              float x = event->csensor.data[0] / SDL_STANDARD_GRAVITY;
-@@ -217,6 +319,11 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
+@@ -217,6 +320,11 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
              recompinput::add_rotation_deltas(event->csensor.which, rot_x, rot_y);
          }
          break;
@@ -308,7 +325,7 @@ index c76a1dc..dee8156 100644
      case SDL_EventType::SDL_MOUSEMOTION:
          if (!recompinput::game_input_disabled()) {
              SDL_MouseMotionEvent* motion_event = &event->motion;
-@@ -250,6 +357,9 @@ void handle_events() {
+@@ -250,6 +358,9 @@ void handle_events() {
      SDL_Event cur_event;
      static bool started = false;
      static bool exited = false;
@@ -340,7 +357,7 @@ index bfcfef4..2bd10f5 100644
          { GameInput::C_DOWN,         { InputField::controller_analog( SDL_CONTROLLER_AXIS_RIGHTY, true),  InputField::controller_digital(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) } },
          { GameInput::DPAD_LEFT,      { InputField::controller_digital(SDL_CONTROLLER_BUTTON_DPAD_LEFT) } },
 diff --git a/recompinput/src/input_state.cpp b/recompinput/src/input_state.cpp
-index 03ed871..4cd6466 100644
+index 03ed871..2c7c178 100644
 --- a/recompinput/src/input_state.cpp
 +++ b/recompinput/src/input_state.cpp
 @@ -21,6 +21,8 @@ static struct {
@@ -674,7 +691,7 @@ index 03ed871..4cd6466 100644
      }
  
      *x = cur_rotation_delta[0] * sensitivity;
-@@ -391,6 +610,24 @@ SDL_GameController *recompinput::get_controller_from_joystick_id(SDL_JoystickID
+@@ -391,19 +610,80 @@ SDL_GameController *recompinput::get_controller_from_joystick_id(SDL_JoystickID
  void recompinput::add_controller_state(SDL_JoystickID joystick_id, SDL_GameController* controller) {
      std::lock_guard lock{ InputState.controllers_mutex };
      ControllerState& state = InputState.controller_states[SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(controller))];
@@ -699,7 +716,49 @@ index 03ed871..4cd6466 100644
      state.controller = controller;
  }
  
-@@ -400,10 +637,13 @@ void recompinput::remove_controller_state(SDL_JoystickID joystick_id) {
++// A controller's first press gives it the lowest port that nobody plays: held by no controller, or by one of which no
++// button was ever pressed, which takes the presser's port instead. A virtual pad, a wheel or a pad left lying that the
++// system lists first was player 1 otherwise, and the pad in hand did nothing until players were assigned. A pad once
++// pressed keeps its port. The GameCube adapter's sockets are numbered: its pads stay in their order among themselves.
++void recompinput::claim_port(SDL_JoystickID joystick_id) {
++#ifdef RECOMPINPUT_PADS_IN_ORDER
++    std::lock_guard lock{ InputState.controllers_mutex };
++    auto it = InputState.controller_states.find(joystick_id);
++    if (it == InputState.controller_states.end() || it->second.controller == nullptr || it->second.pressed) {
++        return;
++    }
++    ControllerState& state = it->second;
++    auto socketed = [](const ControllerState& s) {
++        static const bool any = getenv("MPU_LAB_ANY_PAD") != nullptr; // (tests: the made-up pads as any others)
++        return !any && SDL_GameControllerGetVendor(s.controller) == 0x057E && SDL_GameControllerGetProduct(s.controller) == 0x0337;
++    };
++    state.pressed = true;
++    for (int port = 0; port < state.port; port++) {
++        ControllerState* holder = nullptr;
++        for (auto& [id, other] : InputState.controller_states) {
++            (void)id;
++            if (other.controller != nullptr && other.port == port) {
++                holder = &other;
++            }
++        }
++        if (holder != nullptr && (holder->pressed || (socketed(*holder) && socketed(state)))) {
++            continue;
++        }
++        if (holder != nullptr) {
++            holder->port = state.port;
++        }
++        state.port = port;
++        printf("Controller %d plays port %d\n", (int)joystick_id, port + 1);
++        break;
++    }
++#else
++    (void)joystick_id;
++#endif
++}
++
+ void recompinput::remove_controller_state(SDL_JoystickID joystick_id) {
+     std::lock_guard lock{ InputState.controllers_mutex };
+     InputState.controller_states.erase(joystick_id);
  }
  
  void recompinput::add_rotation_deltas(SDL_JoystickID joystick_id, float rot_x, float rot_y) {

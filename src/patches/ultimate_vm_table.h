@@ -7,6 +7,7 @@ const VmEntry sVmMp1[] = {
     { 0x411001D0, (void*)vm_ending_flag, 0x0 }, // vm_ending_flag
     { 0x41104A14, (void*)vm_nothing, 0x0 }, // vm_nothing
     { 0x620F6660, (void*)vm_swap_players, 0x0 }, // vm_swap_players
+    { 0x650F7B54, (void*)vm_boo_takes, 0x0 }, // vm_boo_takes
     { 0x80008DE0, (void*)vm_nothing, 0x0 }, // vm_nothing
     { 0x8000AD80, (void*)vm_sndp_read, 0x0 }, // vm_sndp_read
     { 0x8000AFA0, (void*)vm_sndp_memory, 0x0 }, // vm_sndp_memory
@@ -339,16 +340,29 @@ const VmEntry sVmMp1[] = {
 const VmEntry sVmMp2[] = {
     { 0x3E103BC4, (void*)vm_help_start, 0x0 }, // vm_help_start
     { 0x3E103C94, (void*)vm_help_end, 0x0 }, // vm_help_end
+    { 0x3E10A27C, (void*)vm_boo_star, 0x0 }, // vm_boo_star
+    { 0x3E10AB7C, (void*)vm_boo_coins, 0x0 }, // vm_boo_coins
     { 0x41103BC4, (void*)vm_help_start, 0x0 }, // vm_help_start
     { 0x41103C94, (void*)vm_help_end, 0x0 }, // vm_help_end
+    { 0x411089E4, (void*)vm_boo_star, 0x0 }, // vm_boo_star
+    { 0x411092E4, (void*)vm_boo_coins, 0x0 }, // vm_boo_coins
     { 0x43103F10, (void*)vm_help_start, 0x0 }, // vm_help_start
     { 0x43103FE0, (void*)vm_help_end, 0x0 }, // vm_help_end
+    { 0x43109374, (void*)vm_boo_star, 0x0 }, // vm_boo_star
+    { 0x43109C74, (void*)vm_boo_coins, 0x0 }, // vm_boo_coins
+    { 0x4310A9B0, (void*)vm_boo_coins_all, 0x0 }, // vm_boo_coins_all
     { 0x45103BC4, (void*)vm_help_start, 0x0 }, // vm_help_start
     { 0x45103C94, (void*)vm_help_end, 0x0 }, // vm_help_end
+    { 0x45108F58, (void*)vm_boo_star, 0x0 }, // vm_boo_star
+    { 0x45109858, (void*)vm_boo_coins, 0x0 }, // vm_boo_coins
     { 0x47103BC4, (void*)vm_help_start, 0x0 }, // vm_help_start
     { 0x47103C94, (void*)vm_help_end, 0x0 }, // vm_help_end
+    { 0x47108DA0, (void*)vm_boo_star, 0x0 }, // vm_boo_star
+    { 0x471096A0, (void*)vm_boo_coins, 0x0 }, // vm_boo_coins
     { 0x49103F1C, (void*)vm_help_start, 0x0 }, // vm_help_start
     { 0x49103FEC, (void*)vm_help_end, 0x0 }, // vm_help_end
+    { 0x491093F4, (void*)vm_boo_star, 0x0 }, // vm_boo_star
+    { 0x49109CF4, (void*)vm_boo_coins, 0x0 }, // vm_boo_coins
     { 0x55105328, (void*)vm_swap_players, 0x0 }, // vm_swap_players
     { 0x80011018, (void*)0x800034D8, 0x0 }, // func_800034D8_main
     { 0x80011308, (void*)0x800037C4, 0x0 }, // func_800037C4_main
@@ -643,6 +657,7 @@ const VmEntry sVmMp2[] = {
     { 0x80055E3C, (void*)0x800EC3C0, 0x0 }, // func_800EC3C0_shared_board
     { 0x80055E60, (void*)0x800EC3E4, 0x0 }, // func_800EC3E4_shared_board
     { 0x80055E90, (void*)vm_dlg_result, 0x0 }, // vm_dlg_result
+    { 0x80055F60, (void*)vm_dlg_exec_y, 0x0 }, // vm_dlg_exec_y
     { 0x8005600C, (void*)vm_dlg_exec, 0x0 }, // vm_dlg_exec
     { 0x80056030, (void*)vm_dlg_exec_hold, 0x0 }, // vm_dlg_exec_hold
     { 0x800560A4, (void*)vm_dlg_create, 0x0 }, // vm_dlg_create
@@ -947,11 +962,11 @@ const VmEntry sVmMp2[] = {
 const VmEntry sVmMp1Mini[] = {
     { 0x8000AD80, (void*)vm_sndp_read, 0x0 }, // vm_sndp_read
     { 0x8000AFA0, (void*)vm_sndp_memory, 0x0 }, // vm_sndp_memory
-    { 0x8000BEBC, (void*)vm_nothing, 0x0 }, // vm_nothing
+    { 0x8000BEBC, (void*)vm_song, 0x0 }, // vm_song
     { 0x8000C144, (void*)vm_song_state, 0x0 }, // vm_song_state
     { 0x8000C5C4, (void*)vm_nothing, 0x0 }, // vm_nothing
     { 0x8000C64C, (void*)vm_nothing, 0x0 }, // vm_nothing
-    { 0x8000C748, (void*)vm_nothing, 0x0 }, // vm_nothing
+    { 0x8000C748, (void*)vm_song_cue, 0x0 }, // vm_song_cue
     { 0x8001249C, (void*)0, 0 },
     { 0x800145B0, (void*)vm_data_read, 0x0 }, // vm_data_read
     { 0x80014614, (void*)vm_data_read_temp, 0x0 }, // vm_data_read_temp

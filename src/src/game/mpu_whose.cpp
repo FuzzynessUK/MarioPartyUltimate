@@ -2,6 +2,7 @@
 // ask by character, so it goes by the player whose character was looked up just before (include/mpu_player_watch.h for
 // MP3's code and the patches, ultimate_vm.cpp for MP1's and MP2's). Where a scene looks everybody up first and loads after,
 // the reads of one model are counted. With no character twice it is always that character's one player.
+#include "recomp.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -77,6 +78,8 @@ int mpu_costume_of(int pad, int chr) {
     if (p >= 0 && party_chr[p] == (chr & 7)) return party_costume[p];
     return mpu_costumes[chr & 7];
 }
+// mpu_outfit(controller, character): what the player at a controller wears as that character (0 their own clothes, 1..5 a land's).
+extern "C" void mpu_outfit(uint8_t*, recomp_context* ctx) { ctx->r2 = (gpr)(int32_t)mpu_costume_of(int(ctx->r4) & 3, int(ctx->r5) & 7); }
 extern "C" void mpu_character_read(uint8_t* rdram, uint32_t player) {
     // Tests: MPU_LOG_WHOSE=3 with four different characters: every look-up, and below whose each model really is.
     static const bool truth = std::getenv("MPU_LOG_WHOSE") != nullptr && std::getenv("MPU_LOG_WHOSE")[0] == '3';

@@ -597,3 +597,4 @@
 039084 s vm_pictures
 023728 r HuMemFree
 01e360 r func_800147FC_main
+65:0f7b54 s vm_boo_takes # (Boo Repellant)

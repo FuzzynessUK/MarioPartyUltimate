@@ -63,6 +63,7 @@ Get-ChildItem $out -Filter "*.png" -ErrorAction SilentlyContinue | Remove-Item -
 $env:SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT = "0x0000/0x0000"
 if ($env:MPU_GC_FAKE) { $env:SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT = "0x057e/0x0337" } # the made-up GameCube adapter alone
 $env:SDL_AUDIODRIVER = "dummy" # never a sound device, whatever the settings in the folder say
+if ($env:MPU_SOUND_FILE) { $env:SDL_AUDIODRIVER = "disk"; $env:SDL_DISKAUDIOFILE = $env:MPU_SOUND_FILE } # into a file, nothing heard
 $env:SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS = "0"; if ($env:MPU_GC_FAKE) { $env:SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS = "1" }
 $env:SDL_JOYSTICK_HIDAPI = "0"; $env:SDL_XINPUT_ENABLED = "0"; $env:SDL_JOYSTICK_RAWINPUT = "0"; $env:SDL_JOYSTICK_WGI = "0"; $env:SDL_DIRECTINPUT_ENABLED = "0"
 $dump = Join-Path $out "dump"; if (Test-Path $dump) { Remove-Item -Recurse -Force $dump }; New-Item -ItemType Directory -Force $dump | Out-Null

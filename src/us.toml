@@ -34,6 +34,38 @@ renamed = [
     "logf",
 ]
 
+# The Boo Repellant's bottle (each MP3 board's own copy; MP2's boards play Chilly Waters'): its picture is made, and only given
+# its place after a wait of 20 frames, in which it stood in the picture's top left corner. Its place first.
+[[patches.hook]]
+func = "func_801127D8_ChillyWaters"
+before_vram = 0x801129D8
+text = "ctx->r4 = ctx->r19; ctx->r5 = 0; ctx->r6 = ctx->r18; ctx->r7 = ctx->r16; func_80054904_main(rdram, ctx);"
+
+[[patches.hook]]
+func = "func_80112340_w02"
+before_vram = 0x80112540
+text = "ctx->r4 = ctx->r19; ctx->r5 = 0; ctx->r6 = ctx->r18; ctx->r7 = ctx->r16; func_80054904_main(rdram, ctx);"
+
+[[patches.hook]]
+func = "func_801128B0_w03"
+before_vram = 0x80112AB0
+text = "ctx->r4 = ctx->r19; ctx->r5 = 0; ctx->r6 = ctx->r18; ctx->r7 = ctx->r16; func_80054904_main(rdram, ctx);"
+
+[[patches.hook]]
+func = "func_80112378_w04"
+before_vram = 0x80112578
+text = "ctx->r4 = ctx->r19; ctx->r5 = 0; ctx->r6 = ctx->r18; ctx->r7 = ctx->r16; func_80054904_main(rdram, ctx);"
+
+[[patches.hook]]
+func = "func_80111D84_w05"
+before_vram = 0x80111F84
+text = "ctx->r4 = ctx->r19; ctx->r5 = 0; ctx->r6 = ctx->r18; ctx->r7 = ctx->r16; func_80054904_main(rdram, ctx);"
+
+[[patches.hook]]
+func = "func_80113B68_w06"
+before_vram = 0x80113D68
+text = "ctx->r4 = ctx->r19; ctx->r5 = 0; ctx->r6 = ctx->r18; ctx->r7 = ctx->r16; func_80054904_main(rdram, ctx);"
+
 # The survey (patches/survey.c): the overlay a script asked for, in place of the one the game goes to.
 [[patches.hook]]
 func = "omOvlGotoEx"
@@ -199,10 +231,13 @@ text = "{ void mpu_vm_picture_at(uint8_t*, recomp_context*, int, gpr, gpr); mpu_
 # any of its sprites inside the sides of the window the game plays by (mp3_play_widening): its sky's and clouds'
 # sprites are each the screen's width, which the engine counts as pictures that never reach, and one wholly past 4:3
 # was dropped, and its copy further out (src/game/recomp_api.cpp, mp_bowser_toss_sky_end) with it (#474).
+# A picture number below 0 is none at all (the hundreds of Pump, Pump and Away's record when it is below 100): what is
+# before the list was read as its size, tens of thousands wide, which the game itself dropped for its far corners and this
+# hook let through, and the game divided by nothing (its break at 0x80058020).
 [[patches.hook]]
 func = "func_800579E4_main"
 before_vram = 0x80057AA8
-text = "if (ctx->r2 == 0) { float mp_hud_sprite_left(uint8_t*); float mp_hud_sprite_right(uint8_t*); float left = mp_hud_sprite_left(rdram), right = mp_hud_sprite_right(rdram); if ((int32_t)MEM_W(0, (gpr)(int32_t)0x800CE200) == 0x34) { float mp3_play_widening(void); float reach = (320.0f * mp3_play_widening() - 320.0f) / 2.0f; left = (-reach < left) ? -reach : left; right = (320.0f + reach > right) ? 320.0f + reach : right; } if ((left < 0.0f) || (right > 320.0f)) { float lo_x = 1e9f, hi_x = -1e9f, lo_y = 1e9f, hi_y = -1e9f; for (int i = 0; i < 4; i++) { union { uint32_t u; float f; } cx, cy; cx.u = (uint32_t)MEM_W(i * 8, (gpr)(int32_t)0x800BD810); cy.u = (uint32_t)MEM_W(i * 8 + 4, (gpr)(int32_t)0x800BD810); lo_x = (cx.f < lo_x) ? cx.f : lo_x; hi_x = (cx.f > hi_x) ? cx.f : hi_x; lo_y = (cy.f < lo_y) ? cy.f : lo_y; hi_y = (cy.f > hi_y) ? cy.f : hi_y; } if ((hi_x >= left) && (lo_x < right) && (hi_y >= 0.0f) && (lo_y < 240.0f)) { ctx->r2 = 1; } } }"
+text = "if (MEM_H(0x90, ctx->r18) < 0) { ctx->r2 = 0; } else if (ctx->r2 == 0) { float mp_hud_sprite_left(uint8_t*); float mp_hud_sprite_right(uint8_t*); float left = mp_hud_sprite_left(rdram), right = mp_hud_sprite_right(rdram); if ((int32_t)MEM_W(0, (gpr)(int32_t)0x800CE200) == 0x34) { float mp3_play_widening(void); float reach = (320.0f * mp3_play_widening() - 320.0f) / 2.0f; left = (-reach < left) ? -reach : left; right = (320.0f + reach > right) ? 320.0f + reach : right; } if ((left < 0.0f) || (right > 320.0f)) { float lo_x = 1e9f, hi_x = -1e9f, lo_y = 1e9f, hi_y = -1e9f; for (int i = 0; i < 4; i++) { union { uint32_t u; float f; } cx, cy; cx.u = (uint32_t)MEM_W(i * 8, (gpr)(int32_t)0x800BD810); cy.u = (uint32_t)MEM_W(i * 8 + 4, (gpr)(int32_t)0x800BD810); lo_x = (cx.f < lo_x) ? cx.f : lo_x; hi_x = (cx.f > hi_x) ? cx.f : hi_x; lo_y = (cy.f < lo_y) ? cy.f : lo_y; hi_y = (cy.f > hi_y) ? cy.f : hi_y; } if ((hi_x >= left) && (lo_x < right) && (hi_y >= 0.0f) && (lo_y < 240.0f)) { ctx->r2 = 1; } } }"
 
 # func_800579E4_main writes the sprite's own scissor (its group's clip rectangle, from u16s at 0x204 to 0x20A of s2)
 # at s1, its display list's next command, at 0x80057B14 and 0x80057B68, and moves s1 past it at 0x80057B7C, after the
@@ -2313,3 +2348,21 @@ text = "{ void mpu_vm_cameras_at(uint32_t); mpu_vm_cameras_at((uint32_t)ctx->r2)
 func = "func_8000EBEC_main"
 before_vram = 0x8000ED4C
 text = "{ void mpu_picture_now(uint8_t*, uint32_t); mpu_picture_now(rdram, (uint32_t)ctx->r17); }"
+
+
+# The objects' turns, from the last of the list to its first: MP3 looks who is next before an object has had its turn, MP1 and
+# MP2 after it. There what a scene's start makes with a priority under the rest has its first turn in the same frame, before
+# the others. Platform Peril's floor marks itself in the four players' data as ground to be put on: they had none yet, and
+# whoever landed stayed as high as in the frame before, over the floor.
+[[patches.hook]]
+func = "omMain"
+before_vram = 0x80048D20
+text = "{ int mpu_vm_minigame_on(void); if (mpu_vm_minigame_on()) ctx->r17 = MEM_HU(0x6, ctx->r16); }"
+
+# A button's or the stick's picture in a message's text (func_8005CFE0_main puts it in, member s3 of its window's group):
+# the same sprite again for the next page, elsewhere in the text. In the frames between, RT64 slid it there across the
+# page. Told as having jumped (recomp_hud_sprite_nudge, no quarters), it is where the page has it at once.
+[[patches.hook]]
+func = "func_8005CFE0_main"
+before_vram = 0x8005D1A0
+text = "{ void recomp_hud_sprite_nudge(uint8_t*, recomp_context*); gpr mpu_group = (gpr)(int32_t)MEM_W((int16_t)MEM_H(0x6C, ctx->r17) * 4, (gpr)(int32_t)0x800CDD70); if (mpu_group != 0) { recomp_context mpu_icon = *ctx; mpu_icon.r4 = (gpr)(int32_t)MEM_W(0x10 + (int32_t)ctx->r19 * 4, mpu_group); mpu_icon.r5 = 0; mpu_icon.r6 = 2; if (mpu_icon.r4 != 0) recomp_hud_sprite_nudge(rdram, &mpu_icon); } }"

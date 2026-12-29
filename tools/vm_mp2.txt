@@ -833,3 +833,21 @@
 47:103c94 s vm_help_end
 49:103f1c s vm_help_start
 49:103fec s vm_help_end
+# (Boo's thefts: Boo Repellant)
+3e:10ab7c s vm_boo_coins
+3e:10a27c s vm_boo_star
+41:1092e4 s vm_boo_coins
+41:1089e4 s vm_boo_star
+43:109c74 s vm_boo_coins
+43:109374 s vm_boo_star
+43:10a9b0 s vm_boo_coins_all
+45:109858 s vm_boo_coins
+45:108f58 s vm_boo_star
+47:1096a0 s vm_boo_coins
+47:108da0 s vm_boo_star
+49:109cf4 s vm_boo_coins
+49:1093f4 s vm_boo_star
+055f60 s vm_dlg_exec_y
+058b58 i
+05e154 i
+0b3870 i

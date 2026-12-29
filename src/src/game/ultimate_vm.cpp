@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include "../../lib/mario-party-engine/src/crash_report.h"
 #include "mpu_player_pick.h"
 #include "mpu_rerig.h"
 #include "mpu_faces2.h"
@@ -187,6 +188,13 @@ namespace {
     std::vector<Record> records;
     constexpr uint32_t Materials = 0x9E000000u, MaterialsSize = 0x8000u; // handles: a material's list has other sizes in MP3
     uint32_t cameras_at = 0, cameras_asked = 0; // MP1's six cameras of 0x4F8 bytes have their room in MP3's memory (us.toml, Hu3DCamInit)
+    // How much room the piece of memory in use has that begins at `at` (MP3's own lists of memory: its size with the 16 bytes
+    // before it, 0xA5, whether it is in use); 0 if none begins there.
+    uint32_t room_at(uint8_t* rdram, uint32_t at) {
+        if ((at & 15) || at - (K0 + 0x10u) >= 0x7FFFE0u || (rd32(rdram, at - 12) >> 16) != 0xA501u) return 0;
+        const uint32_t size = rd32(rdram, at - 16);
+        return size > 16 && size < 0x800000u ? size - 16 : 0;
+    }
     void find_records(uint8_t* rdram) {
         records_old = false;
         records.clear();
@@ -207,7 +215,9 @@ namespace {
             if (game != 0) continue;
             const uint32_t parts = rd32(rdram, file + 0x80);
             const int m = MEM_H(0x16, (gpr)(int32_t)file);
-            if (parts - K0 < 0x800000u && m > 0 && m < 0x400) records.push_back({ parts, (uint32_t)m * 0xA4, Parts });
+            // (A model a game makes itself has neither: what was in the memory before is there. Box Mountain Mayhem's crates:
+            // one "had" 39 parts where Luigi's movement was read to next, whose address was then taken for a part's: a crash.)
+            if (m > 0 && m < 0x400 && room_at(rdram, parts) >= (uint32_t)m * 0x98) records.push_back({ parts, (uint32_t)m * 0xA4, Parts });
         }
         std::sort(records.begin(), records.end(), [](const Record& x, const Record& y) { return x.at < y.at; });
     }
@@ -485,6 +495,7 @@ namespace {
 
     uint32_t scene_overlay = 0; // the one in the window
     int32_t called_s0 = 0; // (mpu_vm_s0)
+    uint32_t resume_at = 0; // (mpu_vm_resume)
     namespace pictures {
         constexpr uint32_t Natives = 0x8F100000u; // where the patches' code has the functions it calls of the main program
         uint32_t hook(uint8_t* rdram, recomp_context* ctx, uint32_t n);
@@ -600,6 +611,9 @@ namespace {
             whole = true;
             const uint32_t to = theirs(rdram, args[k], args[k]);
             whole = false;
+            // (MP1's parts are longer than MP3's, so that by its layout a list goes on past its end: what begins there is its own)
+            if (to != args[k] && room_at(rdram, args[k])
+                && std::none_of(records.begin(), records.end(), [&](const Record& x) { return x.at == args[k]; })) continue;
             if (to != args[k] && to != args[k] + 0x1E) a[k] = (gpr)(int32_t)to;
         }
         if (!aliases.empty()) for (int k = 0; k < 4; k++) if (in_window(args[k]) && real(args[k]) != args[k]) a[k] = (gpr)(int32_t)real(args[k]);
@@ -965,7 +979,8 @@ namespace {
                 called_s0 = (int32_t)ctx->r16;
                 call_out(rdram, ctx, via);
                 ctx->r31 = (gpr)(int32_t)back;
-                pc = back;
+                pc = resume_at ? win(resume_at) : back;
+                resume_at = 0;
                 next = pc + 4;
             } else {
                 next = to;
@@ -1235,6 +1250,8 @@ extern "C" void mpu_vm_picture_at(uint8_t* rdram, recomp_context* ctx, int what,
 extern "C" void mp_hud_sprite_texels(uint8_t*, gpr, int32_t);
 extern "C" void mp_hud_sprite_groups(uint8_t*, gpr, int32_t, int32_t);
 extern "C" void mp_hud_sprite_behind(uint8_t*, int32_t);
+// Whether a minigame of MP1 or MP2 is on (us.toml's omMain hook).
+extern "C" int mpu_vm_minigame_on(void) { return mini; }
 extern "C" int mpu_vm_hud_own(void) { return mini && pictures::on; }
 extern "C" int mpu_vm_sprites(uint8_t* rdram, recomp_context* ctx, gpr sprite) {
     if (!mpu_vm_hud_own()) return 0;
@@ -1276,6 +1293,9 @@ static void dump_at(uint8_t* rdram) {
         std::vector<uint8_t> ram(0x2000000);
         for (uint32_t a = 0; a < ram.size(); a++) ram[a] = rdram[a ^ 3];
         if (FILE* f = fopen((std::string(dir) + "/clock_" + std::to_string(k) + ".bin").c_str(), "wb")) { fwrite(ram.data(), 1, ram.size(), f); fclose(f); }
+        // Theirs, as own_N.bin.
+        if (base) for (uint32_t a = 0; a < 0x800000u; a++) ram[a] = rdram[(base - K0 + a) ^ 3];
+        if (FILE* f = base ? fopen((std::string(dir) + "/own_" + std::to_string(k) + ".bin").c_str(), "wb") : nullptr) { fwrite(ram.data(), 1, 0x800000, f); fclose(f); }
     }
 }
 // MPU_LOG_MODELS=1: each frame's models that move, to stderr: number, movement and the next, their times, how far blended,
@@ -1370,6 +1390,8 @@ extern "C" recomp_func_t* mpu_vm_function(int32_t address) {
 static std::vector<uint8_t> kept[2]; // each game's program while the other's is in the window
 // mpu_vm_s0(): what their code had in register s0 as it called one of ours (a page of rules: the player it is at).
 extern "C" void mpu_vm_s0(uint8_t*, recomp_context* ctx) { ctx->r2 = (gpr)called_s0; }
+// mpu_vm_resume(address): their code goes on there, not where it called; the last thing one of ours does before it returns.
+extern "C" void mpu_vm_resume(uint8_t*, recomp_context* ctx) { resume_at = (uint32_t)ctx->r4; }
 // mpu_vm_kept16(game, address): a variable of a game's own program (0 MP1's, 1 MP2's), whichever is in the window: Horror Land's night was
 // read from Mario Party's program after a minigame of its, and the board came back by night for day.
 extern "C" void mpu_vm_kept16(uint8_t* rdram, recomp_context* ctx) {
@@ -1428,7 +1450,7 @@ extern "C" void mpu_vm_open(uint8_t* rdram, recomp_context* ctx) {
     aliases.clear();
     mini = false;
     if (g == 0) {
-        who::voices1(rdram);
+        who::put1(rdram, -1);
         for (int p = 0; p < 4; p++) {
             for (const Field& k : Mp1Player) add_mirror(0x800F32B0u + p * 0x30 + k.theirs, k.their_size, Mp3Players + p * 0x38 + k.mp3, k.mp3_size, k.out);
         }
@@ -1594,6 +1616,14 @@ static void mend(uint8_t* rdram, uint32_t overlay) {
 
 // mpu_vm_overlay(n): the game's overlay n in its place in the window, its variables 0. Its entry's address.
 extern "C" void mpu_vm_overlay(uint8_t* rdram, recomp_context* ctx) {
+    if (static const bool junk = getenv("MPU_LAB_JUNK") != nullptr; junk) { // tests: what is free in memory looks like lists of parts
+        uint32_t at = K0 + 0x140000u;
+        for (int k = 0; k < 20000; k++) {
+            if (!(rd32(rdram, at + 4) >> 16 & 0xFF)) for (uint32_t x = 16; x < rd32(rdram, at); x += 4) wr32(rdram, at + x, 0x801C03FFu);
+            at = rd32(rdram, at + 12);
+            if (at - K0 >= 0x800000u || at == K0 + 0x140000u) break;
+        }
+    }
     mpu_rb_once("a scene's program");
     const int n = _arg<0, int32_t>(rdram, ctx);
     std::span<const uint8_t> rom = recomp::get_rom();
@@ -1631,8 +1661,9 @@ extern "C" void mpu_vm_overlay(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     if (mini && game == 0) {
-        mpu_pick::scene();
+        mpu_pick::scene(false, n == 0x13 ? 2 : 1); // (Balloon Burst)
         who::names1(rdram, OvlBase[0], OvlBase[0] + (end - start));
+        who::put1(rdram, n);
     }
     if (mini && game == 1) {
         mpu_pick::scene(n >= 1 && n <= 6);
@@ -1879,6 +1910,8 @@ extern "C" void mpu_vm_log(uint8_t* rdram, recomp_context* ctx) {
             }
         }
     }
+    // (a crash report tells the last of them; 17, 18 and 26, asked for all the time, would push the others out)
+    if ((int32_t)ctx->r4 != 17 && (int32_t)ctx->r4 != 18 && (int32_t)ctx->r4 != 26) mp_crash_report::game.note((int32_t)ctx->r4, (int32_t)ctx->r5, (int32_t)ctx->r6);
     if (log_on) {
         fprintf(stderr, "[ultimate-vm] %d: %d %d\n", (int)(int32_t)ctx->r4, (int)(int32_t)ctx->r5, (int)(int32_t)ctx->r6);
         fflush(stderr);
@@ -2070,7 +2103,7 @@ namespace {
         }
         void all() {
             plain(sound_seed, narrow, mini, whole, records_old, scene_overlay, under_way, lone, loading, softly, soft_models, soft_place, curve_mp1, clock_at);
-            plain(who::any, who::open, who::duel, who::dance_button, who::open1, mpu_pick::hero, mpu_pick::alone);
+            plain(who::any, who::open, who::duel, who::dance_button, who::open1, mpu_pick::hero, mpu_pick::alone, mpu_pick::each);
             list(records);
             list(pictures::was);
             if (out == nullptr) for (uint32_t w : scaled_words) scaled_map[w] = 0;

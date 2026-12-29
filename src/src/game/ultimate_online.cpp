@@ -45,7 +45,7 @@ namespace {
     // Numbers of a party a menu could have made (the bytes come over the network).
     bool sane(const std::vector<int32_t>& v) {
         auto in = [&](int i, int from, int to) { return v[i] >= from && v[i] <= to; };
-        bool ok = (in(0, 1, 14) || in(0, 100, 105)) && in(1, 1, 99) && in(14, 0, 4) && in(15, 0, 4) && in(16, 0, 4) && ((v[17] & 0x40000000) == 0 || (v[17] & 3) == 1) && (v[17] >> 28 & 3) != 3 && (v[17] >> 5 & 3) != 3 && in(18, 0, 7);
+        bool ok = (in(0, 1, 14) || in(0, 100, 105)) && in(1, 1, 99) && in(14, 0, 4) && in(15, 0, 4) && in(16, 0, 0xFFF) && (v[16] & 0xFF) <= 4 && (v[16] >> 8 & 3) != 3 && (v[16] >> 10 & 3) != 3 && ((v[17] & 0x40000000) == 0 || (v[17] & 3) == 1) && (v[17] >> 28 & 3) != 3 && (v[17] >> 5 & 3) != 3 && in(18, 0, 7);
         for (int i = 0; i < 4; i++) ok = ok && in(2 + i, 0, 7) && in(6 + i, 0, 1) && in(10 + i, 0, 2) && in(19 + i, 0, 9) && in(28 + i, 0, 5);
         for (int i = 23; i < 28; i++) ok = ok && in(i, 0, 2);
         ok = ok && in(36, 0, 4) && (v[36] == 3 ? in(37, 0, 5) : in(37, 1, v[36] == 4 ? 255 : 50)) && in(38, 0, 3) && in(39, 0, 1) && in(40, 0, 15) && in(kOnlineWords - 1, 0, 5) && ((uint32_t)v[kExtrasWord] >= 2) && (v[kExtrasWord] >> 23 & 3) != 3 && (v[kExtrasWord] >> 25 & 3) != 3 && (v[kExtrasWord] >> 3 & 3) != 3 && (v[kExtrasWord] >> 5 & 3) != 3 && (v[kExtrasWord] >> 1 & 3) != 0 && (v[kExtrasWord] >> 27 & 5) != 5; // (the pool: any bits; names: read letter by letter)
