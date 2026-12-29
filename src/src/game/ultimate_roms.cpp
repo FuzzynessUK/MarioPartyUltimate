@@ -13,6 +13,8 @@
 // Without them the game plays as Mario Party 3 alone; mpu_rom_present tells the patches which it has.
 
 #include "ultimate_costumes.h"
+#include "../../lib/mario-party-engine/src/netplay/sha256.h"
+#include <mutex>
 #include "mpu_whose.h"
 #include <chrono>
 #include <atomic>
@@ -339,15 +341,14 @@ namespace {
 // file 0x14F) made MP3's two sizes of item picture (24 a panel's big one, 16 its small one: directory 0x13, 0x18E and
 // 0x1A2 are the Mushroom's), as a mainfs of one directory after the ROMs, which patches/ultimate_data.c opens as 0x300.
 std::filesystem::path mpu_program_dir(); // ultimate_handoff.cpp
-// Waluigi's and Daisy's steps in Move to the Music from files ("assets/Waluigi Sounds/Waluigi 1.wav" to 5, Daisy's the
-// same way), coded as MP3's sounds are and put after the ROMs (engines/mp2's mpu_voices.h). A copy without them has
-// their voices from MP3's own waves. Each has the same place, length and rate either way: the game's memory in a match
-// is the same whether or not a player's copy has the files.
+// Waluigi's and Daisy's steps in Move to the Music: their voices from MP3's own waves in the player's ROM. No sound files come
+// with the game. A player's own ("assets/Waluigi Sounds/Waluigi 1.wav" to 5, Daisy's the same way) are played instead, coded
+// as MP3's sounds are and put after the ROMs (engines/mp2's mpu_voices.h). Each has the same place, length and rate either
+// way: the game's memory in a match is the same whether or not a player's copy has the files.
 #include "mpu_pcm_code.h"
 struct DanceClip { uint32_t at = 0, size = 0, rate = 0; };
 static DanceClip clips[10];
 static void dance_clips(std::vector<uint8_t>& rom) {
-    const fs::path assets = mpu_program_dir() / "assets";
     constexpr uint32_t Bank = 0x1A56870, Table = Bank + 0x74, Frames = 1479, Rate = 16000;
     auto word = [&rom](size_t at) { return at + 4 <= rom.size() ? (uint32_t)(rom[at] << 24 | rom[at + 1] << 16 | rom[at + 2] << 8 | rom[at + 3]) : 0u; };
     auto book_of = [&](uint32_t n) {
@@ -376,12 +377,9 @@ static void dance_clips(std::vector<uint8_t>& rom) {
     static constexpr struct { uint16_t wave, most; } Own[10] = { { 0x12F, 5000 }, { 0x108, 8200 }, { 0x129, 4100 }, { 0x12F, 9000 }, { 0x108, 5000 },
         { 0x10F, 9000 }, { 0x114, 8200 }, { 0x12A, 4700 }, { 0x130, 9600 }, { 0x130, 9600 } };
     for (int c = 0; c < 10; c++) {
-        const std::string name = c < 5 ? "Waluigi" : "Daisy";
-        std::ifstream f(assets / (name + " Sounds") / (name + " " + std::to_string(c % 5 + 1) + ".wav"), std::ios::binary);
-        const std::vector<uint8_t> file((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        uint32_t rate = 0;
-        std::vector<int16_t> samples = mpu_pcm::wav(file, rate);
-        if (samples.empty() || rate != Rate) samples = mp3s(Own[c].wave, Own[c].most);
+        // (MP3's own always: the test builds' sound folders, which an update leaves where they are, made one player's ROM
+        // another than the others', and a match with them never began)
+        std::vector<int16_t> samples = mp3s(Own[c].wave, Own[c].most);
         samples.resize(Frames * 16, 0);
         const std::vector<uint8_t> data = mpu_pcm::coded(samples, b, (int)b.size() / 16);
         rom.resize((rom.size() + 15) & ~(size_t)15, 0);
@@ -1069,6 +1067,29 @@ bool mpu_mp1_boards_ready() { return mp1_bg_present; } // ultimate_ui.cpp's boar
 
 static void lab_dress(); // below
 // Called once before the game's entrypoint, with Mario Party 3's ROM loaded.
+// What the joined ROM is made of, by name, for a room to compare before a match (netplay's Hooks::pieces).
+static size_t pieces_at[2] = {}; // where the costumes' models begin and end
+std::vector<std::pair<std::string, std::array<uint8_t, 16>>> mpu_rom_pieces() {
+    static std::mutex mutex;
+    static std::vector<std::pair<std::string, std::array<uint8_t, 16>>> all;
+    std::lock_guard lock{ mutex };
+    const std::span<const uint8_t> rom = recomp::get_rom();
+    if (!all.empty() || rom.size() < Mp1Offset + RomSize || pieces_at[1] > rom.size()) return all;
+    auto add = [&](const char* name, std::initializer_list<std::pair<size_t, size_t>> parts) {
+        ::netplay::Sha256 hash;
+        for (const auto& [from, to] : parts) if (to > from) hash.add(rom.data() + from, to - from);
+        const auto whole = hash.finish();
+        std::array<uint8_t, 16> code;
+        std::copy_n(whole.begin(), 16, code.begin());
+        all.push_back({ name, code });
+    };
+    if (present[1]) add("Mario Party 1 ROM", { { Mp1Offset, Mp1Offset + RomSize } });
+    if (present[2]) add("Mario Party 2 ROM", { { Mp2Offset, Mp2Offset + RomSize } });
+    if (mp1_bg_present) add("set of Mario Party 1 board pictures", { { Mp1BgOffset, pieces_at[0] } });
+    if (present[2]) add("set of costumes", { { pieces_at[0], pieces_at[1] } });
+    add("Mario Party 3 ROM", { { 0, Mp2Offset }, { pieces_at[1], rom.size() } });
+    return all;
+}
 void mpu_append_roms() {
     take_over_list();
     std::span<const uint8_t> mp3 = recomp::get_rom();
@@ -1085,11 +1106,14 @@ void mpu_append_roms() {
         present[1] = true;
         append_mp1_backgrounds(joined);
     }
+    pieces_at[0] = joined.size();
     if (present[2]) append_bomb(joined);
+    pieces_at[1] = joined.size();
     lab_dress();
     dance_clips(joined);
     plain_waves(joined);
     if (present[1]) plain_waves1(joined);
+    if (const char* to = std::getenv("MPU_LAB_ROMDUMP")) std::ofstream(to, std::ios::binary).write(reinterpret_cast<const char*>(joined.data()), std::streamsize(joined.size())); // tests
     recomp::set_rom_contents(std::move(joined));
 }
 

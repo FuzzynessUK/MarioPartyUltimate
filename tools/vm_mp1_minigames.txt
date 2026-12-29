@@ -24,7 +24,7 @@
 01d658 r func_80012640_main
 01d934 r Hu3DCam3DToScreen
 01e360 r func_800147FC_main
-0202e8 r func_80016784_main
+0202e8 s vm_motion_baked
 02040c r func_800168A8_main
 020958 r func_80016FB4_main
 020cc4 r func_80017320_main

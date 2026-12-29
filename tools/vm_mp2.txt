@@ -673,7 +673,7 @@
 03eaf0 r func_800335BC_main
 039018 r func_8002D4B8_main
 038398 r func_8002C834_main
-0231d8 r func_80016784_main
+0231d8 s vm_motion_baked
 0232fc r func_800168A8_main
 023434 r func_800169E0_main
 023554 r func_80016B00_main

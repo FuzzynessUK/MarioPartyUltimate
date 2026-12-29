@@ -422,7 +422,7 @@ const VmEntry sVmMp2[] = {
     { 0x800212A4, (void*)0x80014850, 0x0 }, // func_80014850_main
     { 0x8002308C, (void*)0x80016638, 0x0 }, // func_80016638_main
     { 0x80023124, (void*)0x800166D0, 0x0 }, // func_800166D0_main
-    { 0x800231D8, (void*)0x80016784, 0x0 }, // func_80016784_main
+    { 0x800231D8, (void*)vm_motion_baked, 0x0 }, // vm_motion_baked
     { 0x800232FC, (void*)0x800168A8, 0x0 }, // func_800168A8_main
     { 0x80023434, (void*)0x800169E0, 0x0 }, // func_800169E0_main
     { 0x80023554, (void*)0x80016B00, 0x0 }, // func_80016B00_main
@@ -981,7 +981,7 @@ const VmEntry sVmMp1Mini[] = {
     { 0x8001D934, (void*)0x8001291C, 0x0 }, // Hu3DCam3DToScreen
     { 0x8001DD24, (void*)0x80012D0C, 0x0 }, // func_80012D0C_main
     { 0x8001E360, (void*)0x800147FC, 0x0 }, // func_800147FC_main
-    { 0x800202E8, (void*)0x80016784, 0x0 }, // func_80016784_main
+    { 0x800202E8, (void*)vm_motion_baked, 0x0 }, // vm_motion_baked
     { 0x8002040C, (void*)0x800168A8, 0x0 }, // func_800168A8_main
     { 0x80020958, (void*)0x80016FB4, 0x0 }, // func_80016FB4_main
     { 0x80020CC4, (void*)0x80017320, 0x0 }, // func_80017320_main

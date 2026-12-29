@@ -670,7 +670,7 @@ fs::path mpu_mp1_backgrounds(const std::string& rom) {
     CloseHandle(pi.hProcess);
 #else
     fprintf(stderr, "[ultimate] making MP1's board backgrounds (once)\n");
-    if (mpu_linux::run({ helper.string(), "--boot", "--ultimate-dump-backgrounds", out.string(), "--rom=" + rom, "--offscreen" }, 120) < 0)
+    if (mpu_linux::run({ helper.string(), "--boot", "--ultimate-dump-backgrounds", out.string(), "--rom=" + rom, "--offscreen" }, 120, dir.string()) < 0) // (its own folder: its ROM copy and settings stay there)
         fprintf(stderr, "[ultimate] couldn't start the MP1 helper, or it didn't end\n");
 #endif
     return fs::exists(out, ec) ? out : fs::path();

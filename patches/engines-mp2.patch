@@ -3026,7 +3026,7 @@ index 0000000..89f5026
 +    InitFadeIn(0, 0x10);
 +}
 diff --git a/patches/widescreen.c b/patches/widescreen.c
-index 68160bf..7d12ba7 100644
+index 68160bf..7642daf 100644
 --- a/patches/widescreen.c
 +++ b/patches/widescreen.c
 @@ -100,12 +100,12 @@ extern Camera* D_800C9B80_CA780;
@@ -3087,7 +3087,26 @@ index 68160bf..7d12ba7 100644
  
  // A view of a scene split one over the other (scene_stacked), its scissor in whole pixels: its sides, OVERSCAN in from
  // the screen's or at them, at the screen's, and its outer edge, OVERSCAN in from the screen's top or bottom, at that, so
-@@ -1182,7 +1182,6 @@ u32 widescreen_toad_box_sides(Gfx* cmd, u32 w1) {
+@@ -543,6 +543,10 @@ static void picture_mirrored(s32 band) {
+     }
+     pieces = picture_pieces(band);
+     picture_pieces_begin();
++    // (RT64 stretches a rectangle from one side of the screen to the other over the window, the game's own too: it is
++    // drawn again at 4:3, unstretched.)
++    gEXSetRectAspect(PICTURE_GFX++, G_EX_ASPECT_ADJUST);
++    picture_piece(plain, 0, -SCREEN_WIDTH / 2, SCREEN_WIDTH / 2);
+     for (i = 0; i < pieces; i++) {
+         // On the right: the first from 160 to 160 + band, the picture's own right part turned about 160; the next the
+         // part itself, from 160 - band, moved out to where the first ends; and so on.
+@@ -553,6 +557,7 @@ static void picture_mirrored(s32 band) {
+         picture_piece(list, -middle, -from - band, -from);
+         picture_piece(list, middle, from, from + band);
+     }
++    gEXSetRectAspect(PICTURE_GFX++, G_EX_ASPECT_AUTO);
+     picture_pieces_end();
+ }
+ 
+@@ -1182,7 +1187,6 @@ u32 widescreen_toad_box_sides(Gfx* cmd, u32 w1) {
  }
  
  static void tipsy_line_reset(void);
@@ -3095,7 +3114,7 @@ index 68160bf..7d12ba7 100644
  static void cake_leaving_reset(void);
  void widescreen_honeycomb_line(void);
  
-@@ -1196,7 +1195,6 @@ void widescreen_overlay(s32 overlay) {
+@@ -1196,7 +1200,6 @@ void widescreen_overlay(s32 overlay) {
      face_lift_pipes_model = -1;
      picture_start = NULL;
      tipsy_line_reset();
@@ -3103,7 +3122,7 @@ index 68160bf..7d12ba7 100644
      cake_leaving_reset();
      if (overlay == 0x2D) {
          widescreen_honeycomb_line();
-@@ -1208,7 +1206,9 @@ void widescreen_overlay(s32 overlay) {
+@@ -1208,7 +1211,9 @@ void widescreen_overlay(s32 overlay) {
          }
      }
      scene_zoomed = 0.0f;
@@ -3114,7 +3133,7 @@ index 68160bf..7d12ba7 100644
      scene_centre = SCREEN_HEIGHT / 2;
      for (i = 0; i < sizeof(zoomed_scenes) / sizeof(zoomed_scenes[0]); i++) {
          if (zoomed_scenes[i].overlay == overlay) {
-@@ -2019,7 +2019,7 @@ void widescreen_cake_items(omObjData* object) {
+@@ -2019,7 +2024,7 @@ void widescreen_cake_items(omObjData* object) {
  void func_8002CA48_2D648(s32 r, s32 g, s32 b);
  
  void widescreen_mecha_marathon_clear(void) {
@@ -3123,7 +3142,7 @@ index 68160bf..7d12ba7 100644
          func_8002CA48_2D648(49, 66, 25);
      } else {
          func_8002CA48_2D648(0, 0, 0);
-@@ -2085,7 +2085,7 @@ f32 mp_aspect_ratio(void);
+@@ -2085,7 +2090,7 @@ f32 mp_aspect_ratio(void);
  // frame from the course's frame function (func_80102A24_253CA4_DriversEd, which does nothing else), so a window no
  // wider than 4:3 has the game's black.
  void widescreen_drivers_ed_clear(void) {
@@ -3132,7 +3151,7 @@ index 68160bf..7d12ba7 100644
          func_8002CA48_2D648(104, 168, 88);
      } else {
          func_8002CA48_2D648(0, 0, 0);
-@@ -2522,8 +2522,7 @@ void widescreen_tile_driver_dim(omObjData* dim) {
+@@ -2522,8 +2527,7 @@ void widescreen_tile_driver_dim(omObjData* dim) {
  // as far past the window's side as the game's does past 4:3's, its texture coordinates on at the game's rate, the rope
  // and its knots unstretched. The ends' texture repeats in s up to the tile's size and is clamped past it, which drew
  // the longer quad's outer part one smear of its last column, so while it is longer that tile is set to repeat on
@@ -3142,7 +3161,7 @@ index 68160bf..7d12ba7 100644
  // more of the rope: Tile Driver's memory is full, the game stopped while setting up with one more copy of the model
  // loaded. At 4:3, or in a scene drawn at 4:3, it is the game's, clamped. At most 5 times 4:3's width, for a window of
  // 6.7:1: a texture coordinate is an s16. The model's vertices are found as Day at the Races' lawn's are and moved only
-@@ -2537,39 +2536,38 @@ void widescreen_tile_driver_dim(omObjData* dim) {
+@@ -2537,39 +2541,38 @@ void widescreen_tile_driver_dim(omObjData* dim) {
  #define TILE_ROPE_WIDEST 5.0f
  // A G_SETTILE's clamp in s.
  #define TILE_ROPE_CLAMP_S 0x00000200
@@ -3204,7 +3223,7 @@ index 68160bf..7d12ba7 100644
          }
      }
  }
-@@ -2601,10 +2599,7 @@ void widescreen_tile_driver_rope(omObjData* rope) {
+@@ -2601,10 +2604,7 @@ void widescreen_tile_driver_rope(omObjData* rope) {
              return;
          }
      }
@@ -3216,7 +3235,7 @@ index 68160bf..7d12ba7 100644
          times = 1.0f;
      }
      times = (times > TILE_ROPE_WIDEST) ? TILE_ROPE_WIDEST : times;
-@@ -2618,13 +2613,7 @@ void widescreen_tile_driver_rope(omObjData* rope) {
+@@ -2618,13 +2618,7 @@ void widescreen_tile_driver_rope(omObjData* rope) {
          end->ob[0] = side * out;
          end->tc[0] = TILE_ROPE_QUAD + side * s;
      }

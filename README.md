@@ -14,7 +14,7 @@
 </p>
 
 Every board, minigame and character from the three Nintendo 64 games, playable together in one game. It runs natively on
-Windows, not in an emulator.
+Windows and Linux, not in an emulator.
 
 **You need your own ROMs of all three games (USA versions).** No ROM or game files are included. This is an unofficial fan
 project, not connected with or endorsed by Nintendo or Hudson Soft.
@@ -61,12 +61,18 @@ project, not connected with or endorsed by Nintendo or Hudson Soft.
 
 ## Getting started
 
-1. Download the zip from the [latest release](../../releases/latest) and unzip the whole folder.
-2. Start `MarioPartyUltimate.exe`. If Windows doesn't know the program, choose **More info**, then **Run anyway**.
+1. Download the game from the [latest release](../../releases/latest), the `.zip` for Windows or the `.tar.gz` for Linux, and
+   unpack the whole folder.
+2. Start `MarioPartyUltimate.exe`, or `MarioPartyUltimate` on Linux. If Windows doesn't know the program, choose
+   **More info**, then **Run anyway**.
 3. Choose your own ROMs of *Mario Party*, *Mario Party 2* and *Mario Party 3* (USA, `.z64`, `.n64` or `.v64`).
 4. Press **Party**, **Minigames** or **Online**. The first start takes longer, as it prepares Mario Party's boards.
 
-You need Windows 10 or 11 (64-bit). For online play, everybody needs the same version.
+You need Windows 10 or 11 (64-bit), or 64-bit Linux as new as Ubuntu 22.04 with a Vulkan driver. For online play,
+everybody needs the same version. Windows and Linux players can play together.
+
+**Controller not working?** Open **Controls**, choose **Assign Players** and press a button on your controller to set it as
+**Player 1**. If more people play on the same PC, each of them then presses a button in turn.
 
 ## What the game sends
 
@@ -81,6 +87,7 @@ You need Windows 10 or 11 (64-bit). For online play, everybody needs the same ve
 
 Tell us on the [Discord](https://discord.gg/3Y3UDsMjJf): For bugs what happened, on which board or in which minigame, with a picture
 or video if you can. If the game closed by itself, add the newest `crash-....txt` from `%LOCALAPPDATA%\MarioPartyUltimate`.
+On Linux your settings and saves are in `~/.config/MarioPartyUltimate`.
 
 ## Building it yourself
 

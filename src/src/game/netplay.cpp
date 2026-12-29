@@ -129,6 +129,8 @@ std::vector<NoiseRange> noise_list() {
         noise(0x800cc390, 0x800cc3a0, -1, "gTaskDataPointers: the swap-chain thread's buffers"),
         noise(0x800b1800, 0x800b1848, -1, "swapChainTask and D_800B1840_main: the swap-chain thread's task"),
         noise(0x800cc3bc, 0x800cc3c0, -1, "gSwapChainMesgTotal, graphics tasks not yet taken"),
+        // (how many reads there have been, modulo the ring: one done again in a rollback counts twice, on that PC alone)
+        noise(0x800b29fc, 0x800b2a00, -1, "the ROM reads' queue: how far round its ring it is"),
         noise(0x80360000, 0x803d0800, -1, "the 3 screen buffers"),
         noise(0x803d0800, 0x803f6000, -1, "the depth buffer"),
         noise(0x803f6000, 0x80400000, -1, "the graphics chip's work buffers"),

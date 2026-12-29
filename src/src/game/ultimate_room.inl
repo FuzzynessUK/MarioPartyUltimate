@@ -320,7 +320,7 @@ namespace online {
         const netplay::LobbyPlayer* who = who_at(p, s, k) ? player(s) : nullptr;
         if (who == nullptr) return " ";
         if (s <= 0) return words_of("Host");
-        std::string st = who->check == netplay::Check::Waiting ? "Checking the game" : who->check == netplay::Check::Different ? "Another version" : who->ready ? "Ready" : "Not ready";
+        std::string st = who->check == netplay::Check::Waiting ? "Checking the game" : who->check == netplay::Check::Different ? "Different game files" : who->ready ? "Ready" : "Not ready";
         return words_of(st + ", " + std::to_string(who->ping_ms) + " ms");
     }
     // All that the room's page shows, but the pings: the page is written anew only when this is another one (writing it

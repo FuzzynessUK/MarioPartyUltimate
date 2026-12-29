@@ -505,10 +505,12 @@ s32 mpu_lab_get(s32* out);
 s32 MBMasuLinkMasuIdGet(u16, u16);
 GW_PLAYER* MBPlayerGet(s32);
 void MBPlayerVibrate(s16, s16);
+s32 mpu_no_duel(void); // ultimate_boards.c
 RECOMP_PATCH s32 MBKettouPlayerBitGet(s32 arg0) {
     s16 space, players = 0;
     s32 i, lab[20];
     s32 all = mpu_lab_get(lab) && (lab[17] & 1);
+    if (mpu_no_duel()) return 0;
     if (!all && (GwSystem.total_turns - GwSystem.current_turn) >= 5) {
         return 0;
     }

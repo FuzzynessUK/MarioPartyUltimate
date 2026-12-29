@@ -1406,7 +1406,7 @@ index eb8833e..cdac768 100644
  
          std::vector<GameOption *> &get_options() { return options; }
 diff --git a/recompui/src/base/ui_state.cpp b/recompui/src/base/ui_state.cpp
-index 277a421..30a6c2e 100644
+index 277a421..fffd27e 100644
 --- a/recompui/src/base/ui_state.cpp
 +++ b/recompui/src/base/ui_state.cpp
 @@ -1,3 +1,4 @@
@@ -1452,7 +1452,23 @@ index 277a421..30a6c2e 100644
          document->Show();
  
          if (!mouse_is_active) {
-@@ -484,16 +501,21 @@ public:
+@@ -406,13 +423,14 @@ public:
+         }
+ 
+         recompui::Element* last_focused = top_context.get_last_focused_element();
++        if (static const bool lost = std::getenv("MPU_LAB_FOCUSLOST") != nullptr; lost) last_focused = nullptr; // tests
+         if (last_focused != nullptr && last_focused->is_focusable() == recompui::Element::CanFocus::Yes) {
+             last_focused->focus();
+             return;
+         }
+ 
+         recompui::Element* autofocus_element = top_context.get_autofocus_element();
+-        if (autofocus_element != nullptr) {
++        if (autofocus_element != nullptr && autofocus_element->is_focusable() == recompui::Element::CanFocus::Yes) {
+             autofocus_element->focus();
+             return;
+         }
+@@ -484,16 +502,21 @@ public:
      }
  
      void update_contexts() {
@@ -1478,7 +1494,7 @@ index 277a421..30a6c2e 100644
  
  // TODO make this not be global
  extern SDL_Window* window;
-@@ -581,7 +603,7 @@ bool check_menu_button_pressed(int profile_index, recompinput::GameInput input,
+@@ -581,7 +604,7 @@ bool check_menu_button_pressed(int profile_index, recompinput::GameInput input,
  }
  
  int cont_button_to_key(SDL_ControllerButtonEvent& button) {
@@ -1487,7 +1503,7 @@ index 277a421..30a6c2e 100644
  
      for (const auto& mapping_pair : recompui::menu_action_mapping::rml_key_to_action) {
          const auto& mapping = mapping_pair.second;
-@@ -646,8 +668,17 @@ void recompui::activate_mouse() {
+@@ -646,8 +669,17 @@ void recompui::activate_mouse() {
      ui_state->update_focus(true, false);
  }
  
@@ -1505,7 +1521,7 @@ index 277a421..30a6c2e 100644
      apply_background_input_mode();
  
      // Return early if the ui context has been destroyed already.
-@@ -670,7 +701,7 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+@@ -670,7 +702,7 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
      bool cont_interacted = false;
      bool kb_interacted = false;
  
@@ -1514,7 +1530,7 @@ index 277a421..30a6c2e 100644
  
      using clock = std::chrono::system_clock;
  
-@@ -682,6 +713,84 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+@@ -682,6 +714,100 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
  
      bool all_input_is_disabled = recompinput::all_input_disabled();
  
@@ -1533,6 +1549,22 @@ index 277a421..30a6c2e 100644
 +        if (frame == 1000) {
 +            fprintf(stderr, "[bind] waiting %d for input %d\n", recompinput::binding::is_binding(), int(recompinput::binding::get_scanning_game_input()));
 +            if (recompinput::binding::is_binding()) recompinput::binding::set_scanned_input({ recompinput::InputType::ControllerDigital, SDL_CONTROLLER_BUTTON_Y });
++        }
++    }
++
++    // Tests: MPU_LAB_CLICKSEQ=<ms>:<x>,<y>;...: clicks at those times since the first frame, thousandths of the window.
++    if (static const char* seq = std::getenv("MPU_LAB_CLICKSEQ"); seq != nullptr) {
++        static const auto since = std::chrono::steady_clock::now();
++        static int step = 0; // of the click the string is at: 0 to come, 1 pointed, 2 pressed
++        const int now = int(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - since).count());
++        int at = 0, x = 0, y = 0;
++        if (sscanf(seq, "%d:%d,%d", &at, &x, &y) == 3 && now >= at + step * 100) {
++            SDL_Event e{};
++            x = x * swap_chain_framebuffer->getWidth() / 1000; y = y * swap_chain_framebuffer->getHeight() / 1000;
++            if (step == 0) { e.type = SDL_MOUSEMOTION; e.motion.x = x; e.motion.y = y; }
++            else { e.type = step == 1 ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP; e.button.button = SDL_BUTTON_LEFT; e.button.x = x; e.button.y = y; }
++            recompui::queue_event(e);
++            if (++step == 3) { step = 0; seq = strchr(seq, ';'); seq = seq != nullptr ? seq + 1 : ""; }
 +        }
 +    }
 +
@@ -1599,7 +1631,7 @@ index 277a421..30a6c2e 100644
      while (recompui::try_deque_event(cur_event)) {
          bool context_capturing_input = recompui::is_context_capturing_input();
          bool context_capturing_mouse = recompui::is_context_capturing_mouse();
-@@ -798,6 +907,12 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+@@ -798,6 +924,12 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
              // Send the event to RmlUi if this type of event is being captured.
              if (is_mouse_input) {
                  if (context_capturing_mouse) {
@@ -1612,7 +1644,7 @@ index 277a421..30a6c2e 100644
                      RmlSDL::InputEventHandler(ui_state->context, cur_event);
                  }
              }
-@@ -821,14 +936,7 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+@@ -821,14 +953,7 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
              case SDL_EventType::SDL_CONTROLLERBUTTONDOWN: {
                  SDL_ControllerButtonEvent* button_event = &cur_event.cbutton;
                  SDL_JoystickID joystick_id = button_event->which;
@@ -1628,7 +1660,7 @@ index 277a421..30a6c2e 100644
  
                  if (check_menu_button_pressed(profile_index, recompinput::GameInput::TOGGLE_MENU, cur_event.cbutton.button)) {
                      open_config = true;
-@@ -856,6 +964,20 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+@@ -856,6 +981,20 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
          recompui::set_cont_active(cont_interacted);
      }
  
@@ -1649,7 +1681,7 @@ index 277a421..30a6c2e 100644
      ui_state->update_primary_input(mouse_moved, non_mouse_interacted);
      ui_state->update_focus(mouse_moved, non_mouse_interacted);
  
-@@ -899,8 +1021,19 @@ void deinit_hook() {
+@@ -899,8 +1038,19 @@ void deinit_hook() {
      ui_state.reset();
  }
  
@@ -1669,7 +1701,7 @@ index 277a421..30a6c2e 100644
  }
  
  void recompui::message_box(const char* msg) {
-@@ -1015,7 +1148,10 @@ void recompui::release_image(const std::string &src) {
+@@ -1015,7 +1165,10 @@ void recompui::release_image(const std::string &src) {
  }
  
  void recompui::drop_files(const std::list<std::filesystem::path> &file_list) {
@@ -2137,7 +2169,7 @@ index 227e06d..10d95fe 100644
      recompui::update_mod_list(false);
  }
 diff --git a/recompui/src/core/ui_context.cpp b/recompui/src/core/ui_context.cpp
-index e99229a..d732a2b 100644
+index e99229a..3ea2051 100644
 --- a/recompui/src/core/ui_context.cpp
 +++ b/recompui/src/core/ui_context.cpp
 @@ -3,6 +3,11 @@
@@ -2152,6 +2184,23 @@ index e99229a..d732a2b 100644
  #include "slot_map.h"
  #include "RmlUi/Core/StreamMemory.h"
  #include "RmlUi/../../Source/Core/DocumentHeader.h"
+@@ -640,6 +645,8 @@ recompui::Style* recompui::ContextId::create_style() {
+ void recompui::ContextId::destroy_resource(Element* resource) {
+     auto doc = get_root_element();
+     doc->report_removed_element(resource);
++    // The element to focus by default must not outlive its element: hiding a menu over this context focuses it.
++    if (opened_context != nullptr && opened_context->autofocus_element == resource) opened_context->autofocus_element = nullptr;
+     destroy_resource(resource->resource_id);
+ }
+ 
+@@ -677,6 +684,7 @@ void recompui::ContextId::clear_children() {
+     }
+ 
+     // Remove the root element's children.
++    opened_context->autofocus_element = nullptr;
+     opened_context->root_element.clear_children();
+ 
+     // Remove any loose resources.
 diff --git a/recompui/src/elements/ui_button.cpp b/recompui/src/elements/ui_button.cpp
 index cf2a311..1612e96 100644
 --- a/recompui/src/elements/ui_button.cpp

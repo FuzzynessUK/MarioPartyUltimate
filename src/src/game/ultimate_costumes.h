@@ -25,6 +25,11 @@
 namespace mpu_costumes_made {
     using Bytes = std::vector<uint8_t>;
     using Vec = std::array<float, 3>;
+    // The same to the last bit on Windows and Linux, whose own float ones round differently: the models are part of what two
+    // copies of an online match must share.
+    inline float sine(float a) { return float(std::sin(double(a))); }
+    inline float cosine(float a) { return float(std::cos(double(a))); }
+    inline float length(float x, float y, float z) { return float(std::sqrt(double(x) * x + double(y) * y + double(z) * z)); }
     using Rgb = std::array<int, 3>;
     struct Point { Vec at; std::array<int8_t, 3> n; float u, v; };
     struct Face { uint8_t kind; std::vector<Point> p; int mat, tex; }; // tex: ATR1's number, 0xFFFF none
@@ -268,7 +273,7 @@ namespace mpu_costumes_made {
         const auto at = [&](int i, int k) {
             const Ring& r = rings[i];
             const float a = 6.2831853f * (k % N) / N;
-            return Vec{ r.x + r.rx * std::sin(a), r.y + r.tilt * std::cos(a), r.z + r.rz * std::cos(a) };
+            return Vec{ r.x + r.rx * sine(a), r.y + r.tilt * cosine(a), r.z + r.rz * cosine(a) };
         };
         std::map<std::tuple<int, int, int>, Vec> normals;
         const auto each = [&](auto&& take) {
@@ -281,7 +286,7 @@ namespace mpu_costumes_made {
             const Vec a = at(q[0].first, q[0].second), b = at(q[1].first, q[1].second), c = at(q[2].first, q[2].second), e = at(q[3].first, q[3].second);
             const Vec n1 = cross(a, b, c), n2 = cross(a, c, e);
             Vec n{ n1[0] + n2[0], n1[1] + n2[1], n1[2] + n2[2] };
-            const float len = std::hypot(n[0], n[1], n[2]) + 1e-9f;
+            const float len = length(n[0], n[1], n[2]) + 1e-9f;
             for (auto& [i, k] : q) for (int j = 0; j < 3; j++) normals[{ mat, i, k }][j] += n[j] / len;
         });
         Part out;
@@ -290,10 +295,10 @@ namespace mpu_costumes_made {
             for (auto& [i, k] : q) {
                 if (rings[i].rx < 0.1f && !f.p.empty() && f.p.back().at == at(i, k)) continue;
                 const Vec n = normals[{ mat, i, k }];
-                const float len = std::hypot(n[0], n[1], n[2]) + 1e-9f;
+                const float len = length(n[0], n[1], n[2]) + 1e-9f;
                 f.p.push_back({ at(i, k), { int8_t(n[0] / len * 127), int8_t(n[1] / len * 127), int8_t(n[2] / len * 127) }, 0, 0 });
             }
-            if (f.p.size() == 4 && std::hypot(f.p[2].at[0] - f.p[3].at[0], f.p[2].at[1] - f.p[3].at[1], f.p[2].at[2] - f.p[3].at[2]) < 0.05f) f.p.pop_back();
+            if (f.p.size() == 4 && length(f.p[2].at[0] - f.p[3].at[0], f.p[2].at[1] - f.p[3].at[1], f.p[2].at[2] - f.p[3].at[2]) < 0.05f) f.p.pop_back();
             if (f.p.size() == 3) f.kind = 0x16;
             if (side(f) * way < 0) std::reverse(f.p.begin(), f.p.end());
             out.push_back(f);
@@ -324,7 +329,7 @@ namespace mpu_costumes_made {
         each([&](const Vec& a, const Vec& b) {
             if (edges.count({ b, a })) return;
             Vec c = cross(b, a, middle);
-            const float len = std::hypot(c[0], c[1], c[2]) + 1e-9f, way = winding(hat);
+            const float len = length(c[0], c[1], c[2]) + 1e-9f, way = winding(hat);
             Face f{ 0x16, {}, mat, 0xFFFF };
             for (const Vec& v : { b, a, middle }) f.p.push_back({ v, { int8_t(way * c[0] / len * 127), int8_t(way * c[1] / len * 127), int8_t(way * c[2] / len * 127) }, 0, 0 });
             out.push_back(f);

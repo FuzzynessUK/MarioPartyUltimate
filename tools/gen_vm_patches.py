@@ -19,6 +19,7 @@ OWN = {'mp1': [
     '    { 14, 0x800F841C, [](uint8_t* rdram, recomp_context* ctx) {  ctx->r5 = wide_name(rdram, 1, ctx->r5); } }, // func_800F8378_FaceLift (by hand)',
     '    { 14, 0x800F844C, [](uint8_t* rdram, recomp_context* ctx) {  ctx->r5 = wide_name(rdram, 2, ctx->r5); } }, // func_800F8378_FaceLift (by hand)',
     '    { 14, 0x800F847C, [](uint8_t* rdram, recomp_context* ctx) {  ctx->r5 = wide_name(rdram, 3, ctx->r5); } }, // func_800F8378_FaceLift (by hand)',
+    '    { 29, 0x800F7858, [](uint8_t* rdram, recomp_context* ctx) {  bobsled_riders(rdram); } }, // func_800F6F20_BobsledRun (by hand)',
     '    { 35, 0x800FC1E4, [](uint8_t* rdram, recomp_context* ctx) {  ctx->r17 = part_matrix(rdram, ctx->r21, ctx->r19); } }, // func_800FC0A0_CraneGame (by hand)',
     '    { 35, 0x800FD548, [](uint8_t* rdram, recomp_context* ctx) {  ctx->r5 = part_matrix(rdram, ctx->r18, ctx->r17); } }, // func_800FD3D0_CraneGame (by hand)',
 ]}

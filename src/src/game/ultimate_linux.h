@@ -27,12 +27,17 @@ namespace mpu_linux {
     inline const std::filesystem::path program = find_program();
 
     // Another program, started and waited for. Its exit code, or -1 (not started, or stopped after `seconds`).
-    inline int run(const std::vector<std::string>& line, int seconds) {
+    inline int run(const std::vector<std::string>& line, int seconds, const std::string& folder = {}) { // (started in the folder)
         std::vector<char*> args;
         for (const std::string& a : line) args.push_back(const_cast<char*>(a.c_str()));
         args.push_back(nullptr);
         pid_t pid = 0;
-        if (posix_spawnp(&pid, args[0], nullptr, nullptr, args.data(), environ) != 0) return -1;
+        posix_spawn_file_actions_t todo;
+        posix_spawn_file_actions_init(&todo);
+        if (!folder.empty()) posix_spawn_file_actions_addchdir_np(&todo, folder.c_str());
+        const int started = posix_spawnp(&pid, args[0], &todo, nullptr, args.data(), environ);
+        posix_spawn_file_actions_destroy(&todo);
+        if (started != 0) return -1;
         for (int i = 0; i < seconds * 20; i++) {
             int status = 0;
             const pid_t got = waitpid(pid, &status, WNOHANG);

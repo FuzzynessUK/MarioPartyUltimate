@@ -625,6 +625,7 @@ namespace {
         if (n == 0) {
             mg_ctx.create_element<Label>(mg_grid, "No minigames of that kind", LabelStyle::Normal);
         }
+        mg_ctx.set_autofocus_element(mg_first);
     }
 
     ChrChooser mg_chooser;
@@ -794,7 +795,6 @@ namespace {
 
         restyle_tabs();
         fill_grid();
-        if (mg_first != nullptr) mg_ctx.set_autofocus_element(mg_first);
         mg_ctx.close();
         if (prev != ContextId::null()) prev.open();
     }
@@ -2666,6 +2666,8 @@ namespace {
             if (sscanf(e, "%d,%d,%d,%d", &c[0], &c[1], &c[2], &c[3]) == 4) for (int i = 0; i < 4; i++) party_stars[i] = c[i];
             party_stars_open = true;
         }
+        if (const char* e = std::getenv("MPU_LAB_BOWSER")) debug_bowser = std::clamp(atoi(e), 0, int(std::size(kDebugBowser)) - 1); // tests: which of MP2's
+        if (const char* e = std::getenv("MPU_LAB_ITEM")) debug_item = std::clamp(atoi(e), 0, int(std::size(kDebugItems)) - 1); // tests: MP3's number + 1, every turn
         if (const char* e = std::getenv("MPU_LAB_DUELS")) party_duels = atoi(e) % 5; // tests: the duels' option
         // Tests: MPU_LAB_TOUR=<rounds>,<who picks>,<points>,<games' bits>,<kinds' bits>[,<mode>] a tournament (1: Free Play).
         if (const char* e = std::getenv("MPU_LAB_TOUR")) {
@@ -2950,7 +2952,7 @@ void mpu_online_party(int32_t v[kOnlineWords]) {
     const char* test = std::getenv("MPU_LAB_EVENT"); // tests: the space itself
     v[at++] = debug == 4;
     v[at++] = debug_bomb.load() ? 21 : kDebugSpaces[debug_space.load()].type;
-    v[at++] = (debug_duels.load() ? 1 : 0) | (debug_star.load() ? 4 << debug_star.load() : 0) | debug_bowser.load() << 12 | (debug_walk.load() ? 1024 : 0) | (debug_walk.load() == 2 ? 2048 : 0) | debug_item.load() << 16 | debug_hidden.load() << 25 | 64; // (64: no opening, no dice for the order, straight to the first turn)
+    v[at++] = (debug_duels.load() ? 1 : 0) | (debug_star.load() ? 4 << debug_star.load() : 0) | debug_bowser.load() << 12 | (debug_walk.load() ? 1024 : 0) | (debug_walk.load() == 2 ? 2048 : 0) | debug_item.load() << 16 | debug_hidden.load() << 25 | (std::getenv("MPU_LAB_BABY") ? 1 << 28 : 0) | 64; // (64: no opening, no dice for the order, straight to the first turn)
     v[at++] = ev ? ev->space + 1 : test ? std::atoi(test) + 1 : 0;
     if (party_mode.load() == 5 && std::getenv("MPU_LAB_PARTY") == nullptr) for (int i = 0; i < 4; i++) v[6 + i] = i > 0, v[10 + i] = 1;
     tour::write_words(v, party_mode.load(), 1, nullptr);

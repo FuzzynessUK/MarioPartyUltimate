@@ -27,8 +27,8 @@ extern "C" void mp_instructions_cloud_end(uint8_t* rdram) {
     const gpr models = (gpr)(int32_t)MEM_W(0, Models);
     for (int k = 0; k < Count; k++) {
         if (hid[k] && MEM_W(File, models + k * Size) == files[k]) MEM_W(Flags, models + k * Size) &= ~Hidden;
-        hid[k] = false;
     }
+    // (which ones is kept, till the next page's: online this frame may be played again, and has to do the same)
 }
 
 namespace mp_display_list { float play_aspect(); } // (lib/mario-party-engine: the shape every copy of a match agreed on)

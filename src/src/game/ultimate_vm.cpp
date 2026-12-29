@@ -34,6 +34,7 @@
 #include "vm_patches_mp1.inl"
 #include "vm_patches_mp2.inl"
 #undef VM_PATCHES_OUTSIDE
+extern "C" void mp_hud_bar_rider(uint8_t*, int32_t, gpr, gpr, int32_t, int32_t); // (lib/mario-party-engine/src/hud.cpp)
 namespace mp_display_list { float play_aspect(); } // (lib/mario-party-engine: the shape every copy of a match agreed on)
 namespace recompui::file { std::filesystem::path get_app_folder_path(); }
 namespace mp_netplay { bool playing(); }
@@ -176,6 +177,7 @@ namespace {
     // little otherwise (found by lining the two engines' functions up, tmp/cos/fields.py): an address made from one of
     // these by MP2's layout is turned into where MP3 has the same thing. Only while a minigame runs (mini).
     bool mini = false, records_old = true;
+    bool drawing = false; // in a model's own drawing (entered)
     enum : uint8_t { ModelFile, Objects, Cameras, Motions, Pictures, Models, Parts, Palettes };
     float rdf(uint8_t* rdram, uint32_t a) { const uint32_t w = rd32(rdram, a); float x; memcpy(&x, &w, 4); return x; }
     constexpr uint32_t Sprites = 0x9B000000u; // MP1's own reads of a sprite (func_800675F4's answer): + its place in MP3's memory
@@ -318,8 +320,9 @@ namespace {
         const Record& r = records[lo - 1];
         if (from - r.at >= r.size) return a;
         // (A model's own drawing is handed where the camera's two matrices are: MP3's place already. Crane Game's light was
-        // aimed by what lies 8 bytes before. All of the two: what reads them goes through them bit by bit.)
-        if (const uint32_t m = from - rd32(rdram, 0x800D0444u); r.kind == Cameras && m < 0x80) return a;
+        // aimed by what lies 8 bytes before. All of the two while it draws: what reads them goes through them bit by bit. At any
+        // other time an address in them is one the game made itself: its crane saw no ground under it and caught nothing.)
+        if (const uint32_t m = from - rd32(rdram, 0x800D0444u); r.kind == Cameras && m < (drawing ? 0x80u : 1u)) return a;
         const uint32_t o = a - r.at;
         if (game == 0) return theirs1(r, a, o);
         switch (r.kind) {
@@ -973,7 +976,10 @@ namespace {
     }
 
     void entered(uint8_t* rdram, recomp_context* ctx) {
+        const bool was = drawing;
+        drawing = (uint32_t)ctx->r4 == 0x800D1FF4u && (uint32_t)ctx->r5 == rd32(rdram, 0x800D0444u); // (MP3's func_8001BD24)
         run(rdram, ctx, entry_at);
+        drawing = was;
     }
     // A pointer to one of the image's functions that the table has (a Vec copy given to MP3's code, say).
     void out_there(uint8_t* rdram, recomp_context* ctx) {
@@ -1045,6 +1051,17 @@ namespace pictures {
         const int32_t place = part_place(rdram, file, part);
         if (place < 0 || drawn - K0 >= 0x800000u) return (gpr)(int32_t)K0;
         return (gpr)(int32_t)rd32(rdram, drawn + place * 0x58 + 0x44);
+    }
+    // Bobsled Run's flag (0x800FFAD8), its two sleds (0x800FFADA) and each one's two heads, 14 and 4 pixels right of it, on
+    // its bar between the two views (hud.cpp).
+    void bobsled_riders(uint8_t* rdram) {
+        auto on = [&](uint32_t id, int aside) { mp_hud_bar_rider(rdram, (int16_t)(rd32(rdram, win(id & ~3u)) >> (id & 2 ? 0 : 16)), (gpr)(int32_t)MEM_W(0, HERE(0x800ED60C)), (gpr)(int32_t)0x800CDD70, 0x10, aside); };
+        on(0x800FFAD8u, 0);
+        for (uint32_t k = 0; k < 2; k++) {
+            on(0x800FFADAu + k * 2, 0);
+            on(0x800FF2A8u + k * 0x48 + 0x24, 14);
+            on(0x800FF2A8u + k * 0x48 + 0x26, 4);
+        }
     }
     namespace mp1 {
 #include "vm_patches_mp1.inl"

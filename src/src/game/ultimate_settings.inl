@@ -674,7 +674,9 @@ namespace settings {
         }
         Skin skin;
         if (ctx == ContextId::null()) make();
-        const bool title = title_ctx != ContextId::null() && is_context_shown(title_ctx), playing = ultramodern::is_game_started() && !title;
+        const auto on = [](ContextId c) { return c != ContextId::null() && is_context_shown(c); };
+        // The minigame list and the board select are menus too, with no game behind them to resume or to leave.
+        const bool title = on(title_ctx), menus = title || on(mg_ctx) || on(board_ctx), playing = ultramodern::is_game_started() && !menus;
         came_from = which;
         from_options = title && which >= Controls && which <= Sound;
         for (Button* b : title_tabs) b->set_display(from_options ? Display::Flex : Display::None);
@@ -682,8 +684,8 @@ namespace settings {
         back_of(root, playing ? -1 : 0); // (over a game: the game, darkened)
         root->set_background_color(playing ? Color{ 18, 10, 66, 226 } : Color{ 40, 24, 120, 255 });
         pause_head->set_text("MENU");
-        pause_back->set_text(title ? "Back" : "Resume");
-        pause_title->set_display(title ? Display::None : Display::Flex);
+        pause_back->set_text(menus ? "Back" : "Resume");
+        pause_title->set_display(menus ? Display::None : Display::Flex);
         pause_players->set_display(mpu_online_host() ? Display::Flex : Display::None);
         show(which);
         ctx.close();

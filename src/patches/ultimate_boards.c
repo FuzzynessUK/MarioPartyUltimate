@@ -351,6 +351,8 @@ s32 mpu_mushrooms_word;          // ... with whose Chance Time comes (4 | 8: 0 a
 static u8 sMushroomSpaces[32];   // bit per space
 static u8 sPoisoned;             // bit per player: loses the next turn
 static u8 sTurnLost;             // ... which is this one
+static u8 sHappened;             // the last landing was on a happening space (its event may have taken the player elsewhere)
+static u8 sDuelHad;              // the landing whose event is over has been asked for a duel already
 s32 mpu_boo_own; // every board has MP1's Boo, as MP1 plays him (Board Changes: Boo)
 void mpu_mushrooms_set(s32 on) {
     mpu_boo_own = on >> 31 & 1;
@@ -1334,6 +1336,7 @@ void mpu_boards_reset(void) { // as mpu_vm_reset
     sBowserWaits = 0;
     sDoorOpen = -1;
     sTypeKept = -1;
+    sDuelHad = 0;
     sPoisoned = 0;
     sTurnLost = 0;
 }
@@ -1350,6 +1353,13 @@ static void (*sHatenaWas)(void);
 static void landing_is(void (*fn)(void)) { // (an MP3 board's own happening is put back after)
     if (sTypeKept < 0) sHatenaWas = D_80101B6C_shared_board;
     MBHatenaFuncSet(fn);
+}
+// MBMain asks for a duel before a landing's event, but on a happening space after it: a space that is one only for its event
+// had both. So none after (the event is over and the turn goes on to that question), and none in a turn lost, who hasn't moved.
+s32 mpu_no_duel(void) {
+    s32 had = sDuelHad;
+    sDuelHad = 0;
+    return had || sTurnLost;
 }
 static void landing_over(void) {
     MBHatenaFuncSet(sHatenaWas);
@@ -1523,6 +1533,7 @@ static void mushroom_event(void) {
         HuPrcSleep(8);
         MBDlgResultWinExec(0x3C00); // (no room: MP3's words at an item space)
         landing_over();
+        sDuelHad = 1;
         omDelPrcObj(NULL);
     }
     HuPrcSleep(30);
@@ -1577,6 +1588,8 @@ static void mushroom_event(void) {
         GwSystem.current_board_index = 3;
         GwSystem.boardData.halfWordBytes[3] = 1;
         omAddPrcObj(board_back, 0x1000, 0, 0);
+    } else {
+        sDuelHad = 1;
     }
     omDelPrcObj(NULL);
 }
@@ -1619,6 +1632,7 @@ static void minigame_event(void) {
             HuPrcSleep(50);
             MBPlayerMotionSet(-1, -1, 2);
         }
+        sDuelHad = 1;
         omDelPrcObj(NULL);
     }
     mpu_wheel_all_groups(cur);
@@ -1631,14 +1645,29 @@ static void minigame_event(void) {
 }
 
 // A mushroom space as a shop: its window, as at the shops painted on the boards (mp2_shop).
+// The shop of the MP3 board being played: each has its own copy of Chilly Waters', with its data at its own places. Its
+// Item Shop phone's function (MBItemHookSet 0xE) ends by calling it: jal, nop, lui, sh r0 (the shop's host forgotten).
+static void own_shop(void) {
+    u32* code = *(u32**)0x80102C90;
+    s32 i;
+    for (i = 3; code != NULL && i < 0x100; i++) {
+        if (code[i] == 0xA420D0AC && code[i - 3] >> 26 == 3) {
+            ((void (*)(void))(0x80000000 | (code[i - 3] & 0x3FFFFFF) << 2))();
+            return;
+        }
+    }
+}
 static void shop_event(void) {
     s16 at = MBMasuCurGet();
     HuPrcSleep(8);
     mpu_board_log(12, at, -1);
-    SHOP_STOCK = 0;
-    MB1Ev_ShopMasu();
+    if (board() > 0) {
+        SHOP_STOCK = 0;
+        MB1Ev_ShopMasu();
+    } else own_shop();
     MBMasuCurSet(at);
     landing_over();
+    sDuelHad = 1;
     omDelPrcObj(NULL);
 }
 
@@ -1658,6 +1687,7 @@ static void new_shop(void) {
 static void turn_lost_event(void) {
     sTurnLost = 0;
     landing_over();
+    sDuelHad = 1;
     omDelPrcObj(NULL);
 }
 
@@ -1695,8 +1725,8 @@ RECOMP_PATCH void MBPlayerMasuColorSet(s16 playerNo, s16 spaceType) {
         case 0: case 4: case 5: case 6: case 7: case 9: case 15:
             player->color = 4;
             break;
-        default:
-            player->color = 0;
+        default: // (Pirate Land's cannon: back at the start by now, but a happening space it was, green)
+            player->color = playerNo == -1 && sHappened ? 4 : 0;
             break;
     }
 }
@@ -3616,6 +3646,7 @@ RECOMP_PATCH s32 MBMasuEventCall(s16 arg0, s16 arg1) {
     GW_PLAYER* p;
     s8 link, idx;
     s32 ret;
+    if (arg1 == 3) sHappened = arg0 >= 0 && arg0 < gTotalSpaces && MBMasuGet(arg0)->space_type == 4;
     if (arg0 == -5 && arg1 == 7 && mpu_dark_on() && GwSystem.current_player_index < 4) bomb_told(); // a turn starts
     if (arg0 == -3 && arg1 == 7 && mpu_dark_on()) { // a round over
         bomb_round();
@@ -3649,6 +3680,7 @@ RECOMP_PATCH s32 MBMasuEventCall(s16 arg0, s16 arg1) {
         if (arg0 == -5 && arg1 == 7 && mpu_lab_get(lab) && (lab[17] >> 16 & 31) && GwSystem.current_player_index < 4) { // (<< 16: this item + 1, every turn)
             GwPlayer[GwSystem.current_player_index].itemNo[0] = (lab[17] >> 16 & 31) - 1;
         }
+        if (arg0 == -5 && arg1 == 7 && mpu_lab_get(lab) && (lab[17] >> 28 & 1)) GwSystem.forceShopHost = 2; // (Baby Bowser has the shops)
         if (arg0 == -5 && arg1 == 7 && board() > 0 && mpu_lab_get(lab) && (lab[17] & 1024) && GwSystem.current_player_index < 4) {
             s16 l, i, t;
             for (t = 0; t < 50; t++) { // (from anywhere)

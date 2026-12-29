@@ -355,11 +355,20 @@ bool mpu_online_ended(std::string& why) {
     ended_why.clear();
     return true;
 }
+extern const std::string version_string;         // main.cpp
+std::vector<uint8_t> mpu_patch_bytes(); // register_patches.cpp
+std::vector<std::pair<std::string, std::array<uint8_t, 16>>> mpu_rom_pieces(); // ultimate_roms.cpp
 void mpu_online_register() {
     mp_netplay::set_extra_save(take, use);
     mp_netplay::Hooks& h = mp_netplay::hooks();
     h.show_message = message;
     h.own_messages = true;
+    h.build = [] { // the same for this version on Windows and Linux
+        std::vector<uint8_t> all = mpu_patch_bytes();
+        all.insert(all.end(), version_string.begin(), version_string.end());
+        return all;
+    };
+    h.pieces = mpu_rom_pieces;
     h.go_on = true;
     h.before = before;
     h.after = after;

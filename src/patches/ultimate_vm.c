@@ -139,6 +139,7 @@ void vm_call_scene(s32 overlay, s16 event, s16 stat) {
 static s32 sGuest;      // the game whose Chance Time comes (0: none)
 static s32 sGuestBowser; // it is MP2's Bowser space (its overlay 0x53) that comes
 static s32 sGuestOn, sGuestBoard;
+static s8 sTurnOf = -1; // whose turn it is, while MP2's Bowser is at the one the Bowser Phone called him to
 static s32 sMini = -1;  // it is a minigame of theirs, this overlay of it (mpu_vm_minigame)
 static s32 sMiniOn;     // ... and runs
 // MP2's results after a game: its runners go along the rows, flat pictures, and its box is over the numbers. Zoomed with the
@@ -622,7 +623,9 @@ static void mp1_sounds(s32 set) {
 // goes on when the scene that began it is over; a minigame has its own, mini_messages).
 static void windows_hidden(void);
 static void board_sounds(void) {
+    s32 k;
     if (sMp2) return;
+    for (k = 0; k < 13; k++) VM16(0x800F0A08 + k * 2) = 0x7F; // (each voice's level: its omMain's doing, 0x800603F0; what fades starts there)
     VM32(0x802F0060) = (u32)sVoices; // (mpu_vm_who.h's records)
     mp1_sounds(0);
 }
@@ -633,6 +636,7 @@ NETPLAY_STATE static f32 sFadeAt[13], sFadeBy[13];
 static void board_fade(s32 held, s32 frames) {
     if (held < 0 || held >= 13 || mpu_vm_call(0x800115C8 | 1, held, 0, 0) == 0) return;
     sFadeAt[held] = VM16(0x800F0A08 + held * 2);
+    if (sFadeAt[held] < 1.0f) sFadeAt[held] = 1.0f; // (0 is none here: a silent one is still stopped, as there)
     sFadeBy[held] = frames > 0 ? sFadeAt[held] / frames : sFadeAt[held];
 }
 static void fades_turn(void) {
@@ -922,6 +926,26 @@ static void guest(void) {
     if (sMp2) {
         VM16(0x800F93AA) = mpu_board - 1;
         sScene = sGuestBowser ? 0x53 : 0x34;
+        if (sGuestBowser && GwSystem.playerIndexVisitingBowser != GwSystem.current_player_index) { // (MP2's scene is the current player's)
+            sTurnOf = GwSystem.current_player_index;
+            GwSystem.current_player_index = GwSystem.playerIndexVisitingBowser & 3;
+        }
+        if (sGuestBowser) { // (his Chance Time is the first one's of team 0: the visited player's, not always the first's)
+            s32 k;
+            for (k = 0; k < 4; k++) GwPlayer[k].group = k != GwSystem.current_player_index;
+        }
+        if (sGuestBowser) { // (his Chance Time is the first one's of team 0: the visited player's, not always the first's)
+            s32 k;
+            for (k = 0; k < 4; k++) GwPlayer[k].group = k != GwSystem.current_player_index;
+        }
+        if (sGuestBowser) { // (his Chance Time is the first one's of team 0: the visited player's, not always the first's)
+            s32 k;
+            for (k = 0; k < 4; k++) GwPlayer[k].group = k != GwSystem.current_player_index;
+        }
+        if (sGuestBowser) { // (his Chance Time is the first one's of team 0: the visited player's, not always the first's)
+            s32 k;
+            for (k = 0; k < 4; k++) GwPlayer[k].group = k != GwSystem.current_player_index;
+        }
     } else {
         VM16(0x800ED5C2) = mpu_board - 7;
         if (!own) mpu_vm_call(0x8003FCD4, 0, 0, 0);
@@ -937,6 +961,8 @@ static void guest(void) {
 static s8 sPlaces[2] = {-1, -1}; // who change places after MP1's Chance Time
 static void guest_gone(void) {
     if (sGuestOn) mpu_board = sGuestBoard;
+    if (sTurnOf >= 0) GwSystem.current_player_index = sTurnOf;
+    sTurnOf = -1;
     if (sGuestOn && sPlaces[0] >= 0) {
         u8* a = (u8*)&GwPlayer[sPlaces[0]];
         u8* b = (u8*)&GwPlayer[sPlaces[1]];
@@ -1096,6 +1122,12 @@ static void results_apart(void) {
     s32 k;
     for (k = 0; k < 9; k++) if ((VM32(0x80100000 + at[k]) & 0xFFFFFE00) == 0x24060000) VM32(0x80100000 + at[k]) += 64;
     for (k = 0; k < 4; k++) VM16(0x801086B0 + k * 2) += 48; // (they come 16 a frame)
+    // The first page, put a screen (0x140) to the right while START's page is seen, and slid as far to the left at the end:
+    // its place numbers (x 42) stood at a wide window's right edge.
+    if (VM32(0x80105600) == 0x24120140) VM32(0x80105600) += 0x80; // addiu s2, r0
+    if (VM32(0x80105620) == 0x24C60140) VM32(0x80105620) += 0x80; // addiu a2, a2
+    if (VM32(0x80105648) == 0x24060140) VM32(0x80105648) += 0x80; // addiu a2, r0
+    if (VM32(0x801075E8) == 0x2A42FEC0) VM32(0x801075E8) -= 0x80; // slti v0, s2
 }
 void mpu_vm_scene(void) {
     s32 entry;
@@ -1289,7 +1321,8 @@ s32 mpu_vm_ending(void) {
     s32 k, stars = 0;
     sLeft = 0;
     if (mpu_board >= 1 && mpu_board <= 6) {
-        k = scene2(0x52);
+        s32 lab[20];
+        k = scene2(mpu_lab_get(lab) && lab[18] - 1 == 951 ? 0x51 : 0x52); // (951, tests: straight to the results)
         sEnding = k ? -1 : 0; // (they call each other)
         return k;
     }
@@ -1810,12 +1843,18 @@ static void* own_file(s32 id) {
     s32 k, size;
     void* p;
     if (sMiniOn) {
-        sWhose = mpu_vm_who(id);
-        size = sWhose != 0 ? mpu_vm_own_file(id, sWhose, NULL, (1 + sMp2) | sAsMotion | BULB) : 0;
+        static const s8 of[7] = { -1, 0, 1, 3, 4, 5, 2 }; // MP1's characters by their files' directory
+        s32 whose = sWhose = mpu_vm_who(id);
+        if (whose == 0 && !sMp2 && sAsMotion == 0 && id >> 16 >= 1 && id >> 16 <= 6 && ((id & 0xFFFF) == 0x9E || (id & 0xFFFF) == 0x9F)) {
+            whose = of[id >> 16]; // (one of the six in one of MP2's costumes: that model on MP1's bones)
+            size = mpu_vm_own_file(id, whose, NULL, 1);
+        } else {
+            size = whose != 0 ? mpu_vm_own_file(id, whose, NULL, (1 + sMp2) | sAsMotion | BULB) : 0;
+        }
         mpu_vm_log(27, id, sWhose != 0 ? size : -1);
         if (size == 0) return NULL;
         p = HuMemMemoryAllocPerm(size);
-        if (p) mpu_vm_own_file(id, sWhose, p, (1 + sMp2) | sAsMotion | BULB);
+        if (p) mpu_vm_own_file(id, whose, p, (1 + sMp2) | sAsMotion | BULB);
         else mpu_vm_log(25, id, size);
         return p;
     }
@@ -2410,6 +2449,21 @@ f32 vm_motion_time(s16 model) {
 f32 vm_motion_last(s16 model) {
     return *(s16*)(*(u32*)0x800CCF58 + MODELS[model * 0xC0 + 2] * 0x18 + 2);
 }
+// A model's movement worked out ahead (MP1's 0x800202E8, MP2's 0x800231D8), for func_80016FB4_main to show a frame of. It lists
+// which part each matrix is of, down the model's tree, and shows them as if it had listed which matrix each part has. The same
+// where the parts are numbered down the tree; Waluigi's aren't (Cast Aways: his head was a foot). So it is turned round here.
+s16* func_80016784_main(s16 model, s16 step);
+s16* vm_motion_baked(s16 model, s16 step) {
+    s16* baked = func_80016784_main(model, step);
+    s16* parts = *(s16**)(baked + 2);
+    s16 of[64];
+    s32 i, count = *(s16*)(*(u8**)(MODELS + model * 0xC0 + 0x64) + 0x16);
+    if (count > 64) return baked;
+    for (i = 0; i < count; i++) of[i] = parts[i];
+    for (i = 0; i < count; i++) if (of[i] < 0 || of[i] >= count) return baked;
+    for (i = 0; i < count; i++) parts[of[i]] = i;
+    return baked;
+}
 // How far a model has blended into its next motion (MP1's 0x80025FF0), and its second motion gone (0x800284E4).
 void vm_model_time(s16 model, u32 blend) {
     *(u32*)(MODELS + model * 0xC0 + 0x54) = blend;
@@ -2508,8 +2562,9 @@ void mpu_baby_space(s16 space);
 s32 mpu_vm_baby_star(void) {
     return mpu_vm_on() && sMp2 && VM16(MP2_BABY_STAR) != 0;
 }
+s32 mpu_vm_kept16(s32 game, u32 address);
 s32 mpu_vm_baby(void) {
-    return VM16(MP2_BABY);
+    return mpu_vm_kept16(1, MP2_BABY); // (as the board comes back a minigame of MP1's may be in the window still)
 }
 void vm_type_set(s16 space, s32 type) {
     if (type == 15) mpu_baby_space(space);

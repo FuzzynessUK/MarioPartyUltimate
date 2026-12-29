@@ -91,11 +91,11 @@ static s32 tour_draw_left(void) {
     sTour.left[i >> 5] &= ~(1u << (i & 31));
     return i;
 }
-// One person among computers has every duel.
+// One person among computers has every duel, and in the speedrun is the one alone in every 1 vs 3.
 static void tour_person_first(void) {
     s32 i, k, people = 0, who = 0;
     for (i = 0; i < 4; i++) if (!sCpu[i]) people++, who = i;
-    if (people != 1 || sSide[who] < 2) return;
+    if (people != 1 || (sSide[who] < 2 && sTour.mode != 5)) return;
     for (k = 0; k < 4; k++) if (sSide[k] == 0) break;
     sSide[k] = sSide[who];
     sSide[who] = 0;

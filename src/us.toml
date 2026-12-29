@@ -1494,6 +1494,192 @@ func = "MB1Ev_ShopMasu"
 before_vram = 0x8010C3C4
 text = "{ if ((int32_t)ctx->r2 == 84) ctx->r4 = 0x03000000; }"
 
+# The same in the other five boards' own copies of the shop, and in what the computers buy by (each board has its own).
+[[patches.hook]]
+func = "func_8011CE94_ChillyWaters"
+before_vram = 0x8011CF2C
+text = "{ if ((int32_t)ctx->r16 == 21) ctx->r4 = 30; }"
+
+[[patches.hook]]
+func = "func_8011CE94_ChillyWaters"
+before_vram = 0x8011D138
+text = "{ if ((int32_t)ctx->r16 == 21) ctx->r4 = 30; }"
+
+[[patches.hook]]
+func = "func_8010B1C8_w02"
+before_vram = 0x8010B910
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r4 = 30; }"
+
+[[patches.hook]]
+func = "func_8010B1C8_w02"
+before_vram = 0x8010BA9C
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r5 = 30; }"
+
+[[patches.hook]]
+func = "func_8010B1C8_w02"
+before_vram = 0x8010BABC
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r5 = 30; }"
+
+[[patches.hook]]
+func = "func_8010B1C8_w02"
+before_vram = 0x8010BB78
+text = "{ if ((int32_t)ctx->r2 == 84) ctx->r4 = 0x03000000; }"
+
+[[patches.hook]]
+func = "func_8010B1C8_w02"
+before_vram = 0x8010BF2C
+text = "{ if ((int32_t)ctx->r2 == 84) ctx->r4 = 0x03000000; }"
+
+[[patches.hook]]
+func = "func_8011C274_w02"
+before_vram = 0x8011C30C
+text = "{ if ((int32_t)ctx->r16 == 21) ctx->r4 = 30; }"
+
+[[patches.hook]]
+func = "func_8011C274_w02"
+before_vram = 0x8011C518
+text = "{ if ((int32_t)ctx->r16 == 21) ctx->r4 = 30; }"
+
+[[patches.hook]]
+func = "func_8011BD24_w03"
+before_vram = 0x8011BDBC
+text = "{ if ((int32_t)ctx->r16 == 21) ctx->r4 = 30; }"
+
+[[patches.hook]]
+func = "func_8011BD24_w03"
+before_vram = 0x8011BFC8
+text = "{ if ((int32_t)ctx->r16 == 21) ctx->r4 = 30; }"
+
+[[patches.hook]]
+func = "func_8010B734_w03"
+before_vram = 0x8010BE80
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r4 = 30; }"
+
+[[patches.hook]]
+func = "func_8010B734_w03"
+before_vram = 0x8010C00C
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r5 = 30; }"
+
+[[patches.hook]]
+func = "func_8010B734_w03"
+before_vram = 0x8010C02C
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r5 = 30; }"
+
+[[patches.hook]]
+func = "func_8010B734_w03"
+before_vram = 0x8010C0E8
+text = "{ if ((int32_t)ctx->r2 == 84) ctx->r4 = 0x03000000; }"
+
+[[patches.hook]]
+func = "func_8010B734_w03"
+before_vram = 0x8010C49C
+text = "{ if ((int32_t)ctx->r2 == 84) ctx->r4 = 0x03000000; }"
+
+[[patches.hook]]
+func = "func_8010B1FC_w04"
+before_vram = 0x8010B948
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r4 = 30; }"
+
+[[patches.hook]]
+func = "func_8010B1FC_w04"
+before_vram = 0x8010BAD4
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r5 = 30; }"
+
+[[patches.hook]]
+func = "func_8010B1FC_w04"
+before_vram = 0x8010BAF4
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r5 = 30; }"
+
+[[patches.hook]]
+func = "func_8010B1FC_w04"
+before_vram = 0x8010BBB0
+text = "{ if ((int32_t)ctx->r2 == 84) ctx->r4 = 0x03000000; }"
+
+[[patches.hook]]
+func = "func_8010B1FC_w04"
+before_vram = 0x8010BF64
+text = "{ if ((int32_t)ctx->r2 == 84) ctx->r4 = 0x03000000; }"
+
+[[patches.hook]]
+func = "func_8011B350_w04"
+before_vram = 0x8011B3E8
+text = "{ if ((int32_t)ctx->r16 == 21) ctx->r4 = 30; }"
+
+[[patches.hook]]
+func = "func_8011B350_w04"
+before_vram = 0x8011B5F4
+text = "{ if ((int32_t)ctx->r16 == 21) ctx->r4 = 30; }"
+
+[[patches.hook]]
+func = "func_8011CC50_w05"
+before_vram = 0x8011CCE8
+text = "{ if ((int32_t)ctx->r16 == 21) ctx->r4 = 30; }"
+
+[[patches.hook]]
+func = "func_8011CC50_w05"
+before_vram = 0x8011CEF4
+text = "{ if ((int32_t)ctx->r16 == 21) ctx->r4 = 30; }"
+
+[[patches.hook]]
+func = "func_8010AC0C_w05"
+before_vram = 0x8010B354
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r4 = 30; }"
+
+[[patches.hook]]
+func = "func_8010AC0C_w05"
+before_vram = 0x8010B4E0
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r5 = 30; }"
+
+[[patches.hook]]
+func = "func_8010AC0C_w05"
+before_vram = 0x8010B500
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r5 = 30; }"
+
+[[patches.hook]]
+func = "func_8010AC0C_w05"
+before_vram = 0x8010B5BC
+text = "{ if ((int32_t)ctx->r2 == 84) ctx->r4 = 0x03000000; }"
+
+[[patches.hook]]
+func = "func_8010AC0C_w05"
+before_vram = 0x8010B970
+text = "{ if ((int32_t)ctx->r2 == 84) ctx->r4 = 0x03000000; }"
+
+[[patches.hook]]
+func = "func_8011B188_w06"
+before_vram = 0x8011B220
+text = "{ if ((int32_t)ctx->r16 == 21) ctx->r4 = 30; }"
+
+[[patches.hook]]
+func = "func_8011B188_w06"
+before_vram = 0x8011B42C
+text = "{ if ((int32_t)ctx->r16 == 21) ctx->r4 = 30; }"
+
+[[patches.hook]]
+func = "func_8010C9EC_w06"
+before_vram = 0x8010D138
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r4 = 30; }"
+
+[[patches.hook]]
+func = "func_8010C9EC_w06"
+before_vram = 0x8010D2C4
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r5 = 30; }"
+
+[[patches.hook]]
+func = "func_8010C9EC_w06"
+before_vram = 0x8010D2E4
+text = "{ if ((int32_t)ctx->r2 == 21) ctx->r5 = 30; }"
+
+[[patches.hook]]
+func = "func_8010C9EC_w06"
+before_vram = 0x8010D3A0
+text = "{ if ((int32_t)ctx->r2 == 84) ctx->r4 = 0x03000000; }"
+
+[[patches.hook]]
+func = "func_8010C9EC_w06"
+before_vram = 0x8010D754
+text = "{ if ((int32_t)ctx->r2 == 84) ctx->r4 = 0x03000000; }"
+
 [[patches.hook]]
 func = "func_800F76A4_shared_board"
 text = "{ void mpu_item_three(uint8_t*, recomp_context*); mpu_item_three(rdram, ctx); }"
