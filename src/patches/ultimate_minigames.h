@@ -192,5 +192,8 @@ static const MpuMinigame sMpuMinigames[] = {
     { 1, 48, 2, "HANDCAR HAVOC", "Handcar Havoc" },
     { 1, 7, 8, "SAME GAME", "Same Game" },
     { 1, 9, 0, "YOSHI'S TONGUE MEETING", "Yoshi's Tongue Meeting" },
+    { 3, 72, 8, "MARIO'S PUZZLE PARTY PRO", "Mario's Puzzle Party Pro" },
+    { 3, 65, 8, "STARDUST BATTLE", "Stardust Battle" },
 };
-#define MPU_MINIGAME_COUNT (s32)(sizeof(sMpuMinigames) / sizeof(sMpuMinigames[0]))
+#define MPU_MINIGAME_COUNT (s32)(sizeof(sMpuMinigames) / sizeof(sMpuMinigames[0]) - 1)
+#define MPU_STAR_BATTLE MPU_MINIGAME_COUNT // past the list: the speedrun's last one with Mario Party 3 in, Free Play's, and the wheels' with Board Changes' Include MP3 Boss

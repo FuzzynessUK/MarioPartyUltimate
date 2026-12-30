@@ -24,8 +24,27 @@ static const MpuGoal sMpuGoals[] = {
     { 2, 71, GOAL_COINS, 15, "Get 15 coins" },                // Quicksand Cache
     { 2, 72, GOAL_COINS, 15, "Get 15 coins" },                // Deep Sea Salvage
 };
+// Driver's Ed in the speedrun, by the computers' level (Easy, Normal, Hard): which of its tracks, from 0, and the seconds it must be done in.
+static const unsigned char sMpuDrivers[3][2] = { { 0, 30 }, { 2, 45 }, { 4, 50 } };
+// Dizzy Dinghies likewise, each with the Speed boat: which of its three courses, and the seconds it must be done in.
+static const unsigned char sMpuDinghies[3][2] = { { 0, 25 }, { 1, 35 }, { 2, 35 } };
 static const MpuGoal* mpu_goal(int game, int id) {
     unsigned k;
     for (k = 0; k < sizeof(sMpuGoals) / sizeof(sMpuGoals[0]); k++) if (sMpuGoals[k].game == game && sMpuGoals[k].id == id) return &sMpuGoals[k];
+    return 0;
+}
+// The minigames that are over in the speedrun as soon as the person is out, as on Minigame Island and on the Coaster.
+static int mpu_ends_early(int game, int id) {
+    switch (game * 100 + id) {
+        case 123: case 125: case 127: case 131: case 135: case 141: // Skateboard Scamper, Platform Peril, Mushroom Mix-Up, Bumper Balls, Bombs Away, Shy Guy Says
+        case 138: case 146: case 156: // Slot Car Derby, Running of the Bulb, Hammer Drop
+        case 237: case 243: case 244: case 246: case 248: // Lava Tile Isle, Abandon Ship, Platform Peril, Bumper Balls, Bombs Away
+        case 251: case 252: case 254: // Hexagon Heat, Skateboard Scamper, Shy Guy Says
+        case 253: case 255: case 271: // Slot Car Derby, Sneak 'n' Snore, Quicksand Cache
+        // Coin Block Blitz, whose coins count half elsewhere, and Box Mountain Mayhem, which has half the boxes with coins (nobody is
+        // out in them): their goals are Minigame Island's, and so is what they give.
+        case 121: case 124:
+            return 1;
+    }
     return 0;
 }

@@ -748,6 +748,43 @@ namespace {
     }
     // MP1's mushroom space: its picture goes to its very sides, where a space's square cuts it (its right outline was gone).
     // Its own, 30 wide, with a clear column at each side, as every other space's has. Empty without MP1.
+    // A character's space of the duel boards in black and white: the second player's, where both play the same character.
+    std::vector<uint8_t> grey_tile(const std::vector<uint8_t>& rom, int chr) {
+        std::vector<uint8_t> out = fs_file_in(rom, 0x557E20, 0x13, 0x231 + chr);
+        if (out.size() < size_t(16 + 32 * 32)) return out;
+        for (size_t i = 16; i + 1 < out.size() - 32 * 32; i += 2) { // (its colours come first)
+            const int c = out[i] << 8 | out[i + 1], g = ((c >> 11 & 31) * 77 + (c >> 6 & 31) * 150 + (c >> 1 & 31) * 29) >> 8;
+            const int to = g << 11 | g << 6 | g << 1 | (c & 1);
+            out[i] = uint8_t(to >> 8); out[i + 1] = uint8_t(to);
+        }
+        return out;
+    }
+    // The duel boards' reverse space (a square of 256 colours) in the eight-sided frame of a party board's "?" space.
+    std::vector<uint8_t> reverse_tile(const std::vector<uint8_t>& rom, bool small) {
+        const std::vector<uint8_t> frame = fs_file_in(rom, 0x557E20, 0x13, 0x21F), in = fs_file_in(rom, 0x557E20, 0x13, 0x22F);
+        if (frame.size() < size_t(16 + 16 * 32 * 4) || in.size() < size_t(16 + 512 + 32 * 32)) return {};
+        uint8_t v[32][32][4];
+        for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) {
+            const uint8_t* p = &frame[16 + (y * 16 + (x < 16 ? x : 31 - x)) * 4];
+            const double cx = std::abs(x - 15.5), cy = std::abs(y - 15.5);
+            for (int c = 0; c < 4; c++) v[y][x][c] = p[c];
+            if (std::max(cx, cy) >= 13.2 || cx + cy >= 18.6) continue;
+            const int fx = std::clamp(int(16 + (x - 15.5) * 1.12), 3, 28), fy = std::clamp(int(16 + (y - 15.5) * 1.12), 3, 28);
+            const uint8_t* q = &in[16 + in[16 + 512 + fy * 32 + fx] * 2];
+            const int color = q[0] << 8 | q[1];
+            v[y][x][0] = uint8_t((color >> 11 & 31) * 255 / 31); v[y][x][1] = uint8_t((color >> 6 & 31) * 255 / 31); v[y][x][2] = uint8_t((color >> 1 & 31) * 255 / 31);
+            v[y][x][3] = 255;
+        }
+        const int n = small ? 8 : 32, k = 32 / n;
+        std::vector<uint8_t> out(16 + n * n * 4, 0);
+        be32(out, 0, 4); be32(out, 4, 32); be32(out, 8, uint32_t(n)); be32(out, 12, uint32_t(n));
+        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) for (int c = 0; c < 4; c++) {
+            int sum = 0;
+            for (int j = 0; j < k; j++) for (int i = 0; i < k; i++) sum += v[y * k + j][x * k + i][c];
+            out[16 + (y * n + x) * 4 + c] = uint8_t(sum / (k * k));
+        }
+        return out;
+    }
     std::vector<uint8_t> mushroom_tile(const std::vector<uint8_t>& rom) {
         const std::vector<uint8_t> in = fs_file_in(rom, Mp1Offset + 0x31C7E0, 10, 0x43);
         if (in.size() < 16 + 32 * 32 * 4 || rd32be(in.data() + 8) != 32 || rd32be(in.data() + 12) != 32) return {};
@@ -984,6 +1021,8 @@ namespace {
             if (all.back().empty()) all.back() = plain_sign(game);
         }
         all.push_back(mushroom_tile(joined)); // 43
+        all.push_back(reverse_tile(joined, false)); all.push_back(reverse_tile(joined, true)); // 44, 45
+        for (int k = 0; k < 8; k++) all.push_back(grey_tile(joined, k)); // 46 to 53
         const int count = (int)all.size();
         std::vector<uint8_t> fs(8 + 4 + 4 * count, 0); // one directory at 8
         be32(fs, 0, 1); be32(fs, 4, 8);
@@ -1373,6 +1412,43 @@ std::vector<char> mpu_enlarged(const std::vector<char>& pic, int w, int h, int K
 
 // The logo a board starts with in its own game (choice: 1..6 MP2's, 7..14 MP1's, 100..105 MP3's, 200..205 its duel boards'), RGBA. MP3's is two
 // pictures: the scene and, over its top, the name.
+// The minigames' pictures (128 x 96, RGB) from their rules' pages: a game's number * 1000 + the file its table is in, the one
+// before it its data (MP2: directory 11 of its mainfs, MP3: 23). MP3's own decoder reads them, in a memory of its own.
+std::vector<std::vector<uint8_t>> mpu_minigame_pictures(const std::vector<int>& which) {
+    std::vector<std::vector<uint8_t>> out(which.size());
+    const std::span<const uint8_t> rom = recomp::get_rom();
+    if (rom.size() < 0xC1000) return out;
+    std::vector<uint64_t> memory(0x800000 / 8, 0);
+    uint8_t* rdram = reinterpret_cast<uint8_t*>(memory.data());
+    const auto put = [&](uint32_t to, const uint8_t* from, size_t size) { for (size_t k = 0; k < size; k++) rdram[(to + k) ^ 3] = from[k]; };
+    put(0x400, rom.data() + 0x1000, 0xC0000); // the game's own code and tables
+    constexpr uint32_t Table = 0x500000, Data = 0x540000, Pixels = 0x600000, Work = 0x610000;
+    recomp_context ctx{};
+    ctx.f_odd = &ctx.f0.u32h;
+    const auto run = [&](void (*f)(uint8_t*, recomp_context*), uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+        const auto at = [](uint32_t v) { return (gpr)(int64_t)(int32_t)v; };
+        ctx.r29 = at(0x80700000); ctx.r4 = at(a); ctx.r5 = at(b); ctx.r6 = at(c); ctx.r7 = at(d);
+        f(rdram, &ctx);
+    };
+    run(hvqMpsInit1, 0xFF, 0, 0, 0);
+    for (size_t n = 0; n < which.size(); n++) {
+        const int game = which[n] / 1000, file = which[n] % 1000;
+        const uint32_t fs = game == 2 ? uint32_t(Mp2Offset + 0x41DD30) : 0x557E20, dir = game == 2 ? 11 : 23;
+        if (game == 2 && rom.size() < Mp2Offset + 0x2000000) continue;
+        const std::vector<uint8_t> table = fs_file_in(rom, fs, dir, file), data = fs_file_in(rom, fs, dir, file - 1);
+        if (table.size() < 16 || table.size() > 0x10000 || data.size() < 16 || data.size() > 0x40000 || std::memcmp(table.data(), "HVQ-MPS", 7) != 0) continue;
+        put(Table, table.data(), table.size());
+        put(Data, data.data(), data.size());
+        run(hvqMpsDecodeStart1, 0x80000000 | Table, 0, 0, 0);
+        run(hvqMpsDecode1, 0x80000000 | (Data + (data[0] == 'H' ? 4 : 0)), 0x80000000 | Pixels, 128, 0x80000000 | Work);
+        std::vector<uint8_t>& o = out[n];
+        for (uint32_t k = 0; k < 128 * 96; k++) {
+            const uint32_t p = Pixels + k * 2, c = rdram[p ^ 3] << 8 | rdram[(p + 1) ^ 3];
+            for (int s : { 11, 6, 1 }) { const uint32_t q = c >> s & 31; o.push_back(uint8_t(q << 3 | q >> 2)); }
+        }
+    }
+    return out;
+}
 std::vector<char> mpu_board_logo(int choice, int& w, int& h) {
     const auto rom = recomp::get_rom();
     if (choice >= 1 && choice <= 6 && present[2]) {
@@ -1493,6 +1569,33 @@ int mpu_board_start_chain = -1;
 extern "C" void mpu_board_start_test(uint8_t* rdram, recomp_context* ctx) {
     _return<s32>(ctx, mpu_board_start_chain);
 }
+// Two of the same character on a duel board (us.toml's hooks). A space somebody has made theirs is of their character's kind (11
+// on), so both players' looked and paid alike: always coins, whoever's it was. The board keeps whose each is (19 at most: the
+// space, and who + 1). The second player's are drawn as the next character's kind, whose picture is theirs in black and white.
+static int duel_same(uint8_t* rdram) { // which character, -1: they are different
+    const int a = MEM_BU(0, (gpr)(int32_t)0x800D110B), b = MEM_BU(0x38, (gpr)(int32_t)0x800D110B);
+    return a == b && a < 8 ? a : -1;
+}
+static int duel_owner(uint8_t* rdram, int space) {
+    for (int i = 0; i < 19; i++) {
+        const int who = MEM_B(i, (gpr)(int32_t)0x800CD082);
+        if (who != 0 && MEM_BU(i, (gpr)(int32_t)0x800CD06F) == space) return who - 1;
+    }
+    return -1;
+}
+extern "C" int mpu_duel_theirs(uint8_t* rdram, int space) { // the other player's, though of the same character
+    if (duel_same(rdram) < 0) return 0;
+    const int who = duel_owner(rdram, space);
+    return who >= 0 && who != MEM_B(0xF, (gpr)(int32_t)0x800CD058);
+}
+extern "C" int mpu_duel_drawn(uint8_t* rdram, int type, int space) {
+    const int chr = duel_same(rdram);
+    return bomb_fs != 0 && chr >= 0 && type == 11 + chr && duel_owner(rdram, space) == 1 ? 11 + (chr + 1) % 8 : type;
+}
+extern "C" uint32_t mpu_duel_picture(uint8_t* rdram, int type, uint32_t file) {
+    const int chr = duel_same(rdram);
+    return bomb_fs != 0 && chr >= 0 && type == 11 + (chr + 1) % 8 ? 0x0300002E + chr : file;
+}
 // File swaps for DataRead / DataReadTemp / DataReadNum (character_models.cpp's hook asks mpu_file_remap first):
 // patches/ultimate_boards.c sets them for an MP2 board (its title pictures in Chilly Waters' place). to 0 clears.
 static std::vector<std::pair<uint32_t, uint32_t>> mpu_remaps;
@@ -1507,7 +1610,9 @@ extern "C" uint32_t mpu_file_remap(uint32_t file) {
 // character's models everywhere here, and in the helpers' games (ultimate_handoff.cpp's costumes.txt). MP2's models have
 // MP3's skeletons and face textures' names. Waluigi's and Daisy's are made here (ultimate_costumes.h).
 // Two players who are the same character each have their own (mpu_whose.cpp).
+bool mpu_plain_clothes = false; // a model of no player's is read (ultimate_vm.c: Rock, Paper, Mario's three)
 uint32_t mpu_costume_file(uint32_t file, int scene) {
+    if (mpu_plain_clothes) return file;
     static const int8_t character[8] = { -1, -1, 0, 1, 3, 4, 5, 2 }; // by directory
     const uint32_t dir = file >> 16, n = file & 0xFFFF;
     if ((dir == 8 && n >= 0xA0 && n <= 0xA2) || (dir == 9 && (n == 0 || n == 1 || n == 3))) { // Waluigi's and Daisy's (ultimate_costumes.h)
@@ -1642,6 +1747,8 @@ static int lab_event() {
 }
 // (Debug Tests' "Bowser Bomb item game": an item space's outcome, 0 Toad's, 1 Baby Bowser's, else a minigame.)
 extern "C" int mpu_item_space(int drawn) {
+    static const char* const wheel = std::getenv("MPU_LAB_BOARD_GAME"); // tests: 5, the boss, needs the wheel
+    if (mpu_lab_on && wheel != nullptr && std::atoi(wheel) == 5) return 4;
     return drawn < 2 && (mpu_lab_on || debug_on) && lab_event() == 994 ? 4 : drawn;
 }
 extern "C" void mpu_lab_get(uint8_t* rdram, recomp_context* ctx) {
@@ -1652,14 +1759,26 @@ extern "C" void mpu_lab_get(uint8_t* rdram, recomp_context* ctx) {
                   lab_cpu[2], lab_cpu[3], lab_results, lab_coins[0], lab_coins[1], lab_coins[2], lab_coins[3],
                   lab_board_game ? lab_board_game : std::getenv("MPU_LAB_BOARD_GAME") ? std::atoi(std::getenv("MPU_LAB_BOARD_GAME")) : 0,
                   debug_on ? debug_space.load() : lab_space, (duel ? std::atoi(duel) : 0) | debug_flags.load(),
-                  lab_event(), pilot != nullptr };
+                  lab_event(), pilot ? std::atoi(pilot) : 0 };
+    static const char* const till = std::getenv("MPU_LAB_EVENT_TURNS"); // tests: the event in the first turns only
+    if (till != nullptr && (int)MEM_BU(0, (gpr)(int32_t)0x800CD05B) > std::atoi(till)) v[18] = 0;
     if (v[18] == 994) v[15] = 3; // (one of MP3's)
     for (int i = 0; i < 20; i++) MEM_W(i * 4, out) = v[i];
-    _return<s32>(ctx, mpu_lab_on || debug_on ? 1 : 0);
+    static const bool match = std::getenv("MPU_LAB_ONLINE") && std::getenv("MPU_LAB_EVENT"); // tests: an event in a match
+    _return<s32>(ctx, mpu_lab_on || debug_on || match ? 1 : 0);
 }
 // Dizzy Dinghies' goal was crossed (us.toml's hook in it); what is asked with 0 forgets it.
 static std::atomic<bool> dizzy_goal{ false };
 extern "C" void mpu_dizzy_goal(void) { dizzy_goal = true; }
+extern "C" void mpu_dizzy_lab(uint8_t* rdram, gpr boat) {
+    static const char* const on = std::getenv("MPU_LAB_GOAL"); // (after so many of its frames)
+    static const int when = on ? std::max(std::atoi(on), 600) : 0;
+    static int turns = 0;
+    if (!on || ++turns % (when + 300) != when) return;
+    const gpr goal = (gpr)(int32_t)(0x80109E44u + MEM_W(0, (gpr)(int32_t)0x801097ECu) * 0x24);
+    for (int i = 0; i < 3; i++) MEM_W(0x18 + i * 4, boat) = MEM_W(i * 4, goal);
+    fprintf(stderr, "[ultimate-lab] Dizzy Dinghies: on the finish of course %d, boat %d\n", MEM_BU(0, (gpr)(int32_t)0x800CE20Au) + 1, MEM_H(0, (gpr)(int32_t)0x800CB894u) + 1);
+}
 extern "C" void mpu_dizzy_done(uint8_t* rdram, recomp_context* ctx) {
     if (_arg<0, s32>(rdram, ctx) == 0) dizzy_goal = false;
     _return<s32>(ctx, dizzy_goal ? 1 : 0);

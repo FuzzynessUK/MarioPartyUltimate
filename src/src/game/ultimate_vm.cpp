@@ -1565,6 +1565,9 @@ extern "C" void mpu_vm_games(uint8_t* rdram, recomp_context* ctx) {
 
 static void mpu_model_soft_none();
 // us.toml, MBStatusMain: a panel's star and coin where they belong (the places MP3 makes them at, D_801018E4 by member).
+// (And neither is an item now, to how the picture is drawn wider than 4:3: in a scene of MP1's or MP2's the star stood as far
+// out of its panel as the item used last had been carried.)
+extern "C" void mp_hud_item_home(uint8_t* rdram, int32_t player, gpr sprite);
 extern "C" void mpu_icons_home(uint8_t* rdram, uint32_t status) {
     const int16_t group = MEM_H(0xA, (gpr)(int32_t)status);
     if (group < 0) return;
@@ -1576,6 +1579,7 @@ extern "C" void mpu_icons_home(uint8_t* rdram, uint32_t status) {
     for (int m = 2; m < 4; m++) {
         const gpr s = (gpr)(int32_t)MEM_W(0x10 + m * 4, g);
         if (((uint32_t)s >> 28) != 8) continue;
+        mp_hud_item_home(rdram, int32_t(status - 0x801057E0u) / 0x6C, s);
         const float home[2] = { (float)MEM_H(m * 4, (gpr)(int32_t)0x801018E4), (float)MEM_H(m * 4 + 2, (gpr)(int32_t)0x801018E4) };
         for (int k = 0; k < 2; k++) {
             uint32_t bits;
@@ -1733,6 +1737,13 @@ extern "C" void mpu_vm_text(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t n = (uint32_t)ctx->r4, to = (uint32_t)ctx->r5, size = (uint32_t)ctx->r6;
     if (const char* own = game == 1 ? nullptr : hidden_words(n)) { // (in its letters: a space 0x10, a dot 0x85, and so on)
         uint32_t k = 0;
+        std::string page;
+        const bool rules = n < 0x32B || (n > 0x32D && n < 0x3A0); // each line of the rules and the advice a little in from the box's edge
+        for (const char* t = own; *t; t++) {
+            if (rules && (t == own || t[-1] == '\n')) page += "\x0e";
+            page += *t;
+        }
+        own = page.c_str();
         for (; own[k] && k < size - 1; k++) {
             const char c = own[k];
             wr(rdram, to + k, 1, c == ' ' ? 0x10 : c == '.' ? 0x85 : c == ',' ? 0x82 : c == '`' ? 0x5C : c == '|' ? 0xC2 : (uint8_t)c);
@@ -2083,7 +2094,8 @@ extern "C" void mpu_vm_records(uint8_t* rdram, recomp_context* ctx) {
         out << '\n';
     }
 }
-extern "C" void mpu_vm_loading(uint8_t* rdram, recomp_context* ctx) { loading = (ctx->r4 == 2 || (ctx->r4 != 0 && mini)) && game == 0; } // (2: on a board too)
+extern bool mpu_plain_clothes; // ultimate_roms.cpp
+extern "C" void mpu_vm_loading(uint8_t* rdram, recomp_context* ctx) { mpu_plain_clothes = ctx->r4 == 3; loading = (ctx->r4 == 2 || (ctx->r4 != 0 && mini)) && game == 0; } // (2: on a board too)
 // Before each model's list: smooth shading on (us.toml, func_800250D4). MP3 only turns it on once a picture.
 extern "C" void mpu_vm_smooth(uint8_t* rdram) {
     if (!mini) return;

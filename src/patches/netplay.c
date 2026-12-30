@@ -177,7 +177,7 @@ void netplay_loader_stopped(s32 loader) {
     loader_seen[loader] = frame;
 }
 
-NETPLAY_STATE static u32 pads_read[PORTS + 1]; // the frame + 1 a board's event last read each pad (src/game/ultimate_online.cpp)
+NETPLAY_STATE static u32 pads_read[PORTS + 3]; // the frame + 1 a board's event last read each pad (src/game/ultimate_online.cpp)
 NETPLAY_STATE static u32 mask_now; // this frame's, kept with it: a rollback's frames are fingerprinted a few later
 static u32 noise_mask(void) {
     u32 mask = 0;
@@ -195,6 +195,13 @@ static u32 noise_mask(void) {
 // Boo at somebody's coins: START doesn't pause the board till his victim's two seconds of pressing A are over (the word after
 // the pads'; MP3's boards mark it themselves, us.toml's mpu_theft). frames: at most so long; 0 over.
 void mpu_theft_for(s32 frames) { pads_read[PORTS] = frames > 0 ? frame + frames : 0; }
+// Boo is at a player, from his scene's first frame to its last (MP3's boards: us.toml's mpu_robbed): online the lead is the
+// victim's all the while. As it changes hands nobody's buttons count for up to a second, and that was the first of the pressing.
+// Pad 4: Big Boo, at everybody but the player on turn, from when their coins were chosen: rollback.
+void mpu_robbed_for(s32 pad, s32 frames) {
+    pads_read[PORTS + 1] = frames > 0 ? frame + frames : 0;
+    pads_read[PORTS + 2] = pad;
+}
 void mpu_vm_pads_read(void); // src/game/ultimate_vm.cpp
 void frame_facts_sounds(void); // patches/frame_facts.c
 void mpu_vm_sounds_put_right(void); // patches/ultimate_vm.c

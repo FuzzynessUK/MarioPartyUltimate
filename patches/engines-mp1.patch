@@ -1838,6 +1838,48 @@ index 0000000..8087f6e
 +        fflush(f);
 +    }
 +}
+diff --git a/patches/cast_aways.c b/patches/cast_aways.c
+index a131300..b399056 100644
+--- a/patches/cast_aways.c
++++ b/patches/cast_aways.c
+@@ -73,30 +73,22 @@ f32 cast_aways_item_gone_left(void) {
+ void cast_aways_item_spawned(omObjData* item, u8* work) {
+     f32 velocity = *(f32*)(work + 0x08);
+     f32 wider = cast_aways_wider();
+-    Vec3f at;
+-    Vec2f start;
+-    Vec2f along;
+     f32 per_unit;
++    f32 start;
+     f32 out;
+ 
+     if (wider <= 0.0f) {
+         return;
+     }
+-    at.x = item->trans.x;
+-    at.y = item->trans.y;
+-    at.z = item->trans.z;
+-    Convert3DTo2D(0, &at, &start);
+-    at.x += 100.0f;
+-    Convert3DTo2D(0, &at, &along);
+-    per_unit = (along.x - start.x) / 100.0f;
+-    if (per_unit == 0.0f) {
+-        return;
+-    }
++    // Where it is on the screen as the camera stands while it is played (measured), not as it stands now: the first items
++    // come while the camera still flies in, and by that each was moved another way and some lay on top of each other.
++    per_unit = 1.0f / (12.610f - 0.003336f * item->trans.z);
++    start = 160.0f + item->trans.x * per_unit;
+     // Moving left, it starts on the right and goes out to the right; moving right, out to the left.
+     if (velocity < 0.0f) {
+-        out = cast_aways_item_gone_right() - start.x;
++        out = cast_aways_item_gone_right() - start;
+     } else {
+-        out = start.x - cast_aways_item_gone_left();
++        out = start - cast_aways_item_gone_left();
+     }
+     if (out <= 0.0f) {
+         return;
 diff --git a/patches/syms.ld b/patches/syms.ld
 index c6e17fd..dcccbeb 100644
 --- a/patches/syms.ld

@@ -29,6 +29,8 @@ project, not connected with or endorsed by Nintendo or Hudson Soft.
 - **Added spaces:** put Battle, Bowser, Chance Time, Game Guy, Item and Bank Spaces or a shop on Mario Party boards, and
   Mario Party's Mushroom and Mini-Game Spaces on the others.
 - **Choose your Boo, Bowser and Chance Time:** each can be the one from the game you like best.
+- **Chaos Mode** shuffles the spaces, **Reverse Spaces** send you backwards, and a turn counter and a Bonus Star Helper show how
+  the party is going.
 - **Handicap stars,** bonus stars on or off, 10 to 50 turns, and faster movement, maps and messages.
 - **A save every turn,** if you like: load one of your last five parties and carry on, offline or online.
 
@@ -38,6 +40,7 @@ project, not connected with or endorsed by Nintendo or Hudson Soft.
 - **Tournament:** a set number of rounds, with points and rules for who picks.
 - **Play All Minigames:** every one of them, one after the other.
 - **Speedrun:** every minigame against the clock on Easy, Normal or Hard, each with its own online leaderboard.
+- **Challenges:** Mario's Puzzle Party Pro, Driver's Ed's five tracks and 1000 swings of Hot Rope Jump, for one player.
 
 ### Characters
 - **Eight characters everywhere.** Waluigi and Daisy also play on the Mario Party and Mario Party 2 boards and in their
@@ -51,7 +54,7 @@ project, not connected with or endorsed by Nintendo or Hudson Soft.
 - **Room codes:** host a room and send the code to your friends. There is no public room list.
 - **Bring a friend:** two or more people can play online from the same PC.
 - **Everything works online:** parties, saved parties, Free Play, Tournament, Play All Minigames and Mario Party 3's Duel Mode.
-  Only the Speedrun is offline.
+  Only the Speedrun and Challenges are offline.
 - **Streamer Mode** hides the room code, and you decide who joins.
 
 ### On your PC
@@ -80,7 +83,7 @@ everybody needs the same version. Windows and Linux players can play together.
 - **Online play:** the players' PCs connect to each other directly. The game never shows anybody's IP address. To find each
   other, they pass encrypted messages through [ntfy.sh](https://ntfy.sh) and ask a public server of Google or Cloudflare
   for their own address. Nothing stays open after you leave a room or a match.
-- **Leaderboard:** a time is only sent when you choose to send it: the name you typed, the character and the time.
+- **Leaderboards:** a time or score is only sent when you choose to send it: the name you typed, the character and the result.
 - **Crash reports** stay on your PC. You can send them to us if you like.
 
 ## Found a bug or have suggestions?
@@ -115,7 +118,7 @@ It is built on the work of others:
 - **[RT64](https://github.com/rt64/rt64)**, the renderer: Dario and contributors.
 - **[Dolphin](https://github.com/dolphin-emu/dolphin)**, the GameCube and Wii emulator: how the GameCube controller adapter
   is read comes from its source code.
-- **Lilita One**, the menu font: Juan Montoreano, and **Fredoka**, the players' names on the boards: The Fredoka Project
+- **Lilita One**, the menu font: Juan Montoreano, and **Paytone One**, the players' names on the boards: The Paytone Project
   Authors (both SIL Open Font License).
 - **PromptFont**, the controller button icons (SIL Open Font License), and **[SDL](https://github.com/libsdl-org/SDL)**,
   controllers, sound and windows.

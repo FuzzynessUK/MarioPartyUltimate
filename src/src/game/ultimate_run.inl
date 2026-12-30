@@ -4,7 +4,7 @@
 // It goes only while a minigame is there to be played (frame): not while one is loaded, on its page of rules, between two
 // or after one lost, so a slow PC's time is as fair as a fast one's.
 // The best times are kept in ultimate_menu.txt, a list for each choice of games.
-namespace tour { int list_count(int g, int n, int lv); extern std::atomic<int> level; }
+namespace tour { int list_count(int g, int n, int lv); extern std::atomic<int> level; extern std::atomic<bool> testing; }
 namespace run {
     struct Time { int games, count, ms, date, chr; }; // (games: a bit each; count: how many minigames there were)
     constexpr size_t kKept = 10;
@@ -16,16 +16,21 @@ namespace run {
     std::atomic<int64_t> goal_from{ 0 }; // since when its goal is shown (ms), at the top for 3.5 seconds
     constexpr int64_t kGoalMs = 3500;
     int64_t ms_now() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+    constexpr int kPuzzlePoints[3] = { 80, 100, 120 }; // Mario's Puzzle Party Pro: Easy, Normal, Hard
+    int level = 2; // (its computers: tour::kLevels)
     std::string goal() {
         const int k = which;
         if (k < 0) return "";
         const auto& m = mpu_data::sMpuMinigames[k];
+        if (m.game == 3 && m.id == 65) return "Goal: Beat the Millennium Star";
+        if (m.game == 3 && m.id == 72) return "Goal: Score " + std::to_string(kPuzzlePoints[std::clamp(level, 0, 2)]) + " points in 60 seconds";
+        if (m.game == 2 && m.id == 57) return "Goal: Finish in under " + std::to_string(int(mpu_data::sMpuDrivers[std::clamp(level, 0, 2)][1])) + " seconds";
+        if (m.game == 3 && m.id == 71) return "Goal: Reach the finish in under " + std::to_string(int(mpu_data::sMpuDinghies[std::clamp(level, 0, 2)][1])) + " seconds";
         const mpu_data::MpuGoal* g = mpu_data::mpu_goal(m.game, m.id);
         return std::string("Goal: ") + (g ? g->text : m.type == 8 ? "Clear the minigame" : "Win the minigame");
     }
     int last = 0, place = -1, before = 0; // the run just over: its time, its place in its list, the best there was (0 none)
     Time mine{};
-    int level = 2; // (its computers: tour::kLevels)
 
     std::string clock(int ms, bool fine) {
         char s[32];
@@ -207,7 +212,7 @@ namespace run {
             mine = { games, tour::list_count(games, rounds, level), last, (d.tm_year + 1900) * 10000 + (d.tm_mon + 1) * 100 + d.tm_mday, chr & 7 };
             place = 1;
             for (const Time& o : was) place += o.ms <= last;
-            add(mine);
+            if (!tour::testing) add(mine);
             fprintf(stderr, "[ultimate-ui] speedrun: %d minigames in %d ms, place %d, best before %d, level %d, list %d\n", rounds, last, place, before, level, mine.count);
             return;
         }

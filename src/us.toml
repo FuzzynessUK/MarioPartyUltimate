@@ -446,6 +446,30 @@ func = "MBStatusMain_00107020"
 before_vram = 0x800F34A4
 text = "{ void mpu_icons_home(uint8_t*, uint32_t); mpu_icons_home(rdram, (uint32_t)ctx->r18); }"
 
+# Mario Party Ultimate: Movement Speed's Fastest on MP3's duel boards, which walk by a speed (func_800ECC34: 5.0 a frame at Fast,
+# 4.0 and 3.0 at the others) and not by frames as patches/board_walk.c's do. Twice Fast's, as there.
+[[patches.hook]]
+func = "func_800FD6F4_name_81"
+before_vram = 0x800FDF8C
+text = "{ int mpu_walk_fastest_now(void); if (MEM_B(0x15, ctx->r20) == 0 && mpu_walk_fastest_now()) ctx->r5 = 0x41200000; }"
+
+# Mario Party Ultimate: two of the same character on a duel board: whose a character's space is goes by the board's own list
+# (game/ultimate_roms.cpp), and the second player's have a picture of their own.
+[[patches.hook]]
+func = "func_800FD6F4_name_81"
+before_vram = 0x800FE654
+text = "{ int mpu_duel_theirs(uint8_t*, int); if (ctx->r4 == ctx->r2 && mpu_duel_theirs(rdram, (int16_t)ctx->r21)) ctx->r4 = (gpr)-1; }"
+
+[[patches.hook]]
+func = "func_800EA97C_name_81"
+before_vram = 0x800EA9F0
+text = "{ int mpu_duel_drawn(uint8_t*, int, int); ctx->r2 = mpu_duel_drawn(rdram, (int)ctx->r2, (int16_t)ctx->r16); }"
+
+[[patches.hook]]
+func = "func_800E93C0_name_81"
+before_vram = 0x800E9420
+text = "{ uint32_t mpu_duel_picture(uint8_t*, int, uint32_t); ctx->r4 = (int32_t)mpu_duel_picture(rdram, (int)ctx->r16, (uint32_t)ctx->r4); }"
+
 # The item a player uses carried out of their panel by their character's hand (hud.cpp, mp_hud_item_at and
 # mp_hud_hand_read). MBStatusItemPosSet(player, item, x, y) moves item number item, member item + 2 of the panel's
 # group (its members' addresses from 0x10), whose place in the group is two floats at 0x48. The hand is the picture
@@ -2388,7 +2412,60 @@ text = "{ void recomp_hud_sprite_nudge(uint8_t*, recomp_context*); gpr mpu_group
 [[patches.hook]]
 func = "func_801095D4_dizzy_dinghies"
 before_vram = 0x80109714
-text = "{ void mpu_dizzy_goal(void); mpu_dizzy_goal(); }"
+text = "{ void mpu_dizzy_finish(uint8_t*); mpu_dizzy_finish(rdram); }"
+# (tests: MPU_LAB_GOAL puts the boat there)
+[[patches.hook]]
+func = "func_801095D4_dizzy_dinghies"
+before_vram = 0x801095D4
+text = "{ void mpu_dizzy_lab(uint8_t*, gpr); mpu_dizzy_lab(rdram, ctx->r4); }"
+
+# Mario Party Ultimate: the battle against the Millennium Star as the speedrun's last minigame: how strong the star is.
+[[patches.hook]]
+func = "func_801059A0_stardust_battle"
+before_vram = 0x80105C28
+text = "{ void mpu_star_hits(uint8_t*); mpu_star_hits(rdram); }"
+[[patches.hook]]
+func = "func_80105DA0_stardust_battle"
+before_vram = 0x80105DB4
+text = "{ void mpu_star_lab(uint8_t*); mpu_star_lab(rdram); }"
+
+# Mario Party Ultimate: Mario's Puzzle Party Pro's clock: a minute in the speedrun, none in Free Play.
+[[patches.hook]]
+func = "func_8010EAA0_marios_puzzle_party"
+before_vram = 0x8010EB50
+text = "{ void mpu_puzzle_start(uint8_t*); mpu_puzzle_start(rdram); }"
+[[patches.hook]]
+func = "func_8010EF30_marios_puzzle_party"
+before_vram = 0x8010F524
+text = "{ void mpu_puzzle_over(uint8_t*); mpu_puzzle_over(rdram); }"
+[[patches.hook]]
+func = "func_8010EAA0_marios_puzzle_party"
+before_vram = 0x8010EC78
+text = "{ int mpu_puzzle_tick(uint8_t*, int); ctx->r2 = mpu_puzzle_tick(rdram, (int)ctx->r2); }"
+
+# Mario Party Ultimate: Game Guy's minigames in the speedrun: won or lost as soon as they know, without the scene of it.
+[[patches.hook]]
+func = "func_80106EA4_game_guys_roulette"
+before_vram = 0x80106EA4
+text = "{ void mpu_game_guy(uint8_t*, gpr, int); mpu_game_guy(rdram, ctx->r4, 67); }"
+[[patches.hook]]
+func = "func_80107668_game_guys_lucky_7"
+before_vram = 0x80107668
+text = "{ void mpu_game_guy(uint8_t*, gpr, int); mpu_game_guy(rdram, ctx->r4, 68); }"
+[[patches.hook]]
+func = "func_80106DC4_game_guys_magic_boxes"
+before_vram = 0x80106DC4
+text = "{ void mpu_game_guy(uint8_t*, gpr, int); mpu_game_guy(rdram, ctx->r4, 69); }"
+[[patches.hook]]
+func = "func_8010612C_game_guys_sweet_surprise"
+before_vram = 0x8010612C
+text = "{ void mpu_game_guy(uint8_t*, gpr, int); mpu_game_guy(rdram, ctx->r4, 70); }"
+
+# Mario Party Ultimate: a player's turn begins (the turn counter shows from the first one's start, not from its dice).
+[[patches.hook]]
+func = "MBMain_0011069C"
+before_vram = 0x800FCAB8
+text = "{ void mpu_turn_begins(void); mpu_turn_begins(); }"
 
 # Mario Party Ultimate: View Map at a shop or a Boo away from the board's own places for them (every MP1 and MP2 board, and a
 # mushroom space's shop) went the way of the Item Shop phone's and the Boo Bell's: the map closed at once, and the byte that
@@ -2514,6 +2591,61 @@ func = "func_8010E250_w06"
 before_vram = 0x8010EC4C
 text = "{ void mpu_theft(uint8_t*); mpu_theft(rdram); }"
 
+# ... and online the lead is the victim's from his scene's first frame to its last (ultimate_online.cpp).
+[[patches.hook]]
+func = "MB1Ev_TeresaSteal"
+text = "{ void mpu_robbed(uint8_t*, int); mpu_robbed(rdram, (int32_t)ctx->r4); }"
+
+[[patches.hook]]
+func = "MB1Ev_TeresaSteal"
+before_vram = 0x8010DCE4
+text = "{ void mpu_robbed(uint8_t*, int); mpu_robbed(rdram, -1); }"
+
+[[patches.hook]]
+func = "func_8010CA28_w02"
+text = "{ void mpu_robbed(uint8_t*, int); mpu_robbed(rdram, (int32_t)ctx->r4); }"
+
+[[patches.hook]]
+func = "func_8010CA28_w02"
+before_vram = 0x8010D84C
+text = "{ void mpu_robbed(uint8_t*, int); mpu_robbed(rdram, -1); }"
+
+[[patches.hook]]
+func = "func_8010CF98_w03"
+text = "{ void mpu_robbed(uint8_t*, int); mpu_robbed(rdram, (int32_t)ctx->r4); }"
+
+[[patches.hook]]
+func = "func_8010CF98_w03"
+before_vram = 0x8010DDBC
+text = "{ void mpu_robbed(uint8_t*, int); mpu_robbed(rdram, -1); }"
+
+[[patches.hook]]
+func = "func_8010CA60_w04"
+text = "{ void mpu_robbed(uint8_t*, int); mpu_robbed(rdram, (int32_t)ctx->r4); }"
+
+[[patches.hook]]
+func = "func_8010CA60_w04"
+before_vram = 0x8010D884
+text = "{ void mpu_robbed(uint8_t*, int); mpu_robbed(rdram, -1); }"
+
+[[patches.hook]]
+func = "func_8010C46C_w05"
+text = "{ void mpu_robbed(uint8_t*, int); mpu_robbed(rdram, (int32_t)ctx->r4); }"
+
+[[patches.hook]]
+func = "func_8010C46C_w05"
+before_vram = 0x8010D290
+text = "{ void mpu_robbed(uint8_t*, int); mpu_robbed(rdram, -1); }"
+
+[[patches.hook]]
+func = "func_8010E250_w06"
+text = "{ void mpu_robbed(uint8_t*, int); mpu_robbed(rdram, (int32_t)ctx->r4); }"
+
+[[patches.hook]]
+func = "func_8010E250_w06"
+before_vram = 0x8010F074
+text = "{ void mpu_robbed(uint8_t*, int); mpu_robbed(rdram, -1); }"
+
 [[patches.hook]]
 func = "func_800FF158_shared_board_00112D78"
 before_vram = 0x800FF1CC
@@ -2525,3 +2657,15 @@ text = "{ int mpu_theft_now(uint8_t*); if (mpu_theft_now(rdram)) ctx->r2 = 0; }"
 func = "func_8006B268_main"
 before_vram = 0x8006B268
 text = "{ uint32_t mpu_voice_wave(uint8_t*, uint32_t); if ((int32_t)ctx->r5 == 5) ctx->r6 = (gpr)(int32_t)mpu_voice_wave(rdram, (uint32_t)ctx->r6); }"
+
+# Dizzy Dinghies is always the first player's: whose the minigame is instead (GwSystem's current player: ultimate_menu.c,
+# one_player), the one in the boat with their controller, and the face in the panel.
+[[patches.hook]]
+func = "func_80107738_dizzy_dinghies"
+before_vram = 0x80107764
+text = "ctx->r5 = MEM_BU(0, (gpr)(int32_t)0x800CD067) & 3;"
+
+[[patches.hook]]
+func = "func_80109420_dizzy_dinghies"
+before_vram = 0x80109504
+text = "ctx->r4 = ADD32(ctx->r4, (MEM_BU(0, (gpr)(int32_t)0x800CD067) & 3) * 0x38);"

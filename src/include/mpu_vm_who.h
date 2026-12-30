@@ -74,31 +74,49 @@ namespace who {
     constexpr uint32_t Names = 0x800CD028u, Own = 0x802F8000u;
     bool open[2] = {};
     bool duel = false; // one of the six duels (their overlays), which put the placing there: 0 who won, not their coins
-    int only_winner(uint8_t* rdram, const mpu_pick::Pair& p) {
-        bool won[2] = {};
-        for (int i = 0; i < 2; i++) won[i] = MEM_HU(0, (gpr)(int32_t)win(0x800FD2C0u + p.players[i] * 0x34 + 0xC)) != 0;
-        return won[0] == won[1] ? -1 : won[0] != duel ? 0 : 1;
+    // Whether both characters of a pair are played, by two players or more (two Peaches and a Daisy).
+    bool mixed(int k) {
+        const std::vector<bool>& s = mpu_pick::pairs[k].swapped;
+        return any[k] && s.size() > 1 && std::find(s.begin(), s.end(), !s[0]) != s.end();
+    }
+    // Whose the `n` names of a pair's in a text are, in order: everyone's of them, or the winners' (those who `won`, bits by
+    // index), or all one winner's character's if the winners are alike. False: not to be told yet (`of` is a guess).
+    bool whose_names(const mpu_pick::Pair& p, int n, uint32_t won, int (&of)[4]) {
+        const int size = (int)p.players.size();
+        int winners[4], w = 0;
+        bool alike = true;
+        for (int i = 0; i < size; i++) if (won >> i & 1) {
+            winners[w++] = i;
+            alike = alike && p.swapped[i] == p.swapped[winners[0]];
+        }
+        const int first = p.spoke >= 0 ? p.spoke : 0;
+        for (int i = 0; i < 4; i++) of[i] = n >= size ? i % size : w == n ? winners[i % w] : w > 0 && alike ? winners[0] : (first + i) % size;
+        return n >= size || w == n || (w > 0 && alike);
+    }
+    uint32_t winners(uint8_t* rdram, const mpu_pick::Pair& p) {
+        uint32_t won = 0;
+        for (size_t i = 0; i < p.players.size(); i++) if ((MEM_HU(0, (gpr)(int32_t)win(0x800FD2C0u + p.players[i] * 0x34 + 0xC)) != 0) != duel) won |= 1u << i;
+        return won;
     }
     void name(uint8_t* rdram, int n, uint32_t to) { wr32(rdram, win(Names + 4 * n), win(to)); }
-    void big_names_drawn(uint8_t* rdram) {
-        for (int k = 0; k < 2; k++) {
-            if (!open[k]) continue;
-            const mpu_pick::Pair& p = mpu_pick::pairs[k];
-            const int at = p.players.size() == 2 ? only_winner(rdram, p) : -1;
-            if (at < 0) continue;
-            open[k] = false;
-            const uint32_t to = Own + 16 * (p.swapped[at] ? k : 2 + k);
-            name(rdram, k + 1, to);
-            name(rdram, k + 7, to);
-        }
+    // The numbers a pair's names in a text have: their own, the one after the seven, and the last (only one pair can have three).
+    int name_at(int k, int i) { return i == 0 ? k + 1 : i == 1 ? k + 7 : 9; }
+    int named[2] = {}; // how many names of the pair's the text has
+    void settle(uint8_t* rdram, int k) {
+        const mpu_pick::Pair& p = mpu_pick::pairs[k];
+        int of[4];
+        open[k] = !whose_names(p, named[k], winners(rdram, p), of);
+        for (int i = 0; i < named[k] && i < 3; i++) name(rdram, name_at(k, i), Own + 16 * (p.swapped[of[i]] ? k : 2 + k));
+    }
+    void big_names_drawn(uint8_t* rdram) { // (the coins may come right after the text)
+        for (int k = 0; k < 2; k++) if (open[k] && mixed(k)) settle(rdram, k);
     }
     void big_names(uint8_t* rdram, recomp_context* ctx) {
         static const char texts[4][9] = { "WALUIGI", " DAISY ", " LUIGI ", " PEACH " };
         for (int n = 0; n < 4; n++) for (int i = 0; i < 8; i++) MEM_B(i, (gpr)(int32_t)win(Own + 16 * n)) = texts[n][i];
         bool both[2];
         for (int k = 0; k < 2; k++) {
-            const mpu_pick::Pair& p = mpu_pick::pairs[k];
-            both[k] = any[k] && p.players.size() == 2 && p.swapped[0] != p.swapped[1];
+            both[k] = mixed(k);
             name(rdram, k + 1, Own + 16 * (any[k] && !both[k] ? k : 2 + k));
             name(rdram, k + 7, Own + 16 * k);
             open[k] = false;
@@ -130,18 +148,13 @@ namespace who {
         gpr* const reg[3] = { &ctx->r5, &ctx->r6, &ctx->r7 };
         for (int k = 0; k < 2; k++) {
             if (!both[k]) continue;
-            const mpu_pick::Pair& p = mpu_pick::pairs[k];
-            std::vector<int> at;
-            for (int i = 0; i < count; i++) if ((i < 3 ? (int32_t)*reg[i] : (int32_t)MEM_W(0x10, ctx->r29)) == k + 1) at.push_back(i);
-            if (at.empty()) continue;
-            int first = p.spoke >= 0 ? p.spoke : 0;
-            if (at.size() == 2) first = 0;
-            else if (const int won = only_winner(rdram, p); won >= 0) first = won; // whoever has won coins by it, if only one has ...
-            else open[k] = true;                                                   // ... which may come right after the text
-            for (size_t n = 0; n < at.size() && n < 2; n++) {
-                if (!p.swapped[(first + n) % 2]) continue;
-                if (at[n] < 3) *reg[at[n]] = (gpr)(7 + k); else MEM_W(0x10, ctx->r29) = 7 + k;
+            named[k] = 0;
+            for (int i = 0; i < count && named[k] < 3; i++) {
+                if ((i < 3 ? (int32_t)*reg[i] : (int32_t)MEM_W(0x10, ctx->r29)) != k + 1) continue;
+                const int n = name_at(k, named[k]++);
+                if (i < 3) *reg[i] = (gpr)n; else MEM_W(0x10, ctx->r29) = n;
             }
+            if (named[k] > 0) settle(rdram, k);
         }
     }
 
@@ -245,20 +258,21 @@ namespace who {
     constexpr uint32_t Names1 = 0x800C624Cu;
     constexpr uint32_t Own1[6] = { 0x800CBA68u, 0x800CBA60u, 0x800CBA58u, 0x800CBA50u, 0x800CBA48u, 0x800CBA44u };
     bool open1[2] = {};
-    int only_winner1(uint8_t* rdram, const mpu_pick::Pair& p) {
-        bool won[2] = {};
-        for (int i = 0; i < 2; i++) won[i] = MEM_HU(0, (gpr)(int32_t)win(0x800F32B0u + p.players[i] * 0x30 + 0xA)) != 0;
-        return won[0] == won[1] ? -1 : won[0] ? 0 : 1;
+    uint32_t winners1(uint8_t* rdram, const mpu_pick::Pair& p) {
+        uint32_t won = 0;
+        for (size_t i = 0; i < p.players.size(); i++) if (MEM_HU(0, (gpr)(int32_t)win(0x800F32B0u + p.players[i] * 0x30 + 0xA)) != 0) won |= 1u << i;
+        return won;
     }
     void name1(uint8_t* rdram, int chr, int text) { wr32(rdram, win(Names1 + 4 * chr), win(Own + 16 * text)); }
+    int named1[2] = {}, name1_at[2][3] = {}; // how many of the pair's the text has, and their numbers
+    void settle1(uint8_t* rdram, int k) {
+        const mpu_pick::Pair& p = mpu_pick::pairs[k];
+        int of[4];
+        open1[k] = !whose_names(p, named1[k], winners1(rdram, p), of);
+        for (int i = 0; i < named1[k]; i++) name1(rdram, name1_at[k][i], p.swapped[of[i]] ? k : 2 + k);
+    }
     void big_names1_drawn(uint8_t* rdram) {
-        for (int k = 0; k < 2; k++) {
-            const mpu_pick::Pair& p = mpu_pick::pairs[k];
-            const int at = open1[k] && p.players.size() == 2 ? only_winner1(rdram, p) : -1;
-            if (at < 0) continue;
-            open1[k] = false;
-            name1(rdram, k + 1, p.swapped[at] ? k : 2 + k);
-        }
+        for (int k = 0; k < 2; k++) if (open1[k] && mixed(k)) settle1(rdram, k);
     }
     void big_names1(uint8_t* rdram, recomp_context* ctx) {
         static const char texts[4][8] = { "WALUIGI", "DAISY\0", "LUIGI\0", "PEACH\0" };
@@ -271,22 +285,19 @@ namespace who {
         for (int p = 0; p < 4; p++) used |= 1 << (MEM_B(0, (gpr)(int32_t)win(0x800F32B0u + p * 0x30 + 4)) & 7);
         for (int k = 0; k < 2; k++) {
             open1[k] = false;
-            const mpu_pick::Pair& p = mpu_pick::pairs[k];
-            if (!any[k] || p.players.size() != 2 || p.swapped[0] == p.swapped[1]) continue; // (names1 has written them)
-            int at[3], n = 0;
-            for (int i = 0; i < count; i++) if ((int32_t)*reg[i] == k + 1) at[n++] = i;
-            if (n == 0) continue;
-            int first = p.spoke >= 0 ? p.spoke : 0;
-            if (n == 2) first = 0;
-            else if (const int won = only_winner1(rdram, p); won >= 0) first = won;
-            else open1[k] = true;
-            name1(rdram, k + 1, p.swapped[first] ? k : 2 + k);
-            if (n < 2) continue;
-            int spare = 0;
-            while (used >> spare & 1) spare++;
-            used |= 1 << spare;
-            name1(rdram, spare, p.swapped[1 - first] ? k : 2 + k);
-            *reg[at[1]] = spare;
+            named1[k] = 0;
+            if (!mixed(k)) continue; // (names1 has written them)
+            for (int i = 0; i < count; i++) {
+                if ((int32_t)*reg[i] != k + 1) continue;
+                int n = k + 1;
+                if (named1[k] > 0) { // (another of the pair's: the place of a character who doesn't play)
+                    for (n = 0; used >> n & 1;) n++;
+                    used |= 1 << n;
+                    *reg[i] = n;
+                }
+                name1_at[k][named1[k]++] = n;
+            }
+            if (named1[k] > 0) settle1(rdram, k);
         }
     }
 

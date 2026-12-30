@@ -43,8 +43,9 @@ namespace board {
             put(1, k, there, there && v.place > 0 && v.times[k].ms == v.ms && v.times[k].name == online::name, there ? run::clock(v.times[k].ms, true) : "",
                 there ? v.times[k].name : "", there ? v.times[k].chr : 0, there ? v.times[k].day : 0);
         }
-        net_line->set_text(ours ? net_text(v) : " ");
-        send->set_enabled(!l.empty() && !online::name.empty() && v.state != mpu_times::View::Asking && !(ours && v.place > 0 && v.ms <= l.front().ms));
+        const bool fine = mpu_times::name_ok(online::name);
+        net_line->set_text(!fine ? "That name can't go on the leaderboard. Please type another." : ours ? net_text(v) : " ");
+        send->set_enabled(fine && !l.empty() && !online::name.empty() && v.state != mpu_times::View::Asking && !(ours && v.place > 0 && v.ms <= l.front().ms));
     }
     void look_up(int lv) { // the list of those computers
         level = lv;
@@ -57,6 +58,13 @@ namespace board {
         name_in->set_text(online::name);
         look_up(tour::level);
         show_page(19);
+    }
+    void come_back() { // the title is opened again: from a speedrun's end, with its leaderboard chosen?
+        if (tour::ending.exchange(0) != 1) return;
+        name_in->set_text(online::name);
+        look_up(run::level);
+        show_page(19);
+        title_ctx.set_autofocus_element(back);
     }
     void follow() { // (each frame: the answer has come)
         static int was = 0;
@@ -113,7 +121,7 @@ namespace board {
         send = title_ctx.create_element<Button>(last, "Send My Best Time", ButtonStyle::Success);
         send->add_pressed_callback([]() {
             const std::vector<run::Time> l = run::list(games, count);
-            if (l.empty() || online::name.empty()) return;
+            if (l.empty() || online::name.empty() || !mpu_times::name_ok(online::name)) return;
             mpu_times::send(games, count, online::name, l.front().ms, l.front().chr);
         });
         back = title_ctx.create_element<Button>(last, "Back", ButtonStyle::Tertiary);
@@ -124,13 +132,14 @@ namespace board {
     // The end of a run (tour::show's table): B sends its time, and the answer comes under it.
     bool gone = false;
     std::string foot() {
-        if (!mpu_times::can()) return "A Finish";
-        if (online::name.empty()) return "A Finish     (To put it online: Speedrun, Leaderboard, and type a name)";
-        return gone ? "A Finish" : "A Finish     B Send my time to the online leaderboard as " + online::name;
+        if (!mpu_times::can() || tour::testing) return "A Choose";
+        if (!online::name.empty() && !mpu_times::name_ok(online::name)) return "A Choose     (The name typed can't go on the leaderboard)";
+        if (online::name.empty()) return "A Choose     (To put it online: Speedrun, Leaderboard, and type a name)";
+        return gone ? "A Choose" : "A Choose     B Send my time to the online leaderboard as " + online::name;
     }
     std::string end_line() { return gone ? net_text(mpu_times::view()) : " "; }
     void send_last() {
-        if (gone || !mpu_times::can() || online::name.empty()) return;
+        if (gone || tour::testing || !mpu_times::can() || online::name.empty() || !mpu_times::name_ok(online::name)) return;
         gone = true;
         mpu_times::send(run::mine.games, run::mine.count, online::name, run::last, run::mine.chr);
     }

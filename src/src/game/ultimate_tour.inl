@@ -2,7 +2,7 @@
 // table the players look at while it is played (patches/ultimate_tour.h plays it and says what to show).
 
 namespace tour {
-    constexpr int kCount = int(sizeof(mpu_data::sMpuMinigames) / sizeof(mpu_data::sMpuMinigames[0]));
+    constexpr int kCount = int(sizeof(mpu_data::sMpuMinigames) / sizeof(mpu_data::sMpuMinigames[0])) - 1; // (the last is the speedrun's alone)
     constexpr int kPoolWords = 6;
     static_assert(kCount <= kPoolWords * 32);
     constexpr int kTypesIn[5] = { 0, 1, 2, 3, 4 };
@@ -23,11 +23,17 @@ namespace tour {
     }
     // Play All Minigames (4) and its speedrun (5): every minigame of the games chosen, those only one plays with one person on player 1.
     // The speedrun has no item minigames: nobody wins or loses those.
+    std::atomic<bool> testing{ false }; // Debug Tests' Speedrun Mode: these and no others (kCount: the Millennium Star)
+    std::vector<bool> tested;
     bool in_all(int i, bool alone, bool race) {
+        if (testing) return tested[i] && there(i);
         static const int only = std::getenv("MPU_LAB_ALLTYPE") ? std::atoi(std::getenv("MPU_LAB_ALLTYPE")) : -1; // tests: those of one kind
-        return (only < 0 || type_of(i) == only) && lab_pool(i) && there(i) && (games.load() >> (mpu_data::sMpuMinigames[i].game - 1) & 1) && (type_of(i) < 5 || alone) && !(race && type_of(i) == 5); }
+        return (only < 0 || type_of(i) == only) && lab_pool(i) && there(i) && (games.load() >> (mpu_data::sMpuMinigames[i].game - 1) & 1) && (type_of(i) < 5 || alone) && !(race && type_of(i) == 5) &&
+            (race || !is_puzzle_pro(i)); }
+    // The speedrun with Mario Party 3 in ends with the battle against the Millennium Star (MPU_STAR_BATTLE).
+    bool star_last(bool race) { if (testing) return tested[kCount]; return race && (games.load() & 4) && lab_pool(kCount); }
     int all_size(bool alone, bool race) {
-        int n = 0;
+        int n = star_last(race);
         for (int i = 0; i < kCount; i++) n += in_all(i, alone, race);
         return n;
     }
@@ -61,7 +67,7 @@ namespace tour {
         for (int p = 1; p < 4; p++) alone = alone && v[6 + p] != 0;
         static const int few = std::getenv("MPU_LAB_ALLMAX") ? std::atoi(std::getenv("MPU_LAB_ALLMAX")) : kCount; // tests: so many of them
         const int step = all ? std::max(1, all_size(alone, mode == 5) / std::max(1, few)) : 1;
-        if (all) v[kFirst + 1] = all_size(alone, mode == 5), v[kFirst + 2] = 3, v[kFirst + 3] = 1 | (mode == 5 ? level.load() << 8 : 0); // (and how good its computers are)
+        if (all) v[kFirst + 1] = all_size(alone, mode == 5), v[kFirst + 2] = 3, v[kFirst + 3] = 1 | (mode == 5 ? level.load() << 8 | (star_last(true) ? 1 << 16 : 0) : 0); // (and how good its computers are)
         int n = 0;
         for (int i = 0; mode != 0 && i < kCount; i++) {
             if (mode == 1 ? there(i) : all ? in_all(i, alone, mode == 5) && n++ % step == 0 && n / step < few : listed(i) && !off[i]) v[kFirst + 5 + i / 32] |= int32_t(1u << (i % 32));
@@ -254,6 +260,9 @@ namespace tour {
     ContextId ctx = ContextId::null();
     Label *head = nullptr, *line = nullptr, *foot = nullptr;
     Element *grid = nullptr, *cards_row = nullptr, *run_page = nullptr, *lost_row = nullptr;
+    Element* end_row = nullptr;
+    Button* end_button[2] = {}; // the speedrun's end: its leaderboard, or the menu
+    std::atomic<int> ending{ 0 }; // which of them was looked at last (1, 2), for the title when it opens again (board::come_back)
     Button* lost_button[3] = {}; // the speedrun's, after a minigame lost
     std::atomic<int> clicked{ 0 }; // ... and what the mouse did there (mpu_tour_click)
     Label *run_time = nullptr, *run_best = nullptr, *run_place = nullptr, *run_net = nullptr, *run_cell[run::kKept][4] = {};
@@ -337,6 +346,17 @@ namespace tour {
             lost_button[k]->add_pressed_callback([k]() { clicked = 1 + k; });
             lost_button[k]->set_looked_at_callback([k](bool on) { int none = 0; if (on) clicked.compare_exchange_strong(none, 4 + k); });
         }
+        end_row = ctx.create_element<Element>(root);
+        end_row->set_display(Display::None);
+        end_row->set_flex_direction(FlexDirection::Row);
+        end_row->set_gap(16, Unit::Dp);
+        end_row->set_margin_top(10, Unit::Dp);
+        for (int k = 0; k < 2; k++) {
+            end_button[k] = ctx.create_element<Button>(end_row, k ? "Return to Menu" : "Check Leaderboard", k ? ButtonStyle::Tertiary : ButtonStyle::Success);
+            end_button[k]->set_width(400, Unit::Dp);
+            end_button[k]->add_pressed_callback([k]() { clicked = 1 + k; });
+            end_button[k]->set_looked_at_callback([k](bool on) { int none = 0; if (on) clicked.compare_exchange_strong(none, 4 + k); });
+        }
         Element* cards = cards_row = ctx.create_element<Element>(root);
         cards->set_display(Display::Flex);
         cards->set_flex_direction(FlexDirection::Row);
@@ -365,7 +385,7 @@ namespace tour {
         grid->set_flex_wrap(FlexWrap::Wrap);
         grid->set_justify_content(JustifyContent::FlexStart);
         grid->set_gap(12, Unit::Dp);
-        grid->set_width(1404, Unit::Dp);
+        grid->set_width(1416, Unit::Dp); // (three of 460 and two gaps, and some: at 720p they are rounded up, and the third went to the next row)
         grid->set_min_height(7 * 60, Unit::Dp);
         for (Button*& b : tile) {
             b = ctx.create_element<Button>(grid, " ", ButtonStyle::Secondary, ButtonSize::Medium);
@@ -380,7 +400,7 @@ namespace tour {
         const int state = v[0], mode = v[1];
         running = state == 0 ? 0 : mode;
         if (mode == 5) {
-            run::follow(state, v[2], v[3], games.load(), v[8], v[4], v[28] < kCount ? v[28] : -1);
+            run::follow(state, v[2], v[3], games.load(), v[8], v[4], v[28] <= kCount ? v[28] : -1);
             if (state != 4 && state != 6) {
                 if (ctx != ContextId::null() && is_context_shown(ctx)) hide_context(ctx);
                 shown.clear();
@@ -397,7 +417,7 @@ namespace tour {
         shown = v;
         Skin skin;
         const bool opened = ctx.open_if_not_already();
-        ctx.set_captures_mouse(state == 6); // (a minigame lost: its two buttons)
+        ctx.set_captures_mouse(state == 6 || (state == 4 && mode == 5)); // (a minigame lost, and the speedrun's end: their buttons)
         pool.clear(); // (what is left of it, in a tournament)
         for (int i = 0; i < kCount; i++) if (uint32_t(v[29 + i / 32]) >> (i % 32) & 1) pool.push_back(i);
         std::string names[4];
@@ -405,7 +425,7 @@ namespace tour {
             names[p] = name_in(table, mpu_online() ? mpu_online_port(p) : p);
             if (names[p].empty()) names[p] = v[12 + p] ? kChrNames[v[8 + p] & 7] : "Player " + std::to_string(p + 1);
         }
-        const std::string game = v[28] >= 0 && v[28] < kCount ? std::string(mpu_data::sMpuMinigames[v[28]].title) : "";
+        const std::string game = v[28] >= 0 && v[28] <= kCount ? std::string(mpu_data::sMpuMinigames[v[28]].title) : "";
         const bool final = state == 4;
         int best = 0, winners = 0;
         for (int p = 0; p < 4; p++) best = std::max(best, v[16 + p]);
@@ -457,17 +477,21 @@ namespace tour {
         const bool timed = mode == 5 && state == 4; // the speedrun's end: the time, the best, the place, the list
         cards_row->set_display(mode == 5 ? Display::None : Display::Flex);
         run_page->set_display(timed ? Display::Flex : Display::None);
+        end_row->set_display(timed ? Display::Flex : Display::None);
         if (timed) {
+            ending = 1 + (v[5] & 1);
+            for (int k = 0; k < 2; k++) end_button[k]->set_class("mpb-on", k == (v[5] & 1));
             const std::vector<run::Time> l = run::list(run::mine.games, run::mine.count);
             const bool first = run::before == 0 || run::last < run::before;
             top = "SPEEDRUN COMPLETE";
-            text = std::to_string(v[3]) + " minigames, " + kLevels[run::level] + " computers";
+            text = std::string(testing ? "Test run: " : "") + std::to_string(v[3]) + " minigames, " + kLevels[run::level] + " computers";
             under = board::foot();
             run_time->set_text(run::clock(run::last, true));
             run_best->set_text(first ? (run::before == 0 ? std::string("Your first time: a new personal best!") : "New personal best!   It was " + run::clock(run::before, true)) : "Personal best: " + run::clock(run::before, true));
             run_place->set_text(run::place <= int(run::kKept) ? run::nth(run::place) + " on this PC" : "Not in the best " + std::to_string(run::kKept));
+            if (testing) { run_best->set_text("A test: this time is not kept."); run_place->set_text(" "); }
             for (size_t k = 0; k < run::kKept; k++) {
-                const bool there = k < l.size(), me = int(k) + 1 == run::place;
+                const bool there = !testing && k < l.size(), me = int(k) + 1 == run::place;
                 const std::string cells[4] = { run::nth(int(k) + 1), there ? run::clock(l[k].ms, true) : "-", there ? std::string(kChrNames[l[k].chr & 7]) : " ", there ? run::day(l[k].date) : " " };
                 for (int c = 0; c < 4; c++) {
                     run_cell[k][c]->set_text(cells[c]);
@@ -503,9 +527,14 @@ namespace tour {
             }
             const int pages = (int(pool.size()) + kCols * kRows - 1) / (kCols * kRows);
             if (v[5] >= 0 && v[5] < int(pool.size())) {
-                const int type = mpu_data::sMpuMinigames[pool[v[5]]].type;
+                const int type = shown_type(pool[v[5]]);
                 std::string kind = type == 5 ? "Item" : type == 6 ? "Game Guy" : type == 8 ? "1 Player" : kTypeWords[type == 7 ? 0 : type];
                 text += "     " + kind;
+                const mpu_data::MpuMinigame& at = mpu_data::sMpuMinigames[pool[v[5]]];
+                if (at.game == 3 && at.id == 71 && (mode == 1 || (v[4] >= 0 && !v[12 + (v[4] & 3)]))) {
+                    text += "     Course " + std::to_string((v[7] >> 8 & 15) + 1) + "     Boat: " + kBoats[(v[7] >> 12 & 15) % 3];
+                    under = "A Choose     Z Course     C Left / Right Boat     L R Page";
+                }
                 line->set_text(text);
             }
             if (pages > 1) under += "     Page " + std::to_string(from / (kCols * kRows) + 1) + " of " + std::to_string(pages);

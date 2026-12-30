@@ -71,6 +71,13 @@ static void song(s32 n, u8 vol, u8 set, u8 bank, u32 rom, u32 size) {
     ((u32*)s)[3] = size;
 }
 
+// The two lists of the sound's mixing commands, filled in turns: MP3 has room for 700 (0x15E0 bytes), one behind the other, and
+// behind the second one the record of where a frame's sound goes. Peach's Birthday Cake's song and the Magic Lamp's as it fades
+// took 701: the last one went over that record, a frame of sound over the sound's own heap, and the game was gone.
+#define SOUND_LISTS ((u32*)0x800AB7D8)
+#define SOUND_LIST_BYTES 0x4000
+static u8 sSoundLists[2][SOUND_LIST_BYTES] __attribute__((aligned(16)));
+
 static void music_all(void) {
     MusState* m = MUS;
     s32 i, k, n;
@@ -117,6 +124,7 @@ static void music_all(void) {
         u32* s = (u32*)(sSongs + i * 16);
         if (s[3] > sizeof(sSeqRoom) || sBanks[sSongs[i * 16 + 3]].size > sizeof(sBankRoom)) copy(sSongs, s, 16);
     }
+    for (i = 0; i < 2; i++) if (SOUND_LISTS[i] != 0) SOUND_LISTS[i] = (u32)sSoundLists[i];
     func_8004A950_main(); // nothing plays as the rooms change
     m->players[0].seq = sSeqRoom;
     m->players[0].seqSize = sizeof(sSeqRoom);
@@ -292,6 +300,7 @@ RECOMP_PATCH s16 func_8004A5C4_main(s32 song) {
 }
 
 // Each frame of the title and the minigame select: the song chosen plays, begun again when it ends.
+void mpu_lab_log(s32 what, s32 a, s32 b);
 void mpu_menu_music(void) {
     static s32 wait, fades;
     s32 want = mpu_ui_music();
@@ -309,6 +318,7 @@ void mpu_menu_music(void) {
     if (D_800A1904_main == want && (D_800A1906_main & 1) && ++wait > 30) D_800A1904_main = -1;
     if (D_800A1904_main != want) {
         wait = 0;
+        mpu_lab_log(2, 6600, want); // (the menu's song begins)
         HuAudSeqPlay(want);
     }
 }

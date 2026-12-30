@@ -1009,6 +1009,7 @@ namespace online {
                 { const int was = party_turns; for (int t : kTurns) { party_turns = t; one(where + "turns " + std::to_string(t), nullptr); } party_turns = was; }
                 for (int k = 0; k < 6; k++) { const int was = duel_map; duel_map = k; one(where + "duel map", nullptr); duel_map = was; }
                 for (int k = 0; k < 8 * 6; k++) { const int a = party_players[1], d = party_costumes[1]; party_players[1] = k % 8; party_costumes[1] = k / 8; one(where + "character " + std::to_string(k % 8) + " costume " + std::to_string(k / 8), nullptr); party_players[1] = a; party_costumes[1] = d; }
+                { const int was = bonus_helper, m = map_speed; bonus_helper = 1; for (int k = 0; k < 3; k++) { map_speed = k; one(where + "bonus helper", nullptr); } bonus_helper = was; map_speed = m; }
                 { const bool was = skip_rules; skip_rules = !was; one(where + "skip", nullptr); skip_rules = was; }
                 { const bool was = party_stars_open; const int s = party_stars[0]; party_stars_open = true; for (int k = 0; k < 10; k++) { party_stars[0] = k; one(where + "handicap", nullptr); } party_stars_open = was; party_stars[0] = s; }
                 { const int was = party_bonus_off; party_bonus_off = !was; one(where + "bonus stars", nullptr); party_bonus_off = was; }

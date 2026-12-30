@@ -141,6 +141,7 @@ extern s32 D_80101318_shared_board[16];
 #define sCorners ((s16(*)[4][8])(D_80101318_shared_board + 16))
 s32 mpu_bomb_fs(void);
 static s32 mp1_spaces_on(void);
+static s32 reverse_on(void);
 s32 mpu_dark_on(void);
 static void space_pictures(void) {
     //                                          blue        red               ?           !           item                    Bowser          star
@@ -176,6 +177,12 @@ static void space_pictures(void) {
         D_801012C8_shared_board[11] = (0x20A << 16) | 0x3F;
         D_80101318_shared_board[11] = (0x20A << 16) | 0x56;
         D_80101308_shared_board[8] = D_80101308_shared_board[11] = 0;
+    }
+    if (reverse_on()) { // the duel boards' reverse space, in the number of the path points, which have no picture (without Ultimate's own files a "?")
+        s32 own = mpu_bomb_fs() != 0;
+        D_801012C8_shared_board[3] = own ? 0x300002C : sBig[4 + 1];
+        D_80101318_shared_board[3] = own ? 0x300002D : sSmall[4 + 1];
+        D_80101308_shared_board[3] = own ? 0 : sFold[4 + 1];
     }
     if (((board() > 0 && !is_mp1()) || mpu_dark_on()) && mpu_bomb_fs() != 0) { // the star place where Baby Bowser is: MP2's black star
         D_801012C8_shared_board[10] = 0x3000004;
@@ -387,6 +394,19 @@ static s32 is_mushroom_space(s32 space) {
     return space >= 0 && space < 256 && (sMushroomSpaces[space >> 3] >> (space & 7) & 1);
 }
 
+// The reverse spaces of MP3's duel boards: another roll at once, walked backwards as under a Reverse Mushroom. Item spaces to
+// everything else, as the mushroom's.
+static u8 sReverseSpaces[32];
+static void reverse_space(s32 space, s32 is) {
+    u8 bit = 1 << (space & 7);
+    if (space >= 256) return;
+    if (is) sReverseSpaces[space >> 3] |= bit;
+    else sReverseSpaces[space >> 3] &= ~bit;
+}
+static s32 is_reverse_space(s32 space) {
+    return space >= 0 && space < 256 && (sReverseSpaces[space >> 3] >> (space & 7) & 1);
+}
+
 // Spaces a party adds to MP1's boards (two battles, a shop, Game Guys) and MP2's (Game Guys), on blue and red ones: new_spaces.
 s32 mpu_extras; // the party's: 1 no bonus stars, 2 | 4 how many Game Guys (3 none, 0: a party from before), 8 | 16 Bowser
                 // spaces added to MP1's boards, 32 | 64 whose Bowser (0 both, 1 MP2's, 2 MP3's), from 128 on what the places are drawn by
@@ -395,6 +415,7 @@ s32 mpu_extras; // the party's: 1 no bonus stars, 2 | 4 how many Game Guys (3 no
 static s16 sShopSpace = -1;
 s32 mpu_duel_always; // players on one space duel in any turn, not only the last five (in the same word)
 s32 mpu_chaos; // Chaos Mode: 1 the spaces are drawn by lot, 2 anew every turn (in the same word)
+s32 mpu_reverse; // reverse spaces added to any board, two at most (in the same word)
 s32 mpu_banks; // bank spaces added to MP1's boards (in the word above the wheel's, ultimate_menu.c)
 static s16 sBankSpace[2] = { -1, -1 };
 static s32 sFresh; // the spaces were just made
@@ -490,6 +511,8 @@ RECOMP_PATCH void func_800EBDAC_shared_board(void) {
             if (j == sFakeSpace && board() == 0) type = 14;
             if (j == sDarkSpace && board() == 0) type = 10;
             if (j == sBabySpace && !is_mp1() && type == 3) type = mpu_vm_baby_star() ? 14 : 10;
+            if (type == 3) type = -1;
+            else if (type == 6 && is_reverse_space(j)) type = 3; // (space_pictures)
             if (type == i) D_801012C4_shared_board[i][n++] = j;
         }
         D_801012C4_shared_board[i][n] = 0xFF;
@@ -535,6 +558,7 @@ RECOMP_PATCH s32 MBMasuCreate(s32 arg0, s32 arg1) {
     sFakeObj = sDarkObj = NULL; // (the board is made anew)
     sDarkSpace = -1;
     sFresh = 1;
+    for (var_s2 = 0; var_s2 < 32; var_s2++) sReverseSpaces[var_s2] = 0;
     if (!is_mp1()) for (var_s2 = 0; var_s2 < 32; var_s2++) sMushroomSpaces[var_s2] = sMiniSpaces[var_s2] = 0;
     if (board() > 0) {
         arg0 = is_mp1() ? MP1_DIR_SPACES : MP2_DIR_SPACES;
@@ -1049,11 +1073,35 @@ static void own_star_place(s16* star, s16* guide) {
     }
 }
 
+// Chaos Mode's blue spaces are not where MP1's own are, and it has red ones of its own: while Magma Mountain erupts (MP1 has
+// one of its blue spaces red) every blue one there is becomes red, and those alone are blue again as it ends. 1: that is done.
+s32 mpu_eruption_chaos(void) {
+    s32 i, on = 0, n = 0;
+    if (!mpu_chaos || board() != MP1_MAGMA || !mpu_vm_on()) return 0;
+    for (i = 0; i < gTotalSpaces && i < 256; i++) on |= sMp1Own[i] == 1 && mpu_vm_space(i) == 2;
+    for (i = 0; i < gTotalSpaces && i < 256; i++) {
+        const s32 type = MBMasuGet(i)->space_type;
+        if (on && type == 1) {
+            MBMasuTypeSet(i, 2);
+            sErupted[i] = 1;
+            n++;
+        } else if (!on && sErupted[i]) {
+            if (type == 2) MBMasuTypeSet(i, 1), n++;
+            sErupted[i] = 0;
+        }
+    }
+    if (n) {
+        mpu_board_log(57, on, n);
+        func_800EBDAC_shared_board();
+    }
+    return 1;
+}
 static void eruption_show(void) {
     s32 i;
+    if (mpu_eruption_chaos()) return;
     if (mpu_vm_on()) { // MP1's own code says (vm_types_in_chain); the star places, laid as blue after it, are red too
         for (i = 0; i < gTotalSpaces && i < 256; i++) {
-            if (mpu_vm_space(i) == 2 && MBMasuGet(i)->space_type == 1 && !(mpu_chaos && sMp1Own[i] == 2)) MBMasuTypeSet(i, 2);
+            if (mpu_vm_space(i) == 2 && MBMasuGet(i)->space_type == 1) MBMasuTypeSet(i, 2);
         }
         func_800EBDAC_shared_board();
         return;
@@ -1656,6 +1704,15 @@ static void block_voice(s32 good) {
     if (is_mp1()) vm_sound_player(good ? 0x451 : 0x44A, cur);
     else func_8004ACE0_main(good ? 0x274 : 0x262, cur);
 }
+// MBMain is told to roll again (it does for a happening space of its board 3).
+static void roll_again(void) {
+    sRollAgain = 1;
+    sBoardWas = GwSystem.current_board_index;
+    sWordWas = GwSystem.boardData.halfWordBytes[3];
+    GwSystem.current_board_index = 3;
+    GwSystem.boardData.halfWordBytes[3] = 1;
+    omAddPrcObj(board_back, 0x1000, 0, 0);
+}
 static void mushroom_event(void) {
     s32 cur = GwSystem.current_player_index;
     s32 poison = rand8() % 3 == 0;
@@ -1714,12 +1771,7 @@ static void mushroom_event(void) {
     MBPlayerMotionSet(-1, -1, 2);
     landing_over();
     if (!poison && mpu_mushrooms != 4) {
-        sRollAgain = 1;
-        sBoardWas = GwSystem.current_board_index;
-        sWordWas = GwSystem.boardData.halfWordBytes[3];
-        GwSystem.current_board_index = 3;
-        GwSystem.boardData.halfWordBytes[3] = 1;
-        omAddPrcObj(board_back, 0x1000, 0, 0);
+        roll_again();
     } else {
         sDuelHad = 1;
     }
@@ -1741,12 +1793,76 @@ static s32 hidden_debug(void) { // Debug Tests: 5 Boo, 6 Koopa Troopa, 7 Bowser,
     const s32 what = mpu_lab_get(lab) ? lab[17] >> 25 & 7 : 0;
     return what >= 5 ? what - 4 : 0;
 }
+static u8 sChaosOff[256]; // Chaos Mode has painted over a happening space: its event is off (chaos_paint)
+static s16 sChaosFrom[256];  // ... and where it has made one, whose event of the board's own that is, + 1 (0: none, or its own)
+static s32 chaos_from(s32 space) {
+    return mpu_chaos != 0 && space >= 0 && space < 256 && MBMasuGet(space)->space_type == 4 ? sChaosFrom[space] - 1 : -1;
+}
+static s32 event_off(s32 space) {
+    return mpu_chaos != 0 && space >= 0 && space < 256 && sChaosOff[space];
+}
 static s32 hidden_place(s32 space) {
     const s32 type = MBMasuGet(space)->space_type;
     event_list_entry* e = MBMasuGet(space)->event_list;
     if (type != 1 && type != 2) return 0;
     for (; e != NULL && e->activation_type != 0; e++) if (e->activation_type == 3) return 0;
-    return !mpu_vm_on() || !mpu_vm_event(space, 3, 0);
+    return !mpu_vm_on() || event_off(space) || !mpu_vm_event(space, 3, 0);
+}
+// Where MP3's three hidden blocks go. The game's own draws among as many blue spaces as there are less its table of the stars'
+// places, and draws again while it gets one that had a block lately, for good if there is no other: Peach's Birthday Cake has its
+// one star place in that table eight times, and Chaos Mode leaves few blue spaces (the board stood still as the first turn
+// began). Here it is one of those that will do; if there are none, one that had a block lately, or none at all.
+s32 MBRand(f32 most);
+#define STAR_TBL ((s16*)0x801054B8)
+#define STAR_TBL_N (*(s16*)0x801054F8)
+#define EXT_TBL ((s16*)0x801052B8)
+static s32 in_table(const s16* t, s32 n, s32 space) {
+    s32 i;
+    for (i = 0; i < n; i++) if (t[i] == space) return 1;
+    return 0;
+}
+static s32 block_fits(s32 space, const s16* had, s32 early) {
+    if (MBMasuGet(space)->space_type != 1 || in_table(STAR_TBL, STAR_TBL_N, space)) return 0;
+    if (early && in_table(EXT_TBL, D_801054B6_shared_board, space)) return 0;
+    if (space == kakusiMasuStar || space == kakusiMasuCoin || space == kakusiMasuItem) return 0;
+    if (had != NULL && in_table(had, 10, space)) return 0;
+    return board() <= 0 || hidden_place(space);
+}
+static void block_put(s16* where, const s16* had, u16* drawn) {
+    s32 how, i, n, pick;
+    if (*where != -1) return;
+    for (how = 0; how < 3; how++) {
+        const s16* no = how == 0 ? had : NULL;
+        const s32 early = how < 2 && *drawn < 5;
+        for (n = 0, i = 0; i < gTotalSpaces; i++) n += block_fits(i, no, early);
+        if (n > 0) break;
+    }
+    if (how == 3) return;
+    pick = MBRand(n);
+    for (i = 0; i < gTotalSpaces; i++) {
+        if (!block_fits(i, how == 0 ? had : NULL, how < 2 && *drawn < 5) || pick-- != 0) continue;
+        *where = i;
+        break;
+    }
+    ++*drawn;
+    mpu_board_log(49, *where, n);
+}
+s32 GWBoardFlagCheck(s32);
+RECOMP_PATCH void MBBlockMasuUpdate_001101B4(void) {
+    if (!GWBoardFlagCheck(0xF)) return;
+    block_put(&kakusiMasuCoin, (s16*)0x800CE1E8, (u16*)0x800D03FC);
+    block_put(&kakusiMasuStar, (s16*)0x800D59E0, (u16*)0x800CE208);
+    block_put(&kakusiMasuItem, (s16*)0x800CC378, (u16*)0x800CDD68);
+}
+// (the spaces have been painted anew: a block goes from under one that is blue no more)
+static void blocks_after_paint(s32 turn) {
+    s16* const all[3] = { &kakusiMasuStar, &kakusiMasuCoin, &kakusiMasuItem };
+    s32 i;
+    for (i = 0; i < 3; i++) {
+        const s32 at = *all[i];
+        if (at >= 0 && (at >= gTotalSpaces || MBMasuGet(at)->space_type != 1)) *all[i] = -1;
+    }
+    if (turn && !(mpu_hidden_from & 1)) MBBlockMasuUpdate_001101B4();
 }
 static void hidden_hide(void) {
     s32 i, n = 0, at;
@@ -1907,6 +2023,22 @@ static void new_shop(void) {
     MBMasuCurSet(at);
 }
 
+// The walk that brought the player here is over, a backward one too: the Reverse Mushroom's mark makes the next one backward,
+// with all that holds for one (back_next: gates, Whomps, dead ends).
+static void reverse_event(void) {
+    HuPrcSleep(8);
+    HuAudFXPlay(0x133);
+    MBDlgWinInsertCreate(-1, (s32)"\x0b" "Roll again and go\n\x03\x0f" "backwards\x16\x19\xc2\xff", 0, 0, 0, 0, 0);
+    func_800EC9DC_shared_board();
+    MBDlgWinClose();
+    MBDlgWinKill();
+    mpu_board_log(50, GwSystem.current_player_index, MBMasuCurGet());
+    landing_over();
+    MBPlayerGet(GwSystem.current_player_index)->rev |= 0x80;
+    roll_again();
+    omDelPrcObj(NULL);
+}
+
 static void turn_lost_event(void) {
     sTurnLost = 0;
     landing_over();
@@ -1927,7 +2059,11 @@ RECOMP_PATCH void MBPlayerMasuColorSet(s16 playerNo, s16 spaceType) {
             if (player->color == 0) player->color = 4;
             return;
         }
-        if (spaceType == 6 && ((is_mini_space(at) && (sOnePlayerAll > 0 || (sOnePlayerAll == 0 && !is_mp1()))) ||
+        if (spaceType == 6 && is_reverse_space(at)) {
+            landing_is(reverse_event);
+            sTypeKept = 6;
+            MBMasuTypeSet(at, 4);
+        } else if (spaceType == 6 && ((is_mini_space(at) && (sOnePlayerAll > 0 || (sOnePlayerAll == 0 && !is_mp1()))) ||
                                (mpu_mushrooms == 3 && is_mushroom_space(at)))) {
             landing_is(minigame_event);
             sTypeKept = 6;
@@ -2035,6 +2171,7 @@ void mpu_event_test_word(s32 now) {
 // Bowser Land's parade goes by its three arrows (900-904, its five ways), and only where somebody is on its way.
 static s32 foreign_event(s16 space, s16 act);
 void mpu_vm_arrow(s32 k, s32 way);
+void mpu_vm_arrow_between(s32 k, s32 from, s32 to, f32 t);
 void func_800FC7C8_shared_board(void);
 void func_800FC8A4_shared_board(void);
 void MBCameraFocusModeSet(s16);
@@ -2060,6 +2197,22 @@ static void parade_test(s32 playerNo, s32 way) {
 static s16 sTestLink = -1, sTestIdx; // MP3's boards: the way on he is given, whatever the board says as he sets off
 static s32 sTestHappening;
 static void chaos_turn(void);
+// Debug Tests' "Chaos Mode: new ? spaces": each turn before another of those Chaos Mode has made (ultimate_ui.cpp turns it on).
+#define TEST_CHAOS 990
+static s32 chaos_test(void) {
+    s32 lab[20];
+    return mpu_lab_get(lab) && lab[18] - 1 == TEST_CHAOS;
+}
+static s32 chaos_new(s32 i);
+static s16 chaos_test_space(void) {
+    s32 i, k, n = 0;
+    chaos_turn();
+    for (i = 0; i < gTotalSpaces; i++) n += chaos_new(i);
+    if (n == 0) return -1;
+    k = sTestHappening++ * (n / 4 + 1) % n; // (all over the board)
+    for (i = 0; i < gTotalSpaces; i++) if (chaos_new(i) && k-- == 0) break;
+    return i;
+}
 static s32 event_test(s32 playerNo) {
     s32 lab[20], want, tries;
     s16 l, i;
@@ -2097,7 +2250,10 @@ static s32 event_test(s32 playerNo) {
         return 0;
     }
     if (board() < 0 || playerNo >= 4 || !mpu_lab_get(lab) || (want = lab[18] - 1) < 0) return 0;
-    if (board() == 0 && want == 199) { // (a Happening Space of theirs)
+    if (want == TEST_CHAOS) {
+        want = chaos_test_space();
+        if (want < 0) return 0;
+    } else if (board() == 0 && want == 199) { // (a Happening Space of theirs)
         s32 n = 0, k;
         for (i = 0; i < gTotalSpaces; i++) n += MBMasuGet(i)->space_type == 4;
         if (n == 0) return 0;
@@ -2331,6 +2487,20 @@ static s32 chain_place(s16 space, s16* link, s16* idx) {
 // The next place on the paths; a junction's way at random. 0 where there is none.
 static s32 locked_gate(s16 space, void* fn);
 static s32 sFirstWay; // (tests: always a junction's first way)
+// One of MP3's own boards: this way on comes to a Skeleton Key gate before the next junction.
+static s32 path_next(s16* link, s16* idx);
+static s32 gate_ahead(s16 link, s16 idx) {
+    const s16* gates = sMp3Gates[GwSystem.current_board_index < 6 ? GwSystem.current_board_index : 0];
+    s32 n, i;
+    for (n = 0; n < 40; n++) {
+        const s16 at = MBMasuLinkMasuIdGet(link, idx);
+        const Mp2Junction* j = paths()->juncs;
+        for (i = 0; gates[i] >= 0; i++) if (gates[i] == at) return 1;
+        for (; j->space >= 0; j++) if (j->space == at) return 0;
+        if (!path_next(&link, &idx)) return 0;
+    }
+    return 0;
+}
 static s32 path_next(s16* link, s16* idx) {
     const s16 (*e)[4] = paths()->ends;
     const Mp2Junction* j = paths()->juncs;
@@ -2345,6 +2515,12 @@ static s32 path_next(s16* link, s16* idx) {
         if (j->space == at) {
             k = sFirstWay ? 0 : rand8() % j->n;
             if (GwSystem.current_player_index == 4 && j->n > 1 && locked_gate(at, mp2_junction)) k = 1 + rand8() % (j->n - 1); // (Bowser has no Skeleton Key)
+            if (board() == 0 && GwSystem.current_player_index == 4 && gate_ahead(j->chain[k], j->idx[k])) { // (nor on MP3's boards)
+                s32 i;
+                for (i = 1; i < j->n && gate_ahead(j->chain[(k + i) % j->n], j->idx[(k + i) % j->n]); i++) {}
+                mpu_board_log(51, at, (k + i) % j->n);
+                k = (k + i) % j->n;
+            }
             *link = j->chain[k];
             *idx = j->idx[k];
             return 1;
@@ -2733,8 +2909,17 @@ static s32 bowser_turn(s32 holder, s32 slot) {
     HuPrcSleep(10);
     return 1;
 }
-// A turn starts: MP2 says at once that somebody has a bomb.
+// MP2 says that somebody has a bomb: as the turn ends in which they got it, while the picture is still on them (said only as the
+// next one's started, the camera went back from that player to the bomb's and to that player again). As a turn starts it is said
+// of a bomb that came to somebody in another's turn; one the round's last player got goes off at once, unsaid.
+static void bomb_told_of(u32 who);
 static void bomb_told(void) {
+    bomb_told_of(15);
+}
+static void bomb_turn_over(void) {
+    if (GwSystem.current_player_index >= 0 && GwSystem.current_player_index < 3 && mpu_items_bomb()) bomb_told_of(1 << GwSystem.current_player_index);
+}
+static void bomb_told_of(u32 who) {
     s32 k, cur = GwSystem.current_player_index, lab[20];
     if (board() == 0 && mpu_lab_get(lab) && lab[16] == ITEM_BOWSER_BOMB && item_slot(&GwPlayer[0], ITEM_BOWSER_BOMB) < 0) { // (Debug Tests)
         GwPlayer[0].itemNo[0] = ITEM_BOWSER_BOMB;
@@ -2743,7 +2928,7 @@ static void bomb_told(void) {
     for (k = 0; k < 4; k++) {
         s32 slot = item_slot(&GwPlayer[k], ITEM_BOWSER_BOMB);
         if (slot < 0) sBombTold &= ~(1 << k);
-        if (slot < 0 || (sBombTold >> k & 1)) continue;
+        if (slot < 0 || (sBombTold >> k & 1) || !(who >> k & 1)) continue;
         sBombTold |= 1 << k;
         GwSystem.current_player_index = k;
         if (mpu_vm_on()) mpu_vm_bowser(9, k, slot);
@@ -2858,6 +3043,7 @@ static s32 by_cannon(s16 space) {
 }
 #define NEW_MUSHROOM 16 // MP1's, item spaces to everything else
 #define NEW_MINI 17
+#define NEW_REVERSE 18 // MP3's duel boards'
 static s32 new_space(s32 type, s32 side, s32 events) { // side: -1 the left half only, 1 the right
     static f32 far[256];
     f32 left = 1.0e9f, right = -1.0e9f, best = -1.0f;
@@ -2884,7 +3070,7 @@ static s32 new_space(s32 type, s32 side, s32 events) { // side: -1 the left half
             SpaceData* o = MBMasuGet(j);
             f32 d;
             if (o->space_type != 9 && o->space_type != 12 && o->space_type != 15 && j != sShopSpace && !(type == 6 && o->space_type == 6) && !(type == 5 && o->space_type == 5) && !(type == 7 && o->space_type == 7) &&
-                (is_mp1() || (!is_mini_space(j) && !is_mushroom_space(j)))) continue;
+                !is_reverse_space(j) && (is_mp1() || (!is_mini_space(j) && !is_mushroom_space(j)))) continue;
             d = steps_near(i, j) ? -1.0f : dist2(s, o);
             if (d < far[i]) far[i] = d;
         }
@@ -2899,6 +3085,7 @@ static s32 new_space(s32 type, s32 side, s32 events) { // side: -1 the left half
     MBMasuTypeSet(i, type >= NEW_MUSHROOM ? 6 : type);
     if (type == NEW_MUSHROOM) mushroom_space(i, 1);
     if (type == NEW_MINI) mini_space(i, 1);
+    if (type == NEW_REVERSE) reverse_space(i, 1);
     mpu_board_log(40, i, type);
     return i;
 }
@@ -2906,6 +3093,10 @@ static s32 new_space(s32 type, s32 side, s32 events) { // side: -1 the left half
 static s32 mp1_spaces_on(void) {
     s32 lab[20];
     return (mpu_extras >> 23 & 15) != 0 || mpu_chaos || (mpu_lab_get(lab) && (lab[16] == 8 || lab[16] == 10));
+}
+static s32 reverse_on(void) {
+    s32 lab[20];
+    return mpu_reverse != 0 || mpu_chaos || (mpu_lab_get(lab) && lab[16] == 3);
 }
 static void mp1_spaces(s32 events) {
     s32 i, mushrooms = mpu_extras >> 23 & 3, minis = mpu_extras >> 25 & 3;
@@ -2915,34 +3106,103 @@ static void mp1_spaces(s32 events) {
 // One of MP3's own boards starts (func_800E6FBC, in MBStart): its spaces have their events by now, which keep the added
 // ones off the stars' places and all else. The board made anew without its events (MBStart(1)) has the ones there were.
 static u32 sAddedFor;
-static s16 sAdded[4];
-void mpu_debug_mp1_space(s32 space, s32 kind) { // Debug Tests' blue spaces (8 the mushroom, 10 the minigame)
+static s16 sAdded[6];
+void mpu_debug_mp1_space(s32 space, s32 kind) { // Debug Tests' blue spaces (8 the mushroom, 10 the minigame, 3 the reverse space)
     MBMasuTypeSet(space, 6);
-    if (kind == 8) mushroom_space(space, 1);
+    if (kind == 3) reverse_space(space, 1);
+    else if (kind == 8) mushroom_space(space, 1);
     else mini_space(space, 1);
 }
 static void mp3_board_spaces(void) {
     s32 lab[20], i, n = 0;
     s32 most = (mpu_extras >> 23 & 3);
-    u32 now = (u32)mpu_extras << 4 | (GwSystem.current_board_index + 1);
-    if (board() != 0 || (mpu_extras >> 23 & 15) == 0 || gTotalSpaces <= 0 || D_80105218_shared_board == NULL) return;
+    u32 now = ((u32)mpu_extras << 4 | (GwSystem.current_board_index + 1)) ^ (u32)mpu_reverse << 28;
+    if (board() != 0 || ((mpu_extras >> 23 & 15) == 0 && mpu_reverse == 0) || gTotalSpaces <= 0 || D_80105218_shared_board == NULL) return;
     if (mpu_lab_get(lab) && lab[16] != 0 && lab[16] != ITEM_BOWSER_BOMB) return;
     if (sAddedFor != now) {
         sAddedFor = now;
-        for (i = 0; i < 4; i++) sAdded[i] = -1;
+        for (i = 0; i < 6; i++) sAdded[i] = -1;
         sDraw = (mpu_extras >> 7 & 0xFFFF) * 31 + GwSystem.current_board_index;
         draw(2);
         mp1_spaces(0);
+        for (i = 0; i < mpu_reverse; i++) new_space(NEW_REVERSE, 0, 0);
         for (i = 0; i < gTotalSpaces && n < most; i++) if (is_mushroom_space(i)) sAdded[n++] = i;
         for (n = 2, i = 0; i < gTotalSpaces && n < 4; i++) if (is_mini_space(i)) sAdded[n++] = i;
+        for (n = 4, i = 0; i < gTotalSpaces && n < 6; i++) if (is_reverse_space(i)) sAdded[n++] = i;
     } else {
-        for (i = 0; i < 4; i++) if (sAdded[i] >= 0) mpu_debug_mp1_space(sAdded[i], i < 2 ? 8 : 10);
+        for (i = 0; i < 6; i++) if (sAdded[i] >= 0) mpu_debug_mp1_space(sAdded[i], i < 2 ? 8 : i < 4 ? 10 : 3);
     }
     func_800EBDAC_shared_board();
 }
 // Chaos Mode. Every space somebody can land on is of a kind drawn by lot, from the party's own number (so the same on every
 // computer and after a load) and, with 2, the turn's. The paths, the star, the start, shops, banks and whatever else stands
-// on the board stay, so the star is there to be had as ever. A happening space is one only where the board has an event.
+// on the board stay, so the star is there to be had as ever. The happening spaces go by the board (the user's list): kept as
+// they are, or moved about with as many as there were at least, or as many as the lot gives. One that is moved or new does what
+// the board's nearest own does (chaos_from): what its event does is the same wherever that is, but for the ones in kStay.
+// Bowser Land's own (pipes, the Blooper's show and its ways out) stay, and a new one turns one of the three red arrows by chance, which say
+// where Bowser's parade goes: as passing one for five coins does (MP2's 0x80111588), for nothing.
+// Waluigi's Island's own stay too, and a new one is any of its three: the dynamite counts down, or its two gates change, seen from
+// the one or the other.
+enum { HAPPENS_KEPT, HAPPENS_MOVED, HAPPENS_ANY, HAPPENS_ARROW, HAPPENS_ISLAND };
+static void view_glide(const Vec* from, const Vec* to) {
+    s32 i;
+    for (i = 1; i <= 14; i++) {
+        Vec at;
+        const f32 t = i / 14.0f, by = t * t * (3.0f - 2.0f * t);
+        at.x = from->x + (to->x - from->x) * by;
+        at.y = from->y + (to->y - from->y) * by;
+        at.z = from->z + (to->z - from->z) * by;
+        func_800E9AF0_shared_board(&at, 0);
+        HuPrcVSleep();
+    }
+}
+static void arrow_event(void) {
+    static const u8 places[3] = { 130, 150, 152 };
+    const Vec me = MBPlayerGet(GwSystem.current_player_index)->player_obj->coords;
+    Vec there;
+    const s32 best = (s32)MBRand(3.0f) % 3; // (any of the three)
+    s32 k, was, way;
+    HuPrcSleep(8);
+    was = mpu_vm_word2(1 + best);
+    way = best == 0 ? (was + 1) % 3 : was ^ 1; // (the first has three ways)
+    there = MBMasuGet(places[best])->coords;
+    MBCameraFocusModeSet(0);
+    view_glide(&me, &there);
+    HuPrcSleep(4);
+    mpu_sfx2(0x404, NULL);
+    for (k = 1; k <= 20; k++) {
+        mpu_vm_arrow_between(best, was, way, k / 20.0f);
+        HuPrcVSleep();
+    }
+    mpu_vm_arrow(best, way);
+    mpu_board_log(58, best * 10 + was, way);
+    HuPrcSleep(16);
+    view_glide(&there, &me);
+    MBCameraFocusModeSet(1);
+    omDelPrcObj(NULL);
+}
+static event_list_entry sArrowList[] = { { 3, 2, arrow_event }, { 0, 0, NULL } };
+static s32 chaos_rule(void) {
+    static const u8 rules[15] = { 0, HAPPENS_ANY, HAPPENS_KEPT, HAPPENS_MOVED, HAPPENS_ANY, HAPPENS_KEPT,
+        HAPPENS_ARROW, // (Bowser Land's fifteen each have an event of their place)
+        HAPPENS_KEPT, HAPPENS_KEPT, HAPPENS_MOVED, HAPPENS_ANY, HAPPENS_MOVED, HAPPENS_MOVED, HAPPENS_MOVED, HAPPENS_ANY };
+    if (board() > 0) return board() < 15 ? rules[board()] : HAPPENS_KEPT;
+    if (GwSystem.current_board_index == 5) return HAPPENS_ISLAND;
+    return GwSystem.current_board_index == 3 || GwSystem.current_board_index == 0 ? HAPPENS_MOVED : HAPPENS_KEPT; // (Woody Woods; Chilly Waters' five at the top)
+}
+// Where no new happening space may come: what's inside of Chilly Waters' way round, the ice and what leads there. (Which of its two
+// snowballs rolls is by chance at every landing, by the event itself.)
+static s32 chaos_never(s32 i) {
+    return board() <= 0 && GwSystem.current_board_index == 0 && i >= 45 && i != 66 && i != 77 && i != 88; // (the way round: 0-44 and those)
+}
+// One of the board's own happening spaces that may go: not one whose event is of its place, or that has another for who passes.
+static s32 chaos_goes(s32 i) {
+    static const u8 kStay[][2] = { { MP1_LUIGI, 16 }, { MP1_LUIGI, 61 }, { MP1_LUIGI, 62 }, { MP1_MAGMA, 51 },
+        { 0, 31 }, { 0, 33 }, { 0, 34 }, { 0, 63 }, { 0, 73 }, { 0, 74 } }; // (Woody Woods' by the trees; its others turn the signs)
+    s32 k;
+    for (k = 0; k < (s32)(sizeof(kStay) / sizeof(kStay[0])); k++) if (kStay[k][0] == board() && kStay[k][1] == i) return 0;
+    return chaos_rule() == HAPPENS_MOVED || chaos_rule() == HAPPENS_ANY;
+}
 static u8 sChaosWas[256];
 static event_list_entry* sChaosEvent[256];
 static s32 sChaosTurn;
@@ -2954,36 +3214,100 @@ static s32 chaos_space(s32 i) { // one of those: its kind may change (2: a happe
         if (e->activation_type == 3) land = 1;
         else other = 1;
     }
-    if (was == 4) return land && !other ? 2 : 0;
+    if (was == 4) return !other && chaos_goes(i) ? 2 : 0;
     return !land;
 }
+static s32 chaos_empty(s32 i) { // it has no event at all, so that it can have one
+    event_list_entry* e = sChaosEvent[i];
+    return e == NULL || e->activation_type == 0;
+}
+static s32 chaos_passes(s32 i) { // something happens there to who only passes too: not for another space to have
+    event_list_entry* e = sChaosEvent[i];
+    for (; e != NULL && e->activation_type != 0; e++) if (e->activation_type != 3) return 1;
+    return 0;
+}
+static void chaos_happens(s32 i) {
+    s32 k, from = -1;
+    f32 best = 0.0f;
+    const s32 arrow = chaos_rule() == HAPPENS_ARROW;
+    if (arrow && !mpu_vm_on()) return;
+    if (chaos_rule() == HAPPENS_ISLAND) {
+        static const u8 kinds[3] = { 1, 56, 28 }; // (those of its own that nothing else happens at)
+        from = kinds[draw(3)];
+    } else if (sChaosWas[i] != 4 && board() <= 0 && GwSystem.current_board_index == 3) { // (Woody Woods' three signs, by chance)
+        static const u8 kSigns[3] = { 79, 12, 59 };
+        from = kSigns[draw(3)];
+    } else if (sChaosWas[i] != 4 && !arrow) {
+        const s32 car = board() == 4 ? draw(2) : -1; // (Space Land's two cars, from above and from below: either, by chance)
+        for (k = 0; k < gTotalSpaces && k < 256; k++) {
+            f32 x, z, d;
+            if (sChaosWas[k] != 4 || !chaos_goes(k) || chaos_passes(k)) continue;
+            if (car >= 0 && (k == 10 || k == 87) != car) continue;
+            x = MBMasuGet(k)->coords.x - MBMasuGet(i)->coords.x;
+            z = MBMasuGet(k)->coords.z - MBMasuGet(i)->coords.z;
+            d = x * x + z * z;
+            if (from >= 0 && d >= best) continue;
+            from = k;
+            best = d;
+        }
+        if (from < 0) return;
+    }
+    mushroom_space(i, 0);
+    mini_space(i, 0);
+    reverse_space(i, 0);
+    sErupted[i] = 0;
+    MBMasuTypeSet(i, 4);
+    MBMasuGet(i)->event_list = arrow ? sArrowList : sChaosEvent[from < 0 ? i : from];
+    sChaosFrom[i] = from + 1;
+    sChaosOff[i] = 0;
+}
+static s32 chaos_new(s32 i) { return chaos_from(i) >= 0 || (mpu_chaos != 0 && MBMasuGet(i)->event_list == sArrowList); } // (the tests)
 static void chaos_paint(void) {
-    static const u8 kinds[] = { 1, 1, 1, 1, 1, 2, 2, 2, 2, 5, 5, 6, 6, 9, 9, 12, 12, 15, 15, NEW_MUSHROOM, NEW_MUSHROOM, NEW_MINI, NEW_MINI };
-    s32 i, kind, stays, what;
+    static const u8 kinds[] = { 1, 1, 1, 1, 1, 2, 2, 2, 2, 5, 5, 6, 6, 9, 9, 12, 12, 15, 15, NEW_MUSHROOM, NEW_MUSHROOM, NEW_MINI, NEW_MINI, NEW_REVERSE, NEW_REVERSE };
+    const s32 rule = chaos_rule();
+    s32 lab[20], i, kind, happens, what, had = 0, has = 0;
+    const s32 often = mpu_lab_get(lab) && ((lab[17] >> 30 & 1) || lab[18] - 1 == TEST_CHAOS) ? 2 : 8; // (tests: every other one)
     sChaosTurn = GwSystem.current_turn;
     sDraw = (mpu_extras >> 7 & 0xFFFF) * 31 + board() * 7 + GwSystem.current_board_index + (mpu_chaos == 2 ? GwSystem.current_turn * 7919 : 0);
     draw(2);
     for (i = 0; i < gTotalSpaces && i < 256; i++) {
         SpaceData* s = MBMasuGet(i);
         kind = kinds[draw(sizeof(kinds))];
-        stays = draw(5) < 2;
+        happens = draw(often) == 0;
         s->event_list = sChaosEvent[i];
+        sChaosFrom[i] = 0;
+        sChaosOff[i] = 0;
         what = chaos_space(i);
+        if (rule == HAPPENS_ISLAND && i >= 32 && i <= 51) what = 0; // (they change all together each turn, by the board itself)
         if (what == 0 || s->space_type == 0xE || s->space_type == 3) continue; // (the star is there now, or Baby Bowser)
         mushroom_space(i, 0);
         mini_space(i, 0);
-        if (what == 2 && stays) {
-            MBMasuTypeSet(i, 4);
-            continue;
+        reverse_space(i, 0);
+        if (happens && rule != HAPPENS_KEPT && !chaos_never(i) && (what == 2 || chaos_empty(i))) {
+            chaos_happens(i);
+            if (s->space_type == 4) continue;
         }
-        if (what == 2) s->event_list = NULL; // (its event would come whatever its kind)
+        if (what == 2) s->event_list = NULL, sChaosOff[i] = 1; // (its event would come whatever its kind, MP1's and MP2's own too)
+        sErupted[i] = 0; // (its red is the lot's from here on)
         MBMasuTypeSet(i, kind >= NEW_MUSHROOM ? 6 : kind);
         if (kind == NEW_MUSHROOM) mushroom_space(i, 1);
         if (kind == NEW_MINI) mini_space(i, 1);
+        if (kind == NEW_REVERSE) reverse_space(i, 1);
     }
+    for (i = 0; i < gTotalSpaces && i < 256; i++) had += sChaosWas[i] == 4, has += MBMasuGet(i)->space_type == 4;
+    for (i = 0; rule == HAPPENS_MOVED && has < had && i < 2000; i++) {
+        const s32 at = draw(gTotalSpaces < 256 ? gTotalSpaces : 256), type = MBMasuGet(at)->space_type;
+        what = chaos_space(at);
+        if (what == 0 || type == 4 || type == 0xE || type == 3 || chaos_never(at) || (what != 2 && !chaos_empty(at))) continue;
+        chaos_happens(at);
+        has += MBMasuGet(at)->space_type == 4;
+    }
+    had = has = 0;
     if (board() == MP1_MAGMA) eruption_show();
     func_800EBDAC_shared_board();
+    for (i = 0; i < gTotalSpaces && i < 256; i++) had += sChaosWas[i] == 4, has += MBMasuGet(i)->space_type == 4;
     mpu_board_log(48, mpu_chaos, sChaosTurn);
+    mpu_board_log(49, had, has); // (happening spaces, the board's own and now)
 }
 static s32 chaos_on(void) {
     s32 lab[20];
@@ -2997,9 +3321,47 @@ static void chaos_made(void) { // the board is new, with all its events
         sChaosEvent[i] = MBMasuGet(i)->event_list;
     }
     chaos_paint();
+    blocks_after_paint(0);
 }
 static void chaos_turn(void) { // somebody's turn begins
-    if (mpu_chaos == 2 && chaos_on() && sChaosTurn != GwSystem.current_turn) chaos_paint();
+    if (mpu_chaos == 2 && chaos_on() && sChaosTurn != GwSystem.current_turn) {
+        chaos_paint();
+        blocks_after_paint(1);
+    }
+}
+
+// Waluigi's Island's happening space, by the one the player is on.
+void func_80119748_w06(void);
+void func_80119E00_w06(s32 at);
+RECOMP_PATCH void func_8011A110_w06(void) {
+    GW_PLAYER* p = MBPlayerGet(-1);
+    s32 at = MBMasuLinkMasuIdGet(p->clink, p->cidx);
+    HuPrcSleep(8);
+    if (chaos_from(at) >= 0) at = chaos_from(at);
+    switch (at) {
+        case 1: case 4: case 6: case 8: case 55: case 77: func_80119748_w06(); break;
+        default: func_80119E00_w06(at); break;
+    }
+    omDelPrcObj(NULL);
+}
+
+// Woody Woods' happening space: by the one the player is on, the trees that stand beside it or one of the three signs turned.
+void func_801183D4_w04(void);
+void func_801191B8_w04(void);
+void func_8011A4E0_w04(s32 sign);
+RECOMP_PATCH void func_8011A858_w04(void) {
+    GW_PLAYER* p = MBPlayerGet(-1);
+    s32 at = MBMasuLinkMasuIdGet(p->clink, p->cidx);
+    HuPrcSleep(8);
+    if (chaos_from(at) >= 0) at = chaos_from(at);
+    switch (at) {
+        case 63: case 73: case 74: func_801183D4_w04(); break;
+        case 31: case 33: case 34: func_801191B8_w04(); break;
+        case 79: func_8011A4E0_w04(0); break;
+        case 12: func_8011A4E0_w04(1); break;
+        case 59: func_8011A4E0_w04(2); break;
+    }
+    omDelPrcObj(NULL);
 }
 
 extern s32 D_80104070_shared_board;
@@ -3052,6 +3414,7 @@ static s32 new_spaces(s32 events) {
         sEvents[events].event_list = sNewBankList;
         events++;
     }
+    for (i = 0; i < mpu_reverse; i++) new_space(NEW_REVERSE, 0, events);
     return events;
 }
 
@@ -3124,7 +3487,8 @@ static void mp2_spaces(void) {
                     if (sStars[j] == i) star = 1;
                 }
                 if (!star && MBMasuGet(i)->space_type == 1) {
-                    MBMasuTypeSet(i, lab[16] == 8 || lab[16] == 10 ? 6 : lab[16]);
+                    MBMasuTypeSet(i, lab[16] == 8 || lab[16] == 10 || lab[16] == 3 ? 6 : lab[16]);
+                    if (lab[16] == 3) reverse_space(i, 1);
                     if (lab[16] == 10) mini_space(i, 1); // (Debug Tests' MP1 minigame)
                     if (lab[16] == 8) mushroom_space(i, 1); // (Debug Tests' MP1 mushroom)
                     if (lab[16] == 4 && b->events != NULL) MBMasuGet(i)->event_list = sLandList;
@@ -3558,17 +3922,36 @@ static s32 way_add_end(BackWay* w, s32 n, s16 space, s16 only, s16 here_, s16 fr
     }
     return n;
 }
+// Wario's Battle Canyon: each island's path is a ring that ends in its cannon, which stands beside the first space. So who
+// walks backwards off that comes to the cannon; it fires, and he goes on backwards from where he lands (the user's rule).
+static s32 is_cannon(s16 space) {
+    static const u8 cannons[5] = { 101, 90, 107, 103, 94 };
+    s32 i;
+    if (board() != MP1_WARIO) return 0;
+    for (i = 0; i < 5; i++) if (cannons[i] == space) return 1;
+    return 0;
+}
 static s32 back_ways(s16 link, s16 idx, s16 from, BackWay* w) {
     const s16 (*e)[4] = paths()->ends;
     const Mp2Junction* j;
     s16 at = path_at(link, idx), l, i;
     s32 n = 0, k;
+    if (board() == MP1_WARIO && link >= 4 && link <= 7) { // (short paths over pieces of the rings: the ring's own places)
+        static const s8 ring[4] = { 2, 3, 8, 1 }, first[4] = { 1, 16, 15, 12 };
+        idx = first[link - 4] + (link == 7 ? -idx : idx);
+        link = ring[link - 4];
+    }
     n = way_add(w, n, link, idx - 1, at, from, 0);
+    if (idx == 0 && is_cannon(path_at(link, D_80105218_shared_board[link].chainIndicies - 1))) {
+        n = way_add(w, n, link, D_80105218_shared_board[link].chainIndicies - 1, at, from, 0);
+    }
     for (l = 103; idx == 0 && board() == MP1_LUIGI && l <= 111; l++) { // (Luigi's gates, as they are now)
         if (luigi_way(l) == link) n = way_add_end(w, n, l, -1, at, from);
     }
     for (; (*e)[0] >= 0; e++) {
         if (luigi_way((*e)[0]) != -2) continue;
+        if (is_cannon((*e)[0])) continue; // (it shoots him somewhere else)
+        if ((*e)[0] == TOWER_TOP && board() == MP1_MARIO) continue; // (thrown down from there to the start: no way back up)
         if ((*e)[1] == link && (*e)[2] == idx) n = way_add_end(w, n, (*e)[0], (*e)[3], at, from);
     }
     for (j = paths()->juncs; j->space >= 0; j++) {
@@ -3712,14 +4095,24 @@ static void door_close(void) { // he is through
     if (sDoorOpen >= 0) mpu_vm_door(sDoorOpen, 3);
     sDoorOpen = -1;
 }
+static void onward(GW_PLAYER* p) { // the way on forwards from where he stands; at a path's end, on the one it goes on in
+    const s16 (*e)[4] = paths()->ends;
+    s16 at = path_at(p->clink, p->cidx);
+    p->nlink = p->clink;
+    p->nidx = p->cidx + 1;
+    if (path_at(p->nlink, p->nidx) >= 0) return;
+    for (; (*e)[0] >= 0; e++) {
+        if ((*e)[0] != at || ((*e)[3] >= 0 && (*e)[3] != p->clink)) continue;
+        p->nlink = (*e)[1];
+        p->nidx = (*e)[2];
+        return;
+    }
+}
 static void turn_round(GW_PLAYER* p, s16 at, s16 from) {
     p->rev &= ~1;
     p->nlink = p->blink;
     p->nidx = p->bidx;
-    if (from < 0 || from == at) {
-        p->nlink = p->clink;
-        p->nidx = p->cidx + 1;
-    }
+    if (from < 0 || from == at || (from == TOWER_TOP && board() == MP1_MARIO)) onward(p);
     mpu_board_log(31, at, from);
 }
 // The Whomps: each stands on one of a crossroad's two ways, the one its word says. Nobody walks through one: who comes to it
@@ -3799,6 +4192,13 @@ static void back_next_from(s32 again) {
             back_next_from(again + 1);
         }
     }
+}
+static void cannon_landed(GW_PLAYER* p) { // shot there by a cannon he walked into backwards: on, backwards
+    p->rev |= 1;
+    p->blink = p->clink;
+    p->bidx = p->cidx + 1;
+    back_next();
+    mpu_board_log(55, path_at(p->clink, p->cidx), path_at(p->nlink, p->nidx));
 }
 // A player at a place no path has (a party saved after such a walk): the nearest real space of that path.
 static void place_mend(GW_PLAYER* p) {
@@ -4056,6 +4456,7 @@ RECOMP_PATCH s32 MBMasuEventCall(s16 arg0, s16 arg1) {
         return ret;
     }
     if (arg1 == 3) sHappened = arg0 >= 0 && arg0 < gTotalSpaces && MBMasuGet(arg0)->space_type == 4;
+    if (arg1 == 3 && sHappened && GwSystem.current_player_index < 4) mpu_board_log(54, GwSystem.current_player_index * 1000 + arg0, GwPlayer[GwSystem.current_player_index].stats.prize.hatenaPrize);
     if (arg0 == -5 && arg1 == 7 && mpu_dark_on() && GwSystem.current_player_index < 4) bomb_told(); // a turn starts
     if (arg0 == -3 && arg1 == 7 && mpu_dark_on()) { // a round over
         bomb_round();
@@ -4125,14 +4526,35 @@ RECOMP_PATCH s32 MBMasuEventCall(s16 arg0, s16 arg1) {
                 }
                 GwPlayer[GwSystem.current_player_index].itemNo[0] = GwSystem.current_player_index < 2 ? 1 : -1;
             }
+            if ((lab[17] & 2048) && board() == MP1_MARIO) { // (Rainbow Castle: a round from where the tower throws one down, or up to it; then a round backwards)
+                static s32 turns;
+                const s32 k = turns++ & 7, up = k == 2 || k == 3;
+                p = MBPlayerGet(GwSystem.current_player_index);
+                for (l = 0; k < 4 && l < D_80105212_shared_board; l++) {
+                    for (i = 0; i < D_80105218_shared_board[l].chainIndicies && path_at(l, i) != (up ? 53 : 4); i++) {}
+                    if (i < D_80105218_shared_board[l].chainIndicies) break;
+                }
+                if (k < 4) {
+                    MBMoveMasuSet(GwSystem.current_player_index, l, i);
+                    MBPlayerPosFixSet(GwSystem.current_player_index, 1);
+                }
+                if (!up) p->rev |= 0x80;
+                mpu_board_log(52, k * 100 + path_at(p->clink, p->cidx), path_at(p->blink, p->bidx));
+            } else {
             MBMoveMasuSet(GwSystem.current_player_index, l, i);
             MBPlayerPosFixSet(GwSystem.current_player_index, 1);
             MBPlayerGet(GwSystem.current_player_index)->rev |= 0x80;
+            }
         }
         if (arg1 == 9 && board() > 0 && mpu_lab_get(lab) && (lab[17] & 1024)) {
             p = MBPlayerGet(GwSystem.current_player_index);
             mpu_board_log(33, p->clink * 1000 + (p->cidx & 0xFF), p->rev);
         }
+    }
+    if (arg1 == 5 && arg0 >= 0) { // a turn is over
+        ret = masu_event_call(arg0, arg1);
+        if (D_80105664_shared_board < 0) bomb_turn_over();
+        return ret;
     }
     if (arg1 == 1 || arg1 == 9) door_close();
     if (arg1 == 8 && board() == 0 && sTestLink >= 0 && GwSystem.current_player_index < 4) { // (tests)
@@ -4150,17 +4572,36 @@ RECOMP_PATCH s32 MBMasuEventCall(s16 arg0, s16 arg1) {
         MB1Ev_RKinokoTurnStart();
         return ret;
     }
+    if (arg1 == 2 && GwSystem.current_player_index < 4 && is_cannon(arg0)) { // (loaded, or after Bowser's visit: now it fires)
+        p = MBPlayerGet(GwSystem.current_player_index);
+        s32 back = p->rev & 1;
+        link = p->clink;
+        idx = p->cidx;
+        ret = masu_event_call(arg0, arg1);
+        if (back && (p->clink != link || p->cidx != idx)) cannon_landed(p);
+        return ret;
+    }
     if (board() <= 0 || GwSystem.current_player_index >= 4 || (arg1 != 1 && arg1 != 9)) return masu_event_call(arg0, arg1);
     p = MBPlayerGet(GwSystem.current_player_index);
     if (arg1 == 9) { // the walk begins: MP3 has turned him to where he came from, which may be nowhere
         ret = masu_event_call(arg0, arg1);
-        if ((p->rev & 1) && path_at(p->nlink, p->nidx) < 0) back_next();
+        if ((p->rev & 1) && board() == MP1_MARIO && path_at(p->nlink, p->nidx) == TOWER_TOP && path_at(p->clink, p->cidx) != 53) {
+            // (thrown down from the tower, he came from its top: forwards from the start)
+            p->rev &= ~1;
+            onward(p);
+            mpu_board_log(31, path_at(p->clink, p->cidx), TOWER_TOP);
+        } else if ((p->rev & 1) && path_at(p->nlink, p->nidx) < 0) back_next();
         return ret;
     }
     if (!(p->rev & 1)) return masu_event_call(arg0, arg1);
     link = p->clink;
     idx = p->cidx;
-    ret = path_only(arg0) ? 0 : masu_event_call(arg0, arg1);
+    ret = path_only(arg0) && !is_cannon(arg0) ? 0 : masu_event_call(arg0, arg1);
+    if (is_cannon(arg0)) {
+        if (p->clink != link || p->cidx != idx) cannon_landed(p);
+        else if (!(ret & 1)) back_next();
+        return ret; // (1: a scene comes first)
+    }
     if (p->clink != link || p->cidx != idx) { // it took him elsewhere: on from there
         p->rev &= ~1;
         return ret;
@@ -4175,7 +4616,7 @@ static s32 masu_event_call(s16 arg0, s16 arg1) {
     event_list_entry* entry;
     Process* proc;
     s16 prevSpace;
-    s32 day_done;
+    s32 day_done, moved = 0, star_own = 0;
     s32 ret;
 
     if ((GwSystem.current_player_index == 4) && (arg1 != 1)) {
@@ -4213,6 +4654,12 @@ static s32 masu_event_call(s16 arg0, s16 arg1) {
     prevSpace = MBMasuCurGet();
     MBMasuCurSet(arg0);
     if (arg1 == 3 && arg0 >= 0) hidden_blocks(arg0);
+    if (arg1 == 3 && chaos_from(arg0) >= 0) { // Chaos Mode's happening space: what the one it is after does
+        mpu_board_log(53, arg0, chaos_from(arg0));
+        arg0 = chaos_from(arg0);
+        MBMasuCurSet(arg0);
+        moved = 1;
+    }
 
     // The round's end is also the Bob-omb's (its list has Horror Land's slot, alone or merged with it): the board's own
     // day and night come first, and then not a second time below.
@@ -4232,7 +4679,7 @@ static s32 masu_event_call(s16 arg0, s16 arg1) {
             }
         }
     }
-    if (!day_done && mpu_vm_on() && !(arg1 == 1 && boo_at(arg0) >= 0 && !mpu_boo_own) && mpu_vm_event(arg0, arg1, 0)) {
+    if (!day_done && mpu_vm_on() && !(arg1 == 3 && !moved && event_off(arg0)) && !(arg1 == 1 && boo_at(arg0) >= 0 && !mpu_boo_own) && mpu_vm_event(arg0, arg1, 0)) {
         event_list_entry* e;
         s32 own = 0;
         for (e = entry; e != NULL && e->activation_type != 0; e++) own |= e->activation_type == arg1 && !was_foreign(e->event_fn) && !locked_gate(arg0, e->event_fn) && (arg1 != 1 || e->event_fn != MB1Ev_StarMasu);
@@ -4243,18 +4690,25 @@ static s32 masu_event_call(s16 arg0, s16 arg1) {
             // A scene opens (the star's): who came stands still there, as MP1's own walk has it, and does not walk on the spot.
             if (arg1 == 1 && is_mp1() && D_80105664_shared_board >= 0) MBPlayerMotionSet(-1, -1, 2);
         }
+        star_own = own && arg1 == 1 && board() > 0;
     }
     if (entry != NULL) {
         while (entry->activation_type != 0) {
             if (entry->activation_type == arg1 && !(day_done && entry->event_fn == horror_round)) {
                 D_80105288_shared_board = 0;
-                if (arg1 == 1 && mp3_boo(entry->event_fn)) {
+                if (star_own && entry->event_fn == MB1Ev_StarMasu) {
+                    // The star's space has something of Ultimate's beside it: the star is still sold by the board's own Toad,
+                    // not in the scene of MP3's, whose words and picture are the Millennium Star's.
+                    mpu_board_log(56, arg0, 1);
+                    mpu_vm_event(arg0, arg1, 1);
+                } else if (arg1 == 1 && mp3_boo(entry->event_fn)) {
                     mpu_vm_boo();
                 } else switch (entry->execution_type) {
                     case 1:
                         entry->event_fn();
                         break;
                     case 2:
+                        if (board() > 0 && entry->event_fn == MB1Ev_StarMasu) mpu_board_log(56, arg0, 0); // (the board has none of its own there)
                         proc = HuPrcCurrentGet();
                         HuPrcChildLink(proc, omAddPrcObj(entry->event_fn, 0x4800, 0, 0));
                         HuPrcChildWait();

@@ -45,10 +45,10 @@ namespace {
     // Numbers of a party a menu could have made (the bytes come over the network).
     bool sane(const std::vector<int32_t>& v) {
         auto in = [&](int i, int from, int to) { return v[i] >= from && v[i] <= to; };
-        bool ok = (in(0, 1, 14) || in(0, 100, 105)) && in(1, 1, 99) && in(14, 0, 4) && in(15, 0, 4) && in(16, 0, 0x7FFF) && (v[16] >> 13 & 3) != 3 && (v[16] & 0xFF) <= 4 && (v[16] >> 10 & 3) != 3 && ((v[17] & 0x40000000) == 0 || (v[17] & 3) == 1) && (v[17] >> 28 & 3) != 3 && (v[17] >> 5 & 3) != 3 && in(18, 0, 7);
+        bool ok = (in(0, 1, 14) || in(0, 100, 105)) && in(1, 1, 99) && in(14, 0, 4) && in(15, 0, 4) && in(16, 0, 0x7FFFF) && (v[16] >> 13 & 3) != 3 && (v[16] >> 15 & 3) != 3 && (v[16] & 0xFF) <= 4 && (v[16] >> 10 & 3) != 3 && ((v[17] & 0x40000000) == 0 || (v[17] & 3) == 1) && (v[17] >> 28 & 3) != 3 && (v[17] >> 5 & 3) != 3 && in(18, 0, 7);
         for (int i = 0; i < 4; i++) ok = ok && in(2 + i, 0, 7) && in(6 + i, 0, 1) && in(10 + i, 0, 2) && in(19 + i, 0, 9) && in(28 + i, 0, 5);
         for (int i = 23; i < 28; i++) ok = ok && in(i, 0, 2);
-        ok = ok && in(36, 0, 4) && (v[36] == 3 ? in(37, 0, 5) : in(37, 1, v[36] == 4 ? 255 : 50)) && in(38, 0, 3) && in(39, 0, 1) && in(40, 0, 15) && in(kOnlineWords - 1, 0, 5) && ((uint32_t)v[kExtrasWord] >= 2) && (v[kExtrasWord] >> 23 & 3) != 3 && (v[kExtrasWord] >> 25 & 3) != 3 && (v[kExtrasWord] >> 3 & 3) != 3 && (v[kExtrasWord] >> 5 & 3) != 3 && (v[kExtrasWord] >> 1 & 3) != 0 && (v[kExtrasWord] >> 27 & 5) != 5; // (the pool: any bits; names: read letter by letter)
+        ok = ok && in(36, 0, 4) && (v[36] == 3 ? in(37, 0, 5) : in(37, 1, v[36] == 4 ? 255 : 50)) && in(38, 0, 3) && in(39, 0, 1) && in(40, 0, 15) && in(kOnlineWords - 1, 0, 13) && (v[kOnlineWords - 1] >> 1 & 3) != 3 && ((uint32_t)v[kExtrasWord] >= 2) && (v[kExtrasWord] >> 23 & 3) != 3 && (v[kExtrasWord] >> 25 & 3) != 3 && (v[kExtrasWord] >> 3 & 3) != 3 && (v[kExtrasWord] >> 5 & 3) != 3 && (v[kExtrasWord] >> 1 & 3) != 0 && (v[kExtrasWord] >> 27 & 5) != 5; // (the pool: any bits; names: read letter by letter)
         return ok;
     }
     void use(const std::vector<uint8_t>& in) {
@@ -165,6 +165,15 @@ namespace {
         Pressers p;
         if (frame_at == 0) return p;
         const uint32_t now = (uint32_t)MEM_W(0, (gpr)(int32_t)frame_at);
+        const uint32_t robbed = (uint32_t)MEM_W(20, (gpr)(int32_t)read_at); // (netplay.c's mpu_robbed_for)
+        if (robbed > now && robbed - now <= 900) {
+            const int whom = (int)MEM_W(24, (gpr)(int32_t)read_at);
+            int people = 0;
+            for (int k = 0; k < 4; k++) if ((whom == 4 || whom == k) && k != on_turn && !computer(k)) people++, p.one = k;
+            p.all = whom == 4 && people > 0; // (Big Boo: everybody together, however many they are)
+            if (p.all) p.one = -1;
+            return p;
+        }
         int others = 0;
         bool his = false;
         for (int k = 0; k < 4; k++) {
@@ -196,6 +205,14 @@ namespace {
         const bool duel = given.size() > 36 && given[36] == 3;     // Duel Mode: its boards count a turn the same way
         const bool board = duel ? ov >= 0x5B && ov <= 0x60 : ov >= 0x47 && ov <= 0x4D; // (0x47: MP1's and MP2's)
         const bool theirs = (ov >= 0x3B && ov <= 0x40) || (ov >= 0x42 && ov <= 0x46) || ov == 0x6A || (duel && ov == 0x5A); // item, Game Guy, Chance Time, the way from a duel board to them
+        static const bool say = std::getenv("MPU_PAD_LOG") != nullptr; // tests: what decides it, as it changes
+        if (say && frame_at != 0) {
+            static int was[7] = { -9 };
+            const uint32_t now = (uint32_t)MEM_W(0, (gpr)(int32_t)frame_at), robbed = (uint32_t)MEM_W(20, (gpr)(int32_t)read_at);
+            const int is[7] = { ov, mode > 0 ? 1 : mode, who, mpu_vm_minigame_played(), mpu_vm_lone_player(), robbed > now ? 1 : 0, robbed > now ? (int)MEM_W(24, (gpr)(int32_t)read_at) : -1 };
+            if (std::memcmp(was, is, sizeof is) != 0) fprintf(stderr, "[lead] frame %u: scene %X mode %d on turn %d minigame %d lone %d robbed %d pad %d\n", now, is[0], mode, is[2], is[3], is[4], is[5], is[6]);
+            std::memcpy(was, is, sizeof is);
+        }
         if (given.size() <= 36 || (given[36] != 0 && !duel) || who < 0 || who > 3) return -1;
         if (board && mode >= 1 && mode <= 0x13) turns_on = true;
         if (!turns_on || (!board && !theirs)) return -1;
@@ -294,6 +311,12 @@ void mpu_online_pad_read(uint8_t* rdram, int pad) {
 // Boo at somebody's coins, each frame of the victim's pressing (us.toml), and whether that is now: no pause meanwhile.
 extern "C" void mpu_theft(uint8_t* rdram) {
     if (read_at != 0) MEM_W(16, (gpr)(int32_t)read_at) = MEM_W(0, (gpr)(int32_t)frame_at) + 6;
+}
+// His scene on MP3's boards begins (the victim) and ends (-1), as mpu_robbed_for.
+extern "C" void mpu_robbed(uint8_t* rdram, int who) {
+    if (read_at == 0) return;
+    MEM_W(20, (gpr)(int32_t)read_at) = who < 0 ? 0 : MEM_W(0, (gpr)(int32_t)frame_at) + 900;
+    if (who >= 0) MEM_W(24, (gpr)(int32_t)read_at) = MEM_BU((who & 3) * 0x38, (gpr)(int32_t)0x800D110A) & 3;
 }
 extern "C" int mpu_theft_now(uint8_t* rdram) {
     if (read_at == 0) return 0;

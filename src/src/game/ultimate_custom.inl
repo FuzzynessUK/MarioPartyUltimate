@@ -13,6 +13,7 @@ namespace custom {
 
     int kind_of(int i) { // -1: not on any wheel (Game Guy's)
         const int t = mpu_data::sMpuMinigames[i].type;
+        if (is_puzzle_pro(i)) return -1;
         return t == 7 ? 0 : t == 8 ? 6 : t <= 5 ? t : -1;
     }
     bool there(int i, int k) { return kind_of(i) >= 0 && (k < 0 || kind_of(i) == k) && (mpu_data::sMpuMinigames[i].game != 1 || mpu_mp1_boards_ready()); }

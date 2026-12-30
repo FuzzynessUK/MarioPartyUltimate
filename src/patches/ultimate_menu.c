@@ -99,6 +99,7 @@ static void str_cat(char* dst, const char* src) {
 // The players' groups for a minigame of this type, as a board gives them: 1v3 the first alone, 2v2 two and two.
 static s32 tour_on(void);
 static s32 tour_half(void);
+static s32 tour_alone(void); // the speedrun is on
 static s32 group_of(s32 type, s32 player) {
     s32 at = sSide[player];
     switch (type) {
@@ -230,6 +231,7 @@ static void describe_played(s32 index, const s32* coins) {
 void mpu_vm_lone(s32 on);
 s32 mpu_vm_games(void);
 void mpu_vm_minigame(s32 game, s32 overlay, s32 id, s32 rules);
+void mpu_vm_drivers_course(s32 track, s32 in); // (Driver's Ed's course, for the next one, and the time to drive it in)
 void mpu_vm_items(s32 out); // (the ones its item minigames leave out)
 static s32 sMiniType;
 static s32 sVmFor; // for whom it is played: 0 the minigames' menu, else a board: 1 a minigame, 2 an item minigame, 3 a duel
@@ -261,11 +263,38 @@ void mpu_vm_mini_done(s32 how, const s32* coins, const s32* bonus) {
     }
     show_mp3_results(sMiniType, c);
 }
+// The battle against the Millennium Star (Story Mode's last): MPU_STAR_BATTLE. It is fought by the first player of group 0,
+// whose bonusCoin it makes 3 to 0 by how soon the star was beaten, or -1. Won, it is ten coins, as any minigame.
+#define OVL_STARDUST 0x41
+#define OVL_MGRESULTGUY 0x72 // Game Guy's: the coins that come, or the hammer
+extern s32 omovl;
+static s32 sStarFor; // it is on: 1 from the menus, 2 from a board
+static void star_begins(s32 from) {
+    s32 i;
+    for (i = 0; i < 4; i++) {
+        GwPlayer[i].group = i != GwSystem.current_player_index;
+        GwPlayer[i].gameCoin = GwPlayer[i].bonusCoin = 0;
+    }
+    GwPlayer[GwSystem.current_player_index].bonusCoin = -1;
+    sStarFor = from;
+}
+static void star_over(void) {
+    s32 i, won = GwPlayer[GwSystem.current_player_index].bonusCoin >= 0;
+    if (sStarFor == 2) for (i = 0; i < 4; i++) GwPlayer[i].group = i;
+    sStarFor = 0;
+    mpu_lab_log(2, 6700, won);
+    if (tour_on()) return; // (tour_won asks for itself)
+    GwPlayer[GwSystem.current_player_index].bonusCoin = 0;
+    GwPlayer[GwSystem.current_player_index].gameCoin = won ? 10 : 0;
+}
 // Free Play has no results screen (asked for): MP3's own instructions put it in the place a minigame returns to.
+// Nor has the speedrun Game Guy's.
 RECOMP_PATCH s32 omOvlReturnEx(s16 level) {
+    if (sStarFor != 0 && omovl == OVL_STARDUST) star_over();
     omovlhisidx -= level;
-    if (omovlhisidx > 0 && free_play() &&
-        (omovlhis[omovlhisidx].overlayID == OVL_MGRESULTBOARD || omovlhis[omovlhisidx].overlayID == OVL_MGRESULTBATTLE)) {
+    if (omovlhisidx > 0 && ((free_play() &&
+        (omovlhis[omovlhisidx].overlayID == OVL_MGRESULTBOARD || omovlhis[omovlhisidx].overlayID == OVL_MGRESULTBATTLE)) ||
+        (tour_alone() && omovlhis[omovlhisidx].overlayID == OVL_MGRESULTGUY))) {
         omovlhisidx--;
     }
     if (omovlhisidx < 0) {
@@ -279,7 +308,19 @@ RECOMP_PATCH s32 omOvlReturnEx(s16 level) {
 s32 mpu_ui_skip_rules(void); // the minigames' pages: Skip Instructions (in a match, the host's)
 static s32 lab_pilot(void) { // tests: a computer plays for the person too
     s32 lab[20];
-    return mpu_lab_get(lab) && lab[19];
+    return mpu_lab_get(lab) ? lab[19] : 0; // (2: nobody plays for them, and what is lost doesn't stop the run; 3: nor does it end early)
+}
+// A minigame of one player is whose turn it is on a board; from the menus theirs who picked it, else the first person's.
+static s32 sOneWho = -1, sDizzyCourse, sDizzyBoat; // (Dizzy Dinghies' three courses and three boats, from 0)
+static s32 is_puzzle_pro(s32 index) { return sMpuMinigames[index].game == 3 && sMpuMinigames[index].id == 72; }
+static s32 is_dizzy(s32 index) { return sMpuMinigames[index].game == 3 && sMpuMinigames[index].id == 71; }
+static s32 one_player(const MpuMinigame* mg) {
+    s32 i, who = sOneWho;
+    sOneWho = -1;
+    if (mg->type != 5 && mg->type != 6 && mg->type != 8) return 0;
+    if (who >= 0 && !sCpu[who]) return who;
+    for (i = 0; i < 4; i++) if (!sCpu[i]) return i;
+    return 0;
 }
 static s32 sGoalCoins; // Bash 'n' Cash in the speedrun: twenty to begin with, as on Minigame Island
 static void play(s32 index) {
@@ -293,14 +334,14 @@ static void play(s32 index) {
             GwPlayer[i].pad = i;
             GwPlayer[i].group = group_of(mg->type, i);
             GwPlayer[i].cpu_difficulty = sLevel[i];
-            GwPlayer[i].stat = sCpu[i] || lab_pilot() ? (GwPlayer[i].stat | PLAYER_IS_CPU) : (GwPlayer[i].stat & ~PLAYER_IS_CPU);
+            GwPlayer[i].stat = sCpu[i] || lab_pilot() == 1 ? (GwPlayer[i].stat | PLAYER_IS_CPU) : (GwPlayer[i].stat & ~PLAYER_IS_CPU);
             GwPlayer[i].gameCoin = GwPlayer[i].bonusCoin = GwPlayer[i].checkCoin = 0;
             GwPlayer[i].coin = sGoalCoins ? sGoalCoins : MPU_START_COINS;
         }
         sGoalCoins = 0;
         sPlaying = index;
         sMiniType = mg->type;
-        GwSystem.current_player_index = 0;
+        GwSystem.current_player_index = one_player(mg);
         _ClearFlag(0xC);
         sVmFor = 0;
         mpu_vm_lone(0);
@@ -361,7 +402,7 @@ static void play(s32 index) {
         GwPlayer[i].pad = i;
         GwPlayer[i].group = group_of(mg->type, i);
         GwPlayer[i].cpu_difficulty = sLevel[i];
-        GwPlayer[i].stat = sCpu[i] || lab_pilot() ? (GwPlayer[i].stat | PLAYER_IS_CPU) : (GwPlayer[i].stat & ~PLAYER_IS_CPU);
+        GwPlayer[i].stat = sCpu[i] || lab_pilot() == 1 ? (GwPlayer[i].stat | PLAYER_IS_CPU) : (GwPlayer[i].stat & ~PLAYER_IS_CPU);
         GwPlayer[i].gameCoin = GwPlayer[i].bonusCoin = 0;
         GwPlayer[i].coin = MPU_START_COINS; // coins to lose or bet (Bash 'n' Cash, battles); the result is the change
         GwPlayer[i].checkCoin = 0;
@@ -377,10 +418,20 @@ static void play(s32 index) {
     }
     sPlaying = index;
     GwSystem.minigame_index = mg->id;
-    GwSystem.current_player_index = 0;
+    GwSystem.current_player_index = one_player(mg);
+    if (tour_alone() && mg->type == 6 && !is_dizzy(index)) GwPlayer[GwSystem.current_player_index].gameCoin = 1; // (Game Guy's: a coin to play for)
+    if (index == MPU_STAR_BATTLE) star_begins(1);
+    {
+        s32 lab[20];
+        const s32 test = mpu_lab_get(lab) ? (u32)lab[17] >> 30 : 0;
+        *(u8*)0x800CE20A = is_puzzle_pro(index) ? 2 : !is_dizzy(index) ? 0 : test ? test : sDizzyCourse; // (its rules' page is the course's too)
+        *(s16*)0x800CB894 = !is_dizzy(index) ? 0 : test ? test : sDizzyBoat;
+        sDizzyCourse = sDizzyBoat = 0;
+    }
     _ClearFlag(0xC);
     GwSystem.show_minigame_explanations = skip;
-    omOvlCallEx(OVL_INST, 0, 0x192);
+    if (index == MPU_STAR_BATTLE) omOvlCallEx(OVL_STARDUST, 0, 0x14); // (it has no rules' page: that one would call itself for ever)
+    else omOvlCallEx(OVL_INST, 0, 0x192);
 }
 
 extern s32 mpu_board;                 // ultimate_boards.c: 1..6 plays that MP2 board in Chilly Waters' place, 7..14 MP1's
@@ -450,10 +501,10 @@ static void debug_spaces(void) {
     s32 lab[20];
     s32 i, new = 0;
     if (mpu_board != 0 || omovl < 0x48 || omovl > 0x4D || omovlevtno != 2 || !mpu_lab_get(lab)) return;
-    if (lab[16] != 8 && lab[16] != 10 && lab[16] != 5 && lab[16] != 6 && lab[16] != 7 && lab[16] != 9 && lab[16] != 12 && lab[16] != 15) return;
+    if (lab[16] != 3 && lab[16] != 8 && lab[16] != 10 && lab[16] != 5 && lab[16] != 6 && lab[16] != 7 && lab[16] != 9 && lab[16] != 12 && lab[16] != 15) return;
     for (i = 0; i < gTotalSpaces; i++) {
         if (MBMasuGet(i)->space_type != 1) continue;
-        if (lab[16] == 8 || lab[16] == 10) mpu_debug_mp1_space(i, lab[16]);
+        if (lab[16] == 8 || lab[16] == 10 || lab[16] == 3) mpu_debug_mp1_space(i, lab[16]);
         else MBMasuTypeSet(i, lab[16]);
         new = 1;
     }
@@ -486,7 +537,7 @@ void mpu_debug_frame(void) {
 static s32 sDuels;           // the Party page's option: whose duels every board's duel wheel has, 2 MP2's, 3 MP3's, else both
 static s32 sOnePGames;       // and whose minigames the 1P spaces of MP1's boards: 0 item spaces, 1 all, 2 MP2's, 3 MP3's
 
-extern s32 mpu_hidden_from, mpu_banks, mpu_duel_always, mpu_chaos; // (ultimate_boards.c; in the word above the wheel's)
+extern s32 mpu_hidden_from, mpu_banks, mpu_duel_always, mpu_chaos, mpu_reverse, mpu_early_lamps, mpu_boss; // (ultimate_boards.c; in the word above the wheel's)
 static s32 sWheelGame;       // the Party page's option: whose minigames the wheel (and battles) has, 0 every game's, 1..3, 4 the Custom list's
 static s32 sCustom[6];       // the Custom list, a bit a minigame of ultimate_minigames.h
 static void recents_forget(void);
@@ -544,6 +595,9 @@ static void load_party(void) {
     mpu_banks = sSave.wheel >> 10 & 3;
     mpu_duel_always = sSave.wheel >> 12 & 1;
     mpu_chaos = sSave.wheel >> 13 & 3;
+    mpu_reverse = sSave.wheel >> 15 & 3;
+    mpu_early_lamps = sSave.wheel >> 17 & 1;
+    mpu_boss = sSave.wheel >> 18 & 1;
     for (i = 0; i < 6; i++) sCustom[i] = sSave.custom[i];
     recents_forget();
     mpu_mushrooms_set(sSave.mushrooms);
@@ -599,7 +653,7 @@ RECOMP_PATCH void func_800500E0_main(s32 all) {
         sSave.version = 1;
         sSave.board = sBoardChosen;
         sSave.duels = sDuels;
-        sSave.wheel = sWheelGame | mpu_hidden_from << 8 | mpu_banks << 10 | mpu_duel_always << 12 | mpu_chaos << 13;
+        sSave.wheel = sWheelGame | mpu_hidden_from << 8 | mpu_banks << 10 | mpu_duel_always << 12 | mpu_chaos << 13 | mpu_reverse << 15 | mpu_early_lamps << 17 | mpu_boss << 18;
         for (i = 0; i < 6; i++) sSave.custom[i] = sCustom[i];
         sSave.mushrooms = mpu_mushrooms_word;
         sSave.one_p = sOnePGames;
@@ -634,7 +688,7 @@ static void start_duel_mode(s32 map, const s32* p) {
     sBoardChosen = 0;
     sDuels = 3; // (its minigames are its own)
     sWheelGame = 3;
-    mpu_hidden_from = mpu_banks = mpu_duel_always = mpu_chaos = 0;
+    mpu_hidden_from = mpu_banks = mpu_duel_always = mpu_chaos = mpu_reverse = mpu_early_lamps = mpu_boss = 0;
     recents_forget();
     mpu_mushrooms_set(0);
     sOnePGames = 0;
@@ -684,6 +738,9 @@ static void start_party(void) {
     mpu_banks = p[16] >> 10 & 3;
     mpu_duel_always = p[16] >> 12 & 1;
     mpu_chaos = p[16] >> 13 & 3;
+    mpu_reverse = p[16] >> 15 & 3;
+    mpu_early_lamps = p[16] >> 17 & 1;
+    mpu_boss = p[16] >> 18 & 1;
     for (i = 0; i < 6; i++) sCustom[i] = p[29 + i];
     recents_forget();
     mpu_mushrooms_set(p[17]);
@@ -736,12 +793,55 @@ static void start_party(void) {
 #include "ultimate_tour.h"
 static s32 tour_on(void) { return sTour.state != TOUR_OFF; }
 static s32 tour_half(void) { return sTour.half; }
+static s32 tour_alone(void) { return tour_on() && sTour.mode == 5; }
 static s32 free_play(void) { return sPlaying >= 0; } // (a tournament and Play All too: no results of MP3's)
 
 void mpu_menu_music(void);
 void HuAudSeqFadeOut(s16 speed);
+void mpu_vm_challenge(s32 which);
+void mpu_vm_next_clear(void);
+void mpu_vm_long_rules(s32 on);
+// Challenges: Mario's Puzzle Party Pro (`which` 0), Driver's Ed's five courses (1 to 5) or MP2's Hot Rope Jump (6) for the party's first player; Free Play's players are as they were afterwards.
+void mpu_speedrun_computers(s32* chr, const s32* cpu);
+static s32 sWereChr[4], sWereCpu[4], sWereLevel[4], sWere;
+static void start_challenge(s32 which) {
+    s32 p[35], i, index = -1;
+    for (i = 0; i < MPU_MINIGAME_COUNT; i++) {
+        const MpuMinigame* m = &sMpuMinigames[i];
+        if (which == 0 ? is_puzzle_pro(i) : which == 6 ? m->game == 2 && m->id == 38 : m->game == 2 && m->id == 57) index = i;
+    }
+    if (index < 0) return;
+    mpu_ui_party(p);
+    for (i = 0; i < 4; i++) {
+        sWereChr[i] = sChr[i];
+        sWereCpu[i] = sCpu[i];
+        sWereLevel[i] = sLevel[i];
+        sCpu[i] = i > 0;
+        sLevel[i] = 1; // (Normal, and nothing of it is shown)
+    }
+    sWere = 1;
+    sChr[0] = p[2];
+    mpu_speedrun_computers(sChr, sCpu);
+    mpu_board = 0;
+    if (which >= 1 && which <= 5) mpu_vm_drivers_course(which - 1, 0);
+    if (which == 6) mpu_vm_long_rules(1);
+    mpu_vm_challenge(which == 0 ? 0 : which == 6 ? 2 : 1);
+    play(index);
+}
 static void main_frame(void) {
+    if (sWere) {
+        s32 i;
+        for (i = 0; i < 4; i++) {
+            sChr[i] = sWereChr[i];
+            sCpu[i] = sWereCpu[i];
+            sLevel[i] = sWereLevel[i];
+        }
+        sWere = 0;
+    }
     if (!sUiOpen) {
+        // What a speedrun, a challenge or Free Play left for a next minigame that didn't come (MP3's take none of it) is no board's.
+        mpu_vm_next_clear();
+        sGoalCoins = sDizzyCourse = sDizzyBoat = 0;
         mpu_ui_open(3); // the title screen
         sUiOpen = 1;
         return;
@@ -765,6 +865,8 @@ static void main_frame(void) {
             load_party();
         } else if (a == 6000) {
             start_tour();
+        } else if (a >= 7000 && a <= 7006) {
+            start_challenge(a - 7000);
         }
         // else (closed): the title again next frame
     }
@@ -798,10 +900,10 @@ static void menu_frame(omObjData* obj) {
                 }
                 return;
             }
-            for (i = 0; i < MPU_MINIGAME_COUNT; i++) {
+            for (i = 0; i <= MPU_STAR_BATTLE; i++) {
                 if (sMpuMinigames[i].game == lab[0] && sMpuMinigames[i].id == lab[1]) break;
             }
-            if (i < MPU_MINIGAME_COUNT) {
+            if (i <= MPU_STAR_BATTLE) {
                 mpu_lab_log(0, lab[0], lab[1]);
                 play(i);
                 return;
@@ -810,7 +912,8 @@ static void menu_frame(omObjData* obj) {
         }
     }
     if (tour_on()) {
-        mpu_menu_music();
+        // (the speedrun goes on to its next minigame this very frame: the menu's song would only begin and fade again)
+        if (!(sTour.mode == 5 && sTour.state == TOUR_PICK)) mpu_menu_music();
         tour_frame();
         return;
     }
@@ -845,7 +948,13 @@ static void menu_frame(omObjData* obj) {
             sCpu[i] = io[4 + i] & 1;
             sLevel[i] = io[4 + i] >> 4;
         }
-        if (a >= 1000 && a - 1000 < MPU_MINIGAME_COUNT) {
+        if (a >= 1000) { // (Dizzy Dinghies' course and boat with it)
+            sDizzyCourse = (a >> 12) & 3;
+            sDizzyBoat = (a >> 14) & 3;
+            mpu_vm_drivers_course((a >> 12) & 7, 0); // (or Driver's Ed's course)
+            a &= 0xFFF;
+        }
+        if (a >= 1000 && a - 1000 <= MPU_STAR_BATTLE) {
             play(a - 1000);
         } else {
             sScreen = 0;
@@ -922,6 +1031,9 @@ void mpu_boards_reset(void);
 // ... from outside the scene (the frame's start): what the scene itself puts away before it leaves is put away here. The
 // text windows are the main program's: still marked open, the next board would close them in memory long gone.
 void mpu_reset_now(void) {
+    // Mario's Puzzle Party: a player's process that ends has him out of it (func_8010A958_marios_puzzle_party), which needs the
+    // scene that is going; not with its own mark that the minigame is being left.
+    if (omovl == 0x1F) *(s32*)0x801160E8 = 1;
     mpu_vm_reset();
     mpu_boards_reset();
     mpu_reset_to_title();
@@ -1054,7 +1166,8 @@ static s32 helper_group(s32 type, s32 player) {
 #define SOURCE_CUSTOM 4
 #define WHEEL_ALL 6 // a Mini-Game space's wheel, after MP3's categories (0 4P, 1 1v3, 2 2v2, 3 item, 4 battle, 5 duel)
 static s32 sSlotPick[5] = { -1, -1, -1, -1, -1 };
-static u8 sDrawn[MPU_MINIGAME_COUNT];
+static u8 sDrawn[MPU_MINIGAME_COUNT + 1];
+s32 mpu_boss; // Board Changes: the battle against the Millennium Star on item and Mini-Game spaces' wheels (in the wheel's word)
 static s32 sDrawnCount;
 static u8 sRecent[WHEEL_ALL + 1][8]; // list indices + 1, the newest first
 
@@ -1075,6 +1188,8 @@ static void recent_add(s32 kind, s32 i) {
 static s32 in_kind(s32 i, s32 kind, s32 source) {
     const MpuMinigame* m = &sMpuMinigames[i];
     s32 t = m->type;
+    if (i == MPU_STAR_BATTLE) return mpu_boss && (kind == 3 || (kind == WHEEL_ALL && (source == 0 || source == SOURCE_CUSTOM))); // (with the other 1-player ones)
+    if (is_puzzle_pro(i)) return 0; // (on no board)
     // MP1's Bumper Ball Mazes, which its own boards never play: with Board Changes' switch, or as a Custom list has them.
     if (t == 8 && m->game == 1 && (m->id == 28 || m->id == 37 || m->id == 54) && source != SOURCE_CUSTOM && !((u32)mpu_extras >> 31)) return 0;
     switch (kind) {
@@ -1106,10 +1221,10 @@ static void drawn_from(s32 kind, s32 source, const u8* mp3, s32 mp3_count) {
     s32 i, k, lab[20], test = 0;
     if (mpu_lab_get(lab)) test = lab[15]; // --ultimate-lab-board-game g: game g's alone, or the lab's own minigame
     sDrawnCount = 0;
-    for (i = 0; i < MPU_MINIGAME_COUNT; i++) {
+    for (i = 0; i <= MPU_STAR_BATTLE; i++) {
         if (!in_kind(i, kind, source)) continue;
-        if (test != 0 && test <= 3 && sMpuMinigames[i].game != test) continue;
-        if (sMpuMinigames[i].game == 3 && mp3 != NULL && kind != WHEEL_ALL) {
+        if (test != 0 && test <= 3 && sMpuMinigames[i].game != test) continue; if (test == 5 && i != MPU_STAR_BATTLE && (kind == 3 || kind == WHEEL_ALL)) continue;
+        if (sMpuMinigames[i].game == 3 && mp3 != NULL && kind != WHEEL_ALL && i != MPU_STAR_BATTLE) {
             for (k = 0; k < mp3_count && mp3[k] != sMpuMinigames[i].id; k++) {}
             if (k == mp3_count) continue;
         }
@@ -1189,6 +1304,11 @@ static void wheel_name(const char* src, char* name, s32 size) {
 extern s32 mpu_wheel_all;
 static s32 sNoPrize; // an item space's wheel stopped on a 1-player minigame of MP1's, which pays coins and has no item
 s32 mpu_roulette_fill(s32 category, s32 want, const u8* mp3, s32 mp3_count, s32* picks) {
+    s32 lab[20], i;
+    if (category == 3 && mpu_boss && mpu_lab_get(lab) && lab[15] == 5) { // tests: the boss on every row
+        for (i = 0; i < want; i++) picks[i] = MPU_STAR_BATTLE;
+        return want;
+    }
     return draw_kind(mpu_wheel_all && category == 3 ? WHEEL_ALL : category, want, mp3, mp3_count, picks);
 }
 // A pick's own number if it is MP3's, else 0, and its name. The spaces after it move the name, which stands in the row's
@@ -1199,7 +1319,7 @@ s32 mpu_roulette_mp3(s32 pick, char* name, s32 size) {
     for (k = 0; name[k]; k++) {}
     for (size = k + 6; k < size - 1; k++) name[k] = ' ';
     name[k] = 0;
-    return sMpuMinigames[pick].game == 3 && !mpu_wheel_all ? sMpuMinigames[pick].id : 0;
+    return sMpuMinigames[pick].game == 3 && !mpu_wheel_all && pick != MPU_STAR_BATTLE ? sMpuMinigames[pick].id : 0;
 }
 s32 mpu_roulette_game(s32 pick) { return sMpuMinigames[pick].game; } // the game a pick is from
 void mpu_roulette_chosen(s32 category, s32 slot) { // the wheel has stopped
@@ -1426,6 +1546,11 @@ static s32 board_foreign_minigame(s32* ovl, u16* stat) {
         D_800D1360.unk_20 = 0xA;
     }
     mg = &sMpuMinigames[i];
+    if (i == MPU_STAR_BATTLE) {
+        mpu_lab_log(0, 3, mg->id);
+        star_begins(2);
+        return 4;
+    }
     if (mg->game == 3) {
         // MP3's own drawn: that one, through the instructions as usual (MP3's board picks avoid repeats; this doesn't).
         GwSystem.minigame_index = mg->id;
@@ -1645,6 +1770,14 @@ RECOMP_PATCH s32 omOvlCallEx(s32 ovlID, s16 event, u16 stat) {
             ovlID = OVL_BOARD_FIRST;
             event = 5;
             stat = 0x192;
+        } else if (played == 4) { // the Millennium Star: no page of rules; MP3's results after it, as its instructions would leave them
+            history = &omovlhis[++omovlhisidx];
+            history->overlayID = OVL_MGRESULTBOARD;
+            history->event = 0;
+            history->stat = 0x12;
+            ovlID = OVL_STARDUST;
+            event = 0;
+            stat = 0x14;
         } else if (played == 2) {
             // An MP2 item minigame or duel played: back into the board as after MP3's (it gives the prize or the stakes).
             omOvlGotoEx(omovlhis[omovlhisidx].overlayID, omovlhis[omovlhisidx].event, omovlhis[omovlhisidx].stat);

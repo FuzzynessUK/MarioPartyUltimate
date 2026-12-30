@@ -229,17 +229,31 @@ static s16 sTheatre = -1; // Slot Machine's (vm_model_flags)
 static s32 sMiniRules; // it starts with its page of rules
 static s32 sDuelRules; // (MP2's duels have none: the Goomba tells them; not with the minigames' pages' Skip Instructions, rules -1)
 s32 mpu_vm_in_minigame(void) { return sMiniOn; }
-// Log Jam and Rockin' Raceway, MP2's Mushroom Brew and Rock, Paper, Mario take a press only if it is A, B or Z and nothing
+// Log Jam, The Beat Goes On and Rockin' Raceway, MP2's Saber Swipes, Mushroom Brew and Rock, Paper, Mario take a press only if it is A, B or Z and nothing
 // else in that frame. A button bound to two of the N64's (Z on the left shoulder, which is L too) was a wrong one there.
 u16 mpu_buttons_asked(void) {
-    const s32 exact = sMiniOn ? sMp2 && (sMini == 0x44 || sMini == 0x4A) : omovl == 0x13 || omovl == 0x2C;
+    const s32 exact = sMiniOn ? sMp2 && (sMiniGame == 201 || sMiniGame == 202 || sMiniGame == 205) : omovl == 0x13 || omovl == 0x20 || omovl == 0x2C;
     return exact ? 0xF000 : 0xFFFF; // (A, B, Z and START)
 }
 static s16 sMiniCoins[4], sMiniStars[4]; // what each has as it starts
+static s32 sTrackIn, sTrackInNext; // the speedrun: it must be driven in less than this many thirtieths of a second (0: its own minute)
+static s32 sTrack, sTrackNext; // which of the five courses of MP2's Driver's Ed, from 0: its next one only (Free Play)
+void mpu_vm_drivers_course(s32 track, s32 in) { sTrackNext = track; sTrackInNext = in; }
 static s32 sLongRules, sLongNext; // the speedrun's, for the next one only
+// Challenges' Driver's Ed (1) and Hot Rope Jump (2), for the next one only; what they came to is told (ultimate_challenge.inl).
+static s32 sChallenge, sChallengeNext;
+void mpu_vm_challenge(s32 which) { sChallengeNext = which; }
+void mpu_vm_next_clear(void) { sLongNext = sChallengeNext = sTrackNext = sTrackInNext = 0; }
+void mpu_challenge_told(s32 what, s32 value); // 0 the swings so far, 1 the last of them, 2 the drive in thirtieths of a second (-1: not finished)
 void mpu_vm_minigame(s32 game, s32 overlay, s32 id, s32 rules) {
     sLongRules = sLongNext;
     sLongNext = 0;
+    sChallenge = sChallengeNext;
+    sChallengeNext = 0;
+    sTrack = sTrackNext;
+    sTrackNext = 0;
+    sTrackIn = sTrackInNext;
+    sTrackInNext = 0;
     mpu_vm_guest(game);
     sMini = overlay;
     sMiniGame = id;
@@ -839,6 +853,8 @@ void vm_clear(s32 r, s32 g, s32 b) {
     func_8001F38C_main(r, g, b);
 }
 static const char* const sWideNames[2] = { "\x82\x76\x82\x60\x82\x6B\x82\x74\x82\x68\x82\x66\x82\x68", "\x82\x63\x82\x60\x82\x68\x82\x72\x82\x78" }; // WALUIGI and DAISY, in the wide letters MP1 has names in
+// The course a minigame of MP2's has, as its Mini-Game Coaster chooses it (its rules' page writes it too).
+#define MP2_COURSE 0x800FA656
 static void mini_open(void) {
     s32 k;
     sScene = sMini;
@@ -862,6 +878,7 @@ static void mini_open(void) {
     }
     VM8(0x800F8C61) = 2; // (the language: English)
     VM16(0x800F93C8) = sMiniGame;
+    if (sScene == 0x33) VM8(MP2_COURSE) = sTrack;
     VM16(0x800F9208) = D_800CC698_main; // (a battle's pot, which its page of rules tells)
     for (k = 0; k < 4; k++) VM16(0x800FD2C0 + k * 0x34 + 0xA) = VM16(0x800FD2C0 + k * 0x34 + 0xC) = 0;
     mini_places();
@@ -908,6 +925,103 @@ static void practice_run(u16 sprite, s32 frame) {
     }
 }
 static void band_watch(void);
+// Driver's Ed in the speedrun: as its shorter time is over without the finish crossed, its own minute is over too.
+static void drivers_watch(void) {
+    s32 lab[20];
+    if (!sMp2 || sScene != 0x33 || (sTrackIn == 0 && !sChallenge)) return;
+    if (VM8(0x80108680) == 2 && VM16(0x80108682) == 800 && mpu_lab_get(lab) && (lab[17] >> 29 & 1)) VM8(0x801086DB) = 1; // (tests: over the finish)
+    if (sTrackIn == 0) return;
+    if (VM8(0x80108680) == 2 && VM8(0x801086DB) == 0 && VM16(0x80108682) >= sTrackIn && VM16(0x80108682) < 1800) VM16(0x80108682) = 1800;
+}
+// Hot Rope Jump in Challenges: MP2's own as on the Coaster (whoever else is out of it, it goes on until the first player is), on to
+// a thousand swings. Its speeds come of a list, after so many swings the next (count, kind, the camera's, speed): here the list is one
+// line that stays, whose speed is another one after every five, ten or fifteen swings, both by dice alone. All are between the game's own
+// slowest and fastest. The flames, small and blue at first, grow big and orange with the first change as there, and shrink and grow
+// again with each one after it (the list's third word: 0 small, 1 big; what they touch goes by it). Its counter stops at 255 and its number has two figures: we count on, and the number is hidden and shown by us out of the
+// same figures, with MP1's stroke (its own Hot Rope Jump's) before the 1000.
+#define ROPE_SWINGS 1000
+#define ROPE_GOAL VM32(0x8010C110)
+#define ROPE_STATE VM32(0x8010C114) // 3 it turns; 4 and up: it is over
+#define ROPE_COUNT VM32(0x8010C144)
+#define ROPE_LINE 0x8010C148 // the list's first line
+#define ROPE_RUNS 0x80111150 // what turns it, its function at 0x14
+#define ROPE_FIGURES 0x80111322
+static s32 sRopeSet, sRopeNext, sRopeSpeed, sRopeTold, sRopeAll, sRopeWas, sRopeBig;
+s16 func_8000B838_main(s32);
+void func_8000BD50_main(u16 sprite, s16 figure);
+static s32 sRopeStroke;
+static u16 sRopeFigures[9]; // the number's four from its last, the stroke, 1000
+s32 mpu_mp1_bg_present(void);
+void func_8000BF00_main(u16 sprite, f32 turned);
+void func_8000BB54_main(u16 sprite);
+void func_8000BB94_main(u16 sprite);
+static void rope_figure(s32 k, s32 figure) { // (-1: none)
+    if (figure < 0) { func_8000BB94_main(sRopeFigures[k]); return; }
+    func_8000BB54_main(sRopeFigures[k]);
+    func_8000BD50_main(sRopeFigures[k], figure);
+}
+static void rope_number(void) {
+    s32 k, n = sRopeAll;
+    for (k = 0; k < 4; k++, n /= 10) rope_figure(k, k > 0 && n == 0 ? -1 : n % 10);
+    rope_figure(4, sRopeStroke); // (a figure chosen before the first picture is lost)
+    for (k = 5; k < 9; k++) rope_figure(k, k == 5);
+}
+static void rope_figures(void) {
+    s32 k;
+    const s32 stroke = mpu_mp1_bg_present();
+    const s16 figures = vm_anim_file(0x38);
+    for (k = 0; k < 9; k++) {
+        sRopeFigures[k] = InitEspriteSlot(k == 4 && stroke ? func_8000B838_main(0x420009 + MP1_FILES) : figures, 0, 1);
+        func_8000BBFC_main(sRopeFigures[k], 0x100);
+        func_8000BCC8_main(sRopeFigures[k], 1);
+        func_8000BBD4_main(sRopeFigures[k], k < 4 ? 222 - k * 14 : 236 + (k - 4) * 14, 24);
+    }
+    sRopeStroke = stroke ? 0 : 1; // (a 1 lying over, without MP1's)
+    if (!stroke) func_8000BF00_main(sRopeFigures[4], 30.0f);
+    rope_number();
+}
+static void rope_watch(void) {
+    static const f32 speeds[8] = { 0.48f, 0.6f, 0.75f, 0.9f, 1.05f, 1.25f, 1.45f, 1.7f };
+    s32 lab[20], k, way, test;
+    if (!sMp2 || sScene != 0x0C || sChallenge != 2) { sRopeSet = 0; return; }
+    test = mpu_lab_get(lab) ? lab[17] : 0;
+    if (!sRopeSet) {
+        if (ROPE_GOAL != 50 || (k = VM32(ROPE_RUNS)) >= 0 || *(u16*)(k + 0x16) != 0x3620) return; // (80103620, as the window has it)
+        sRopeSet = 1;
+        ROPE_GOAL = 30000;
+        for (k = 0; k < 2; k++) mpu_vm_call(0x80082418, VM16(ROPE_FIGURES), k, 0x8000); // (not drawn)
+        VM32(ROPE_LINE) = -1;
+        sRopeNext = 5; // (as there)
+        sRopeSpeed = 1;
+        sRopeTold = sRopeAll = sRopeWas = sRopeBig = 0;
+        if (test >> 28 & 1) { // (tests: its last ones)
+            sRopeAll = ROPE_SWINGS - 14;
+            sRopeNext = sRopeAll + 5;
+            sRopeWas = ROPE_COUNT = 193;
+        }
+        rope_figures();
+    }
+    if (test >> 29 & 1) for (k = 0; k < 4; k++) if ((way = VM32(0x800FFFD8 + k * 4)) < 0 && (way = *(s32*)(way + 0x4C)) < 0) *(s16*)(way + 0xC) = 30000; // (tests: four computers that jump in time for ever)
+    if (ROPE_STATE == 3) {
+        if (ROPE_COUNT > sRopeWas) sRopeAll += ROPE_COUNT - sRopeWas;
+        if (ROPE_COUNT >= 200) ROPE_COUNT = 100;
+        sRopeWas = ROPE_COUNT;
+        if (sRopeAll >= ROPE_SWINGS) ROPE_GOAL = 0; // (as this swing is over it is won)
+        if (sRopeAll >= sRopeNext) {
+            sRopeNext = sRopeAll + 5 + rand8() % 3 * 5;
+            do way = rand8() % 8; while (way == sRopeSpeed);
+            sRopeSpeed = way;
+            sRopeBig ^= 1;
+            mpu_vm_log(97, sRopeAll, way * 10 + sRopeBig);
+        }
+        VM32(ROPE_LINE + 8) = sRopeBig ? 0x3F800000 : 0;
+        VM32(ROPE_LINE + 12) = *(const s32*)&speeds[sRopeSpeed];
+    } else if (ROPE_STATE > 3 && !sRopeTold) {
+        sRopeTold = 1;
+        mpu_challenge_told(1, sRopeAll);
+    }
+    rope_number();
+}
 static s32 sWrong[4], sWrongWas[4];
 // Yoshi's Tongue Meeting goes dark the moment its last words are gone (its state, 4 of 5): it stays a while longer first, for
 // the two who met to be looked at. In a state that is none of its own, meanwhile.
@@ -986,6 +1100,8 @@ static void mini_messages(void) {
         own_sprites();
         if (practice) practice_run(label, frame);
         band_watch();
+        drivers_watch();
+        rope_watch();
         tongue_end();
         tongue_ground();
         if (!sMp2) effects_turn(); // (its effects' player, once a picture as there)
@@ -1024,7 +1140,7 @@ static void goal_over(void) {
             case 7: *got = VM16(0x80103D9E) == 1; break;     // Same Game: the chest (ten coins; the one by itself is one)
             case 14: *got = VM16(0x800FD592 + k * 2); break; // Crazy Cutter: the points
             case 15: *got = VM16(0x800FCA02 + k * 2); break; // Face Lift: the points
-            case 18: *got = VM8(0x800FD2F7) == 1; break;     // Bowl Over: all three are down
+            case 18: *got = VM8(0x800FD88E) == 1 && VM8(0x800FD88E + 0xA4) == 1 && VM8(0x800FD88E + 2 * 0xA4) == 1; break; // Bowl Over: all three players are down (its own word for it, 0x800FD2F7, wants the three pins behind them too)
             case 39: *got = sWrong[k]; break;                // Mario Bandstand: the mistakes
             case 47: *got = VM32(0x800FE4C8); break; // Hot Rope Jump: the jumps
         }
@@ -1039,12 +1155,13 @@ s32 mpu_alone_won;
 static void alone_over(void) {
     s32 k, won = 0;
     if (sMp2) {
-        mpu_alone_won = sMiniGame == 57 && (VM16(0x801086DA) & 0xFF) == 2 && VM16(0x80108682) < 0x709;
+        mpu_alone_won = sMiniGame == 57 && (VM16(0x801086DA) & 0xFF) == 2 && VM16(0x80108682) < (sTrackIn ? sTrackIn : 0x709);
     } else {
         for (k = 0; k < 4; k++) if (VM16(MP1_PLAYER(k) + 0xA) > won) won = VM16(MP1_PLAYER(k) + 0xA);
         if (sMiniGame == 7) mpu_alone_won = VM16(0x80103D9E) == 1; // (Same Game: the chest)
         else mpu_alone_won = won >= (sMiniGame == 3 || sMiniGame == 16 ? 1 : 10) && (sMiniGame != 26 || (u32)VM32(0x800FA93C) < 0xFFFE);
     }
+    if (sChallenge == 1) mpu_challenge_told(2, mpu_alone_won ? VM16(0x80108682) : -1);
     mpu_vm_log(34, mpu_alone_won, sMp2 ? (VM16(0x801086DA) & 0xFF) * 10000 + VM16(0x80108682) : won);
 }
 static void mini_over(s32 overlay) {
@@ -1656,6 +1773,7 @@ void vm_goto(s32 overlay, s16 event, u16 stat) {
         if (sScene == 0x6F && overlay == 0x25 && (sMiniGame == 7 || sMiniGame == 9)) overlay = sMiniGame - 1; // (their pages, copies of Slot Car Derby's, go on to it)
         sScene = overlay;
         sSceneEvent = event;
+        if (sMp2 && overlay == 0x33) VM8(MP2_COURSE) = sTrack;
         omOvlGotoEx(omovl, SCENE_EVENT, 0x192);
         return;
     }
@@ -1882,6 +2000,11 @@ static void spaces(void) {
     }
     VM32(0x800D8108) = sBase + 0x300000;
 }
+// MP1's flag for the last five turns, which its own turns would set: Koopa Troopa gives 20 coins at the start then, not 10.
+static void last_five_told(void) {
+    const s32 left = GwSystem.total_turns - GwSystem.current_turn + 1;
+    mpu_vm_call(left >= 1 && left <= 5 ? 0x800597DC : 0x8005982C, 0x42, 0, 0);
+}
 
 // The board is set up (ultimate_boards.c MB1_Create): its overlay's own setup makes its scenery and gives its events, and
 // starts the turn (MBStart). 0 when there is none.
@@ -1925,10 +2048,7 @@ s32 mpu_vm_board(s32 event) {
         mpu_load_board_made();
     }
     mpu_event_test_word(0); // (tests: who stands on Rainbow's tower)
-    { // (its flag for the last five turns, which its own turns would set: Koopa Troopa gives 20 coins at the start, not 10)
-        const s32 left = GwSystem.total_turns - GwSystem.current_turn + 1;
-        mpu_vm_call(left >= 1 && left <= 5 ? 0x800597DC : 0x8005982C, 0x42, 0, 0);
-    }
+    last_five_told();
     if (GWBoardFlagCheck(4)) mpu_vm_call(0x800597DC, 0x44, 0, 0); // (each star place has had it: no "first Star" again)
     {
         s32 entry = mpu_vm_overlay(0x36 + mpu_board - 7);
@@ -2006,6 +2126,7 @@ static void boo_sent_away(const BooThefts* t) {
 #define BIG_BOO_COINS 0x80113100 // (and "I have brought 0 Coins!!! Be grateful to me!")
 static u32 sBigGoesOn, sBigAt;
 void mpu_theft_for(s32 frames); // netplay.c
+void mpu_robbed_for(s32 pad, s32 frames);
 s32 vm_boo_coins(s32 victim) {
     const BooThefts* t = &sBooThefts[(mpu_board - 1) % 6];
     if (sBigGoesOn != 0 && mpu_board == 3 && (u32)VM32(sBigAt) == JAL(t->coins)) {
@@ -2025,8 +2146,10 @@ s32 vm_boo_coins(s32 victim) {
     if (!repels(victim)) {
         s32 took;
         mpu_theft_for(600);
+        mpu_robbed_for(GwPlayer[victim & 3].pad, 900);
         took = mpu_vm_call(t->coins | 1, victim, 0, 0);
         mpu_theft_for(0);
+        mpu_robbed_for(0, 0);
         return took;
     }
     MB1Ev_TeresaSteal(victim);
@@ -2089,6 +2212,7 @@ static void coins_back(void) {
 s32 vm_boo_coins_all(u8* took) {
     const s32 cur = GwSystem.current_player_index;
     s32 k, kept = 0, left = 0;
+    mpu_robbed_for(4, 900);
     for (k = 0; k < 4; k++) {
         took[k] = 0;
         if (k == cur || GwPlayer[k].coin == 0) continue;
@@ -2101,6 +2225,7 @@ s32 vm_boo_coins_all(u8* took) {
         HuPrcSleep(20);
     }
     if (!left) {
+        mpu_robbed_for(0, 0);
         if (kept) big_boo_empty(BIG_BOO_COINS);
         return 0;
     }
@@ -2114,6 +2239,7 @@ s32 vm_boo_coins_all(u8* took) {
     mpu_theft_for(600);
     k = mpu_vm_call(0x8010A9B0 | 1, (s32)took, 0, 0);
     mpu_theft_for(0);
+    mpu_robbed_for(0, 0);
     return k;
 }
 
@@ -2147,7 +2273,13 @@ static s16 repel_picture(s32 id) {
 s32 vm_boo_takes(s32 star, s32 victim) { // (its 0x800F7B54: he is off, takes it, and gives it)
     s16 bottle, charm, group;
     s32 i, k;
-    if (!repels(victim)) return mpu_vm_call(0x800F7B54 | 1, star, victim, 0);
+    if (!repels(victim)) {
+        s32 got;
+        if (!star) mpu_robbed_for(GwPlayer[victim & 3].pad, 900); // (he may press against it)
+        got = mpu_vm_call(0x800F7B54 | 1, star, victim, 0);
+        mpu_robbed_for(0, 0);
+        return got;
+    }
     GwPlayer[victim].itemNo[MBItemFind(victim, REPELLANT)] = -1;
     MBItemRemoveEmpty(victim);
     bottle = repel_picture(0x21002C);
@@ -2208,6 +2340,7 @@ s32 mpu_vm_event(s16 space, s16 act, s32 run) {
     if ((act == 2 || act == 4) && sEventSpace >= 0) space = sEventSpace;
     if (run) sEventSpace = act == 1 || act == 3 ? space : -1;
     if (sMp2 && run) mp2_before();
+    if (!sMp2 && run && act == 1) last_five_told(); // (the board may not have been made anew since the turns became the last five)
     sInEvent = run && !sMp2;
     for (t = 0; t < sTableCount; t++) {
         s16* row = (s16*)sTables[t];
@@ -2257,12 +2390,16 @@ void vm_nothing(void) {
 void mpu_vm_long_rules(s32 on) {
     sLongNext = on;
 }
+// ... and there a minigame is over as soon as the person is out of it, whoever else is still in (ultimate_goals.h's list).
+static s32 ends_early(void) {
+    return (sLongRules & 2) && sScene != 0x6F && sScene != 0x5F && sScene != 0x60; // (not their pages of rules)
+}
 s32 vm_flag1(s32 n) {
-    if (n == 0x2B && sMiniOn && sLongRules && sMiniGame == 47) return 1;
+    if (n == 0x2B && sMiniOn && sLongRules && (sMiniGame == 47 || ends_early())) return 1;
     return VM8(0x800ED148 + n / 8) & (1 << (n & 7));
 }
 s32 vm_flag2(s32 n) {
-    if (n == 0xC && sMiniOn && sLongRules && sMiniGame == 38) return 1;
+    if (n == 0xC && sMiniOn && sLongRules && (sMiniGame == 38 || ends_early())) return 1;
     return VM8(0x800F8CD8 + n / 8) & (1 << (n & 7));
 }
 // A board's song goes down before a scene's fanfare and comes up again after it (0x800500A4 and 0x80050160: in fifteen frames
@@ -2577,7 +2714,9 @@ Object* vm_model_create(u8 model, u32* motions) {
     static u32 list[24];
     s32* t = (s32*)(sBase + ((sMp2 ? 0x800CB160 : 0x800C4350) & 0x7FFFFF) + model * 16);
     u32 i;
-    if (model < 6) { // one of its characters: MP3's of the player who has it (Waluigi goes by Luigi, Daisy by Peach)
+    // Rock, Paper, Mario's three out of the pipes are the game's own, whoever plays and whatever they wear.
+    const s32 plain = sMp2 && sMiniOn && sMiniGame == 205 && model < 6;
+    if (model < 6 && !plain) { // one of its characters: MP3's of the player who has it (Waluigi goes by Luigi, Daisy by Peach)
         s32 k;
         for (k = -1; k < 4; k++) {
             s32 chr = GwPlayer[k < 0 ? GwSystem.current_player_index & 3 : k].chr;
@@ -2597,7 +2736,7 @@ Object* vm_model_create(u8 model, u32* motions) {
         }
         return MBModelCreate(D_8010175C_shared_board[chr], D_80101734_shared_board[chr]);
     }
-    if (sMp2 && (t[0] & 0xFFFF) >= 0xD1 && (t[0] & 0xFFFF) <= 0xDD && ((t[0] >> 16) == 3 || (t[0] >> 16) == 7)) {
+    if (sMp2 && !plain && (t[0] & 0xFFFF) >= 0xD1 && (t[0] & 0xFFFF) <= 0xDD && ((t[0] >> 16) == 3 || (t[0] >> 16) == 7)) {
         // MP2's Luigi or Peach in some costume: theirs who play as Waluigi or Daisy too
         s32 chr = new_player((t[0] >> 16) == 7);
         if (chr >= 6 && motions == NULL) return MBModelCreate(D_8010175C_shared_board[chr], D_80101734_shared_board[chr]);
@@ -2618,7 +2757,7 @@ Object* vm_model_create(u8 model, u32* motions) {
         // (the cards by Peach's seeds and the heads in Wario's cannons, one for each of MP1's characters: Waluigi's and Daisy's are made)
         const s32 card = !sMp2 && model >= 0x1D && model <= 0x22 ? twin(model - 0x1D) : !sMp2 && model >= 0x45 && model <= 0x4A ? twin(model - 0x45) : 0;
         Object* o;
-        mpu_vm_loading(!sMp2 && t[0] == 0x000A00CD ? 2 : 0); // (the star on the bow of Luigi's ship: MP1 lights it cream)
+        mpu_vm_loading(plain ? 3 : !sMp2 && t[0] == 0x000A00CD ? 2 : 0); // (the star on the bow of Luigi's ship: MP1 lights it cream)
         o = MBModelFileCreate(card > 5 ? theirs(t[0], card) : file(t[0]), file(t[1]), *(f32*)&t[2], *(f32*)&t[3], list[0] ? list : NULL);
         mpu_vm_loading(0);
         if (o != NULL) o->unk8 = model;
@@ -3180,6 +3319,8 @@ void vm_sprite_scale(s16 group, s16 member, f32 x, f32 y) {
 }
 
 void func_800EBDAC_shared_board(void);
+s32 mpu_eruption_chaos(void); // ultimate_boards.c
+extern s32 mpu_chaos;
 void vm_types_in_chain(u16 link, u16 from, u16 to) {
     s32 i;
     for (i = 0; i < MBMasuLinkNumGet(link); i++) {
@@ -3187,8 +3328,9 @@ void vm_types_in_chain(u16 link, u16 from, u16 to) {
         u8* type = (u8*)(sBase + 0x300000 + space * 32 + 1);
         if (space < 0 || space >= 256 || *type != from) continue;
         *type = to;
-        if (MBMasuGet(space)->space_type == from) MBMasuTypeSet(space, to);
+        if (!mpu_chaos && MBMasuGet(space)->space_type == from) MBMasuTypeSet(space, to);
     }
+    if (mpu_eruption_chaos()) return;
     func_800EBDAC_shared_board(); // (the spaces drawn, by their colours)
 }
 
@@ -3774,9 +3916,20 @@ void mpu_vm_word1_set(s32 n, s32 v) { // (Mario Party's boards')
     VM16(0x800ED154 + n * 2) = v;
 }
 
-// Bowser Land's red arrows, each where its word has it (tests).
+// Bowser Land's red arrows, each where its word has it, and on its way from one way to another.
 f32 sindf(f32);
 f32 cosdf(f32);
+void mpu_vm_arrow_between(s32 k, s32 from, s32 to, f32 t) {
+    f32* arrow = (f32*)VM32(0x80114A74 + k * 4);
+    const f32* ways = (f32*)(sBase + (0x80112E54 & 0x7FFFFF) + k * 12);
+    f32 by = ways[to] - ways[from], a;
+    if (arrow == NULL) return;
+    if (by > 180.0f) by -= 360.0f;
+    if (by < -180.0f) by += 360.0f;
+    a = ways[from] + by * t;
+    arrow[6] = sindf(a);
+    arrow[8] = cosdf(a);
+}
 void mpu_vm_arrow(s32 k, s32 way) {
     f32* arrow = (f32*)VM32(0x80114A74 + k * 4);
     f32 a = *(f32*)(sBase + (0x80112E54 & 0x7FFFFF) + k * 12 + way * 4);

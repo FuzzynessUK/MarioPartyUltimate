@@ -28,6 +28,7 @@ s32 recomp_bg_zoom_2d(void);
 void recomp_hud_scene_zoom(f32 widest);
 void recomp_hud_scene_centre(s32 line);
 void recomp_hud_scene_pattern(s32 width);
+void recomp_hud_scene_sides(s32 mirror, s32 floor_top, const void* floor_rows, void* floor_lists);
 void recomp_hud_scene_pieces(s32 on);
 void recomp_hud_picture_sides(s32 sides);
 
@@ -737,8 +738,6 @@ typedef struct {
 //   base. The star behind the wheel, a picture the game draws through a viewport of its own that grows as it zooms
 //   out (mp_hud_view_picture_start), is zoomed with the scene: left as RT64 draws it, a 32:9 window stretched it into a
 //   ring three times as wide as it is high.
-// - 0x42, Game Guy's Roulette, 1.78: the curtain's top and the roulette table's front.
-// - 0x43, Game Guy's Lucky 7, 1.78: the curtain's top and the checkered floor's front.
 // - 0x45, Game Guy's Sweet Surprise, 1.78: the curtain's top and the stage's front edge with its lights.
 // - 0x4F, a board's results on the star stage, 1.78, while its curtain and cannon play: the star over the cannon's
 //   top point at its highest. The curtain and the spotlight, 2D, are drawn on to the cap's sides, not zoomed, and the
@@ -769,7 +768,7 @@ static const ShortScene zoomed_scenes[] = {
     { 0x05, 1.78f }, { 0x07, 1.5f },  { 0x08, 1.78f }, { 0x09, 1.78f }, { 0x0B, 1.55f },
     { 0x0F, 1.78f }, { 0x11, 1.55f }, { 0x12, 1.78f }, { 0x13, 1.78f }, { 0x14, 1.78f }, { 0x16, 1.78f },
     { 0x1D, 1.45f }, { 0x1E, 1.55f }, { 0x25, 1.78f }, { 0x27, 1.55f }, { 0x2A, 1.78f }, { 0x2B, 1.55f },
-    { 0x31, 1.55f }, { 0x38, 1.62f }, { 0x39, 1.78f }, { 0x3B, 1.78f }, { 0x42, 1.78f }, { 0x43, 1.78f },
+    { 0x31, 1.55f }, { 0x38, 1.62f }, { 0x39, 1.78f }, { 0x3B, 1.78f },
     { 0x45, 1.78f }, { 0x4F, 1.78f }, { 0x62, 1.78f }, { 0x6B, 2.2f },  { 0x6C, 2.2f },  { 0x6D, 2.2f },
     { 0x6E, 2.2f },  { 0x6F, 2.2f },  { 0x7A, 2.0f },
 };
@@ -814,12 +813,18 @@ static const SceneCentre zoom_centres[] = {
 //   hide it as at 4:3. Zoomed 1.78 times about line 180 it lost the rock's top over the hiding places and the
 //   curtains above it (#462); left to fill the window, its picture was stretched 2.67 times as wide at 32:9, the
 //   forest past the curtains with the black above it, which 4:3 keeps behind the drape.
+// - 0x42 and 0x43, Game Guy's Roulette and Lucky 7, 160, mirrored: their picture is a stage alike on both sides, which goes
+//   on past each side as in a mirror, without a seam: Lucky 7's row of mushroom lamps and its floor, the Roulette's
+//   curtain. Zoomed 1.78 times they lost their top and the front (the Roulette's table, Lucky 7's numbers), and copies of
+//   a narrower strip cut the lamps to pieces. Stage curtains hang over those copies (src/game/ultimate_curtain.inl).
+// - 0x44, Game Guy's Magic Boxes, 160, mirrored: the arch, stretched 1.33 times as wide with its lamps and its star.
 typedef struct {
     u8 overlay;
     u8 pattern;
+    u8 mirror;
 } HeldScene;
 
-static const HeldScene held_scenes[] = { { 0x06, 31 } };
+static const HeldScene held_scenes[] = { { 0x06, 31, FALSE }, { 0x42, 160, TRUE }, { 0x43, 160, TRUE }, { 0x44, 160, TRUE } };
 
 static const ShortScene short_scenes[] = {
     { 0x01, 2.05f }, { 0x15, 1.6f },  { 0x1A, 1.45f }, { 0x20, 1.8f }, { 0x26, 1.8f },
@@ -906,6 +911,7 @@ void widescreen_overlay(s32 overlay) {
     u32 i;
     s32 line;
     s32 pattern;
+    s32 mirror;
 
     for (i = 0; i < sizeof(overlays_4x3); i++) {
         if (overlays_4x3[i] == overlay) {
@@ -924,12 +930,13 @@ void widescreen_overlay(s32 overlay) {
             widest = recomp_bg_zoom_2d() ? zoomed_scenes[i].widest : 4.0f / 3.0f;
         }
     }
-    pattern = 0;
+    pattern = mirror = 0;
     for (i = 0; i < sizeof(held_scenes) / sizeof(held_scenes[0]); i++) {
         if (held_scenes[i].overlay == overlay) {
             if (recomp_bg_zoom_2d()) {
                 scene_zoomed = 4.0f / 3.0f;
                 pattern = held_scenes[i].pattern;
+                mirror = held_scenes[i].mirror;
             } else {
                 widest = 4.0f / 3.0f;
             }
@@ -937,6 +944,7 @@ void widescreen_overlay(s32 overlay) {
     }
     recomp_hud_scene_zoom(scene_zoomed);
     recomp_hud_scene_pattern(pattern);
+    if (mirror) recomp_hud_scene_sides(TRUE, 0, NULL, NULL);
     scene_centre_y = SPLIT_H * 2;
     line = 0;
     for (i = 0; i < sizeof(zoom_centres) / sizeof(zoom_centres[0]); i++) {

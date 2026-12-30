@@ -77,6 +77,7 @@
   to { transform: scale(1.02) translateY(-10dp); }
 }
 /* The main menu's buttons: a picture each (tools/art/button_art.py), and over it the one for when it is looked at. */
+.mpu-art:hover .mpu-unlit, .mpu-art:focus .mpu-unlit { opacity: 0; }
 .mpu-art .mpu-lit { opacity: 0; }
 .mpu-art:hover .mpu-lit, .mpu-art:focus .mpu-lit { opacity: 1; }
 

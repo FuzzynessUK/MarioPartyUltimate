@@ -18,6 +18,7 @@
 
 #include "ultimate_online.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -39,6 +40,8 @@ float picture_aspect();  // the engine's src/aspect_ratio.cpp: the window's pict
 
 #include "recompui/config.h"
 #include "engine_native.h"
+#include "../../lib/mario-party-engine/src/character_models.h"
+#include "../../lib/mario-party-engine/src/window_text.h"
 #ifdef MP_ROLLBACK_PROOF
 #include "rollback_proof.h"
 #elif defined(MP_ROLLBACK)
@@ -560,6 +563,15 @@ void live_rules() {
 }
 #endif
 
+// The settings a match uses the host's of.
+static const char* const shared_keys[2] = { "character_detail", "window_text" };
+static const char* const shared_names[2] = { "Character Models", "Message Box Text" };
+static std::atomic<int> shared_given[2] = { -1, -1 };
+static int shared_now(int i) {
+    if (mp_netplay::session() == nullptr) shared_given[i] = -1;
+    return shared_given[i];
+}
+
 void marioparty::init_netplay() {
 #ifdef MP_ROLLS
     live_rules();
@@ -585,14 +597,24 @@ void marioparty::init_netplay() {
         spotlights(m, dynamic);
         frame_mask = now;
     };
-    h.settings = []() {
-        std::vector<std::pair<std::string, std::string>> out;
+    // Both change what the game's memory holds, so everybody plays with the host's: a guest's own are back after the match.
+    h.options = []() {
+        std::vector<mp_netplay::Option> out;
         auto& general = recompui::config::get_general_config();
-        for (const char* key : {"character_detail", "window_text"}) {
-            out.emplace_back(key, value_text(general.get_option_value(key)));
-        }
+        for (int i = 0; i < 2; i++) out.push_back({ shared_keys[i], shared_names[i], value_text(general.get_option_value(shared_keys[i])) });
         return out;
     };
+    h.apply_options = [](const std::vector<std::pair<std::string, std::string>>& given) {
+        for (const auto& [key, value] : given) {
+            for (int i = 0; i < 2; i++) {
+                if (key != shared_keys[i] || (value != "0" && value != "1")) continue;
+                shared_given[i] = value[0] - '0';
+                std::fprintf(stderr, "[netplay] the host's %s: %s\n", key.c_str(), value.c_str());
+            }
+        }
+    };
+    mp_character_models::of_match = []() { return shared_now(0); };
+    mp_window_text::of_match = []() { return shared_now(1); };
     // The start menu's Online (main.cpp's on_launcher_init) shows for a game that has registered.
     mpu_online_register();
     mp_netplay::register_game();

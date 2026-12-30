@@ -131,7 +131,18 @@ def chest(): # the Plunder Chest: a round lid, metal bands and a lightning bolt 
     lines = unary_union([box(x - 2, -40, x + 2, 40) for x in (-33, 33)] + [box(-31, 17.5, -13, 20.5), box(13, 17.5, 31, 20.5)])
     bolt = Polygon([(5, -27), (-14, 3), (-2, 3), (-7, 27), (14, -5), (2, -5), (11, -27)])
     return unary_union([unary_union([lid, body]).difference(lines).difference(bolt.buffer(5)), bolt])
-SHAPES = dict(moon=moon, pipe=pipe, cross=cross, open_door=open_door, way_out=way_out, boo=boo, crown=crown, present=present, balloons=balloons, download=download, code=code, die2=lambda: cube(4, 2, 10), die3=lambda: cube(5, 8, 7), chest=chest, star=star, bang=lambda: ring(bang()), ask=lambda: ring(ask()), note=lambda: ring(affinity.scale(note(), 0.72, 0.72)), 
+def clock(): # a solid face; the thin cuts fill up with the outline's ink: the rim's line, four marks, the hand
+    body=disc(39,0,9).difference(disc(31,0,9).difference(disc(27.5,0,9)))
+    cuts=[affinity.rotate(box(-1.8,-15,1.8,-9),a,(0,9)) for a in (90,180,270)]+[LineString([(0,9),(13,-6)]).buffer(2.6), disc(4.6,0,9)]
+    body=body.difference(unary_union(cuts)); stem=box(-5,-37,5,-28); cap=rnd(box(-13,-50,13,-38),4)
+    ears=[affinity.rotate(rnd(box(-6.5,-41,6.5,-32),3),a,(0,9)) for a in (-42,42)]
+    return unary_union([body,stem,cap]+ears)
+def wall(): return unary_union([rnd(box(x, y, x + 26, y + 20), 3) for x in (-42, -13, 16) for y in (-34, -10, 14)])
+def play(): return rnd(poly((-28, -40), (42, 0), (-28, 40)), 5)
+def cup(): # a trophy: a bowl with two ears, a stem and a foot, a star cut out
+    bowl=rnd(unary_union([box(-26,-42,26,-18), affinity.scale(disc(26,0,-18),1,1.25)]),3); ears=unary_union([disc(17,x,-22).difference(disc(9,x,-22)) for x in (-29,29)])
+    return unary_union([unary_union([bowl,ears]).difference(affinity.translate(affinity.scale(star(13),1,1),0,-18)), box(-6,8,6,28), rnd(box(-22,26,22,40),3)])
+SHAPES = dict(cup=cup, clock=clock, wall=wall, play=play, moon=moon, pipe=pipe, cross=cross, open_door=open_door, way_out=way_out, boo=boo, crown=crown, present=present, balloons=balloons, download=download, code=code, die2=lambda: cube(4, 2, 10), die3=lambda: cube(5, 8, 7), chest=chest, star=star, bang=lambda: ring(bang()), ask=lambda: ring(ask()), note=lambda: ring(affinity.scale(note(), 0.72, 0.72)), 
     rocket=rocket, piece=piece, bomb=bomb, flag=flag, globe=globe, waves=waves, bubble=bubble, gear=gear, sliders=sliders, disk=disk, wrench=wrench, door=door, power=power, coin=coin, pad=pad)
 
 # --- drawing ---
@@ -174,8 +185,8 @@ def fatter(m, r): # by r dp, round
     for t in range(0, 360, 12):
         for q in (r, r * 0.55): out = np.maximum(out, np.roll(np.roll(a, round(math.sin(math.radians(t)) * q * S), 0), round(math.cos(math.radians(t)) * q * S), 1))
     return Image.fromarray(out.astype('uint8'))
-def button(name, text, w, h, colour, items, frame, size, words, icon=None, text_y=0.5, on=False):
-    W, H = (w + 2 * PAD) * S, (h + 2 * PAD) * S; im = Image.new('RGBA', (W, H)); R = 24 if h > 140 else 19; F = 8 if h > 140 else 6
+def button(name, text, w, h, colour, items, frame, size, words, icon=None, text_y=0.5, on=False, see=None):
+    W, H = (w + 2 * PAD) * S, (h + 2 * PAD) * S; im = Image.new('RGBA', (W, H)); R = 28 if h > 200 else 24 if h > 140 else 19; F = 8 if h > 140 else 6
     def plate(g, r): return mask(rr((PAD + g) * S, (PAD + g) * S, (PAD + w - g) * S, (PAD + h - g) * S, r * S), W, H)
     def lay(c, m):
         im.alpha_composite(Image.merge('RGBA', (*(c if isinstance(c, Image.Image) else Image.new('RGB', (W, H), c)).split(), m)))
@@ -194,7 +205,11 @@ def button(name, text, w, h, colour, items, frame, size, words, icon=None, text_
         m = put(SHAPES[shape](), PAD + x, PAD + y, big, turn, W, H)
         face.alpha_composite(Image.merge('RGBA', (*Image.new('RGB', (W, H), shade(base, -0.55)).split(), times(moved(m, 2.0, 2.8).filter(ImageFilter.GaussianBlur(1.0 * S)), 0.55))))
         face.alpha_composite(Image.merge('RGBA', (*grad(W, H, [(0, shade(base, 0.74)), (1, shade(base, 0.38))]).split(), times(m, 0.92 if not more else more[0]))))
-    lay(face.convert('RGB'), inside)
+    if see is None: lay(face.convert('RGB'), inside)
+    else: # a window: the page's pictures are seen through it, in the button's colour and darker below for the words
+        im.putalpha(ImageChops.subtract(im.getchannel('A'), inside)); y = np.clip((np.arange(H) / S - PAD) / h, 0, 1)
+        tint = Image.fromarray(np.repeat((np.clip(see[1] * (0.35 + 0.9 * y), 0, 1) * (0.7 if on else 1) * 255)[:, None], W, 1).astype('uint8'))
+        lay(see[0], ImageChops.multiply(tint, inside))
     # a shine along the top
     shine = ImageChops.multiply(plate(F + 2.5, R - F - 2.5), Image.fromarray(np.repeat(np.clip(1 - np.abs(np.arange(H) / S - PAD - F - 5) / 5, 0, 1)[:, None] * 150, W, 1).astype('uint8')))
     lay((255, 255, 255), times(shine, 0.6))
@@ -227,8 +242,16 @@ B = [
     ('options', 'Options', 224, 122, (128, 84, 226), [('gear', 46, 97, 38, 10), ('star', 98, 102, 24, -10), ('gear', 194, 36, 86, 0), ('gear', 104, 18, 40, 12), ('pad', 160, 104, 66, -10), ('star', 38, 20, 26, 8)], SILVER, 42, WHITE),
     ('mods', 'Mods', 224, 122, (226, 66, 150), [('wrench', 40, 76, 104, 0), ('code', 108, 20, 48, -8), ('star', 184, 30, 46, 14), ('download', 184, 95, 44, 0), ('star', 126, 102, 32, -10), ('star', 34, 22, 26, 8)], SILVER, 46, WHITE),
     ('exit', 'Exit Game', 224, 122, (92, 104, 142), [('moon', 112, 61, 112, 0), ('star', 52, 24, 28, -10), ('star', 176, 100, 30, 12), ('star', 190, 26, 22, 8), ('star', 40, 98, 22, 10)], SILVER, 40, WHITE),
+    ('back', 'Back', 224, 96, (92, 104, 142), [('star', 40, 24, 26, -10), ('star', 186, 72, 30, 12)], SILVER, 40, WHITE),
 ]
+# The Minigames page's (ultimate_modes.inl): windows
+M = [('m_free', 'Free Play', (30, 160, 74), YELLOW, 60, 'play', 74, ((20, 110, 50), 0.36)), ('m_tour', 'Tournament', (34, 122, 232), WHITE, 56, 'crown', 74, ((20, 60, 150), 0.42)),
+    ('m_all', 'Play All', (128, 84, 226), WHITE, 60, 'wall', 74, ((110, 50, 170), 0.42)), ('m_speed', 'Speedrun', (240, 134, 24), YELLOW, 60, 'clock', 84, ((150, 60, 10), 0.42)),
+    ('m_challenge', 'Challenges', (226, 66, 110), WHITE, 58, 'cup', 80, ((140, 20, 70), 0.42)), ('m_puzzle', 'Puzzle Party Pro', (34, 122, 232), YELLOW, 50, 'clock', 84, ((20, 60, 150), 0.42)),
+    ('m_drive', "Driver's Ed", (92, 104, 142), YELLOW, 60, 'clock', 84, ((30, 36, 66), 0.36)), ('m_rope', 'Hot Rope Jump', (200, 60, 20), YELLOW, 54, 'crown', 74, ((110, 20, 0), 0.30))]
 if __name__ == '__main__':
+    for n, t, c, words, size, icon, big, see in M:
+        for on in (False, True): button(n, t, 520, 236, c, [], GOLD, size, words, (icon, 260, 82, big, 0), 0.68, on, see)
     import os
     os.makedirs(OUT, exist_ok=True); sheet = Image.new('RGB', (1250, 360), (60, 44, 150)); x, y = 15, 8
     for b in B:

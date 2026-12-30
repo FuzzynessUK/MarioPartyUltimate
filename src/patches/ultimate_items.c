@@ -51,9 +51,19 @@ static s32 only_bombs(void) {
 }
 
 // Computer players: with nothing but the bomb, no item (they would choose it again and again).
+// Nor where the board's own choice falls on the bomb beside another item: it can't be used, and the same slot is tried for ever.
 RECOMP_PATCH s32 MBComItemDecide(void) {
+    s32 slot, i, bombs = 0;
     if (only_bombs()) return -1;
-    return D_80102BC4_shared_board();
+    for (i = 0; i < 3; i++) { // (its place looks empty while the board's own code chooses among the others)
+        if (GwPlayer[GwSystem.current_player_index].itemNo[i] != ITEM_BOWSER_BOMB) continue;
+        GwPlayer[GwSystem.current_player_index].itemNo[i] = -1;
+        bombs |= 1 << i;
+    }
+    slot = D_80102BC4_shared_board();
+    for (i = 0; i < 3; i++) if (bombs >> i & 1) GwPlayer[GwSystem.current_player_index].itemNo[i] = ITEM_BOWSER_BOMB;
+    if (slot >= 0 && slot < 3 && GwPlayer[GwSystem.current_player_index].itemNo[slot] == ITEM_BOWSER_BOMB) return -1;
+    return slot;
 }
 
 static s32 bomb_use(void) {
@@ -80,21 +90,36 @@ void HuMemFree(void* data);
 s32 mpu_name_key(s32 pad);
 s32 mpu_name_picture(s32 pad, u8* out);
 #define NAME 14
+#define ROW 15
 #define NAME_SCALE (1.0f / 4.0f)
 #define NAME_Y 24
 static s16 sNamePicture[4] = { -1, -1, -1, -1 };
 static s32 sNameKey[4] = { -1, -1, -1, -1 };
 static Process* sNames;
 
+// The Bonus Star helper (Game Options; in a match the host's word): a row by each panel with what the three bonus stars go by,
+// the "?" spaces landed on, the most coins held and the coins won in minigames, the leaders' in gold. One member more, drawn by
+// src/game/ultimate_names.inl too: above the upper two panels, under the lower two, its right edge the panel's. With names in
+// the match it is a slim one at the picture's edge, and the names stand between.
+void mpu_bonus_art(s32 which, void* file);
+s32 mpu_bonus_picture(s32 key, u8* out); // the size; key: slim 1 | gold 3 | "?" 7 | most coins 10 | won 10 bits
+s32 mpu_bonus_on(void);
+extern s32 mpu_extras; // (1: a party without bonus stars has no such row)
+#define ROW_SCALE (1.0f / 3.0f)
+static s16 sRowPicture[4] = { -1, -1, -1, -1 };
+static s32 sRowKey[4] = { -1, -1, -1, -1 };
+static s32 sRowSlim;
+
 // (MBStatusBackSprCreate as it is, with one member more)
 RECOMP_PATCH void MBStatusBackSprCreate_00107990(s32 player) {
-    s16 group = HuSprGrpCreate(15, 2);
+    s16 group = HuSprGrpCreate(16, 2);
     mbStatusData[player].playerIndex = group;
     func_80055024_main(group, 0, D_80105588_shared_board[0], 0);
     HuSprPriSet(group, 0, player * 5 + 0x4790);
     HuSprAttrSet(group, 0, 0x1000);
     func_80054904_main(group, 0, 0, 0);
     HuSprAttrSet(group, NAME, 0x8000);
+    HuSprAttrSet(group, ROW, 0x8000);
 }
 
 static void name_set_in(s16 group, s32 member, s32 i, s32 key) {
@@ -126,6 +151,9 @@ static s32 names_in_column(void) {
     for (i = 1; i < 4; i++) if (mbStatusData[i].xPos != mbStatusData[0].xPos) return 0;
     return 1;
 }
+static s32 panel_away(s32 i, HuSprGrp* panel) { // hidden, whole or but for its back
+    return mbStatusData[i].uiVisible & 1 || (panel->members[0]->unk_5C | panel->members[1]->unk_5C) & 0x8000;
+}
 static void name_place(s32 i) {
     s16 group = mbStatusData[i].playerIndex;
     s32 above = i < 2 || names_in_column();
@@ -134,21 +162,91 @@ static void name_place(s32 i) {
     s32 x = 0, y = (above ? -NAME_Y : NAME_Y) * 4; // (a member's place in its group is by its own scale)
     if (panel == NULL || panel->unk_0A <= NAME || sNamePicture[i] == -1) return;
     back = panel->members[0];
-    if (back->unk_5C & 0x8000) {
+    if (panel_away(i, panel)) {
         HuSprAttrSet(group, NAME, 0x8000);
         return;
     }
+    if (sRowPicture[i] != -1 && !names_in_column()) { // (in the middle of the row, close to the panel)
+        x = 36;
+        y = i < 2 ? -87 : 85;
+    }
     if (panel->unk_08 == 0) { // (its items chosen from: every member at a place of the screen's)
-        x += (s32)back->unk_48;
-        y = (above ? -NAME_Y : NAME_Y) + (s32)back->unk_4C;
+        x = x / 4 + (s32)back->unk_48;
+        y = y / 4 + (s32)back->unk_4C;
     }
     func_80054904_main(group, NAME, x, y);
     HuSprScaleSet(group, NAME, back->unk_50 * NAME_SCALE, back->unk_54 * NAME_SCALE);
     HuSprAttrReset(group, NAME, 0x8000);
 }
+static void row_set(s32 i, s32 key) {
+    s16 group = mbStatusData[i].playerIndex;
+    s32 size;
+    u8* data;
+    sRowKey[i] = key;
+    HuSprAttrSet(group, ROW, 0x8000);
+    HuSprGrpData[group]->members[ROW]->unk_84 = NULL;
+    if (sRowPicture[i] != -1) HuSprKill(sRowPicture[i]);
+    sRowPicture[i] = -1;
+    if (key < 0) return;
+    size = mpu_bonus_picture(key, NULL);
+    data = size > 0 ? HuMemAlloc(size) : NULL;
+    if (data == NULL) return;
+    mpu_bonus_picture(key, data);
+    sRowPicture[i] = func_80055810_main(data);
+    HuMemFree(data);
+    func_80055024_main(group, ROW, sRowPicture[i], 0);
+    HuSprPriSet(group, ROW, i * 5 + 0x478F);
+    HuSprAttrSet(group, ROW, 0x9000);
+}
+static void row_place(s32 i) {
+    s16 group = mbStatusData[i].playerIndex;
+    HuSprGrp* panel = HuSprGrpData[group];
+    HuSprite* back;
+    s32 x, y;
+    if (panel == NULL || panel->unk_0A <= ROW || sRowPicture[i] == -1) return;
+    back = panel->members[0];
+    if (panel_away(i, panel) || names_in_column()) {
+        HuSprAttrSet(group, ROW, 0x8000);
+        return;
+    }
+    x = sRowSlim ? 27 : 3; // (thirds of the game's dots: its right edge the panel's)
+    y = sRowSlim ? (i < 2 ? -88 : 87) : (i < 2 ? -77 : 77);
+    if (panel->unk_08 == 0) {
+        x = x / 3 + (s32)back->unk_48;
+        y = y / 3 + (s32)back->unk_4C;
+    }
+    func_80054904_main(group, ROW, x, y);
+    HuSprScaleSet(group, ROW, back->unk_50 * ROW_SCALE, back->unk_54 * ROW_SCALE);
+    HuSprAttrReset(group, ROW, 0x8000);
+}
+static s32 most(s32 v, s32 top) { return v < 0 ? 0 : v > top ? top : v; }
+static void rows_look(void) {
+    s32 v[4][3], best[3] = { 1, 1, 1 }; // (nobody leads with none)
+    s32 on = mpu_bonus_on() && !(mpu_extras & 1), i, k;
+    for (i = 0; i < 4; i++) {
+        v[i][0] = most(GwPlayer[i].stats.prize.hatenaPrize, 99);
+        v[i][1] = most(GwPlayer[i].coinPrize, 999);
+        v[i][2] = most(GwPlayer[i].gamePrize, 999);
+        for (k = 0; k < 3; k++) if (v[i][k] > best[k]) best[k] = v[i][k];
+    }
+    sRowSlim = 0;
+    for (i = 0; i < 4; i++) if (mpu_name_key(GwPlayer[i].pad) >= 0) sRowSlim = 1;
+    for (i = 0; i < 4; i++) {
+        HuSprGrp* panel = HuSprGrpData[mbStatusData[i].playerIndex];
+        s32 key = -1;
+        if (panel == NULL || panel->unk_0A <= ROW) continue;
+        if (on) {
+            key = sRowSlim << 30 | v[i][0] << 20 | v[i][1] << 10 | v[i][2];
+            for (k = 0; k < 3; k++) if (v[i][k] == best[k]) key |= 1 << (27 + k);
+        }
+        if (key != sRowKey[i]) row_set(i, key);
+        row_place(i);
+    }
+}
 static void names_follow(void) {
     s32 i;
     while (1) {
+        rows_look();
         for (i = 0; i < 4; i++) {
             s32 key = mpu_name_key(GwPlayer[i].pad);
             HuSprGrp* panel = HuSprGrpData[mbStatusData[i].playerIndex];
@@ -164,7 +262,10 @@ static void names_follow(void) {
 RECOMP_PATCH void func_800F6A88_shared_board(s16 group, u16 how) {
     s32 i;
     HuSprGrpData[group]->unk_08 = how;
-    for (i = 0; sNames != NULL && i < 4; i++) if (mbStatusData[i].playerIndex == group) name_place(i);
+    for (i = 0; sNames != NULL && i < 4; i++) if (mbStatusData[i].playerIndex == group) {
+        name_place(i);
+        row_place(i);
+    }
 }
 
 // A duel board's two panels: the same, a thirtieth member of each one's group. A partner's card stands over or under its
@@ -277,8 +378,12 @@ RECOMP_PATCH void MBStatusAnimCreate_00107DB0(void) {
         mpu_bomb_set(sBombSprite, bomb_use);
     }
     for (i = 0; i < 4; i++) {
-        sNamePicture[i] = -1;
-        sNameKey[i] = -1;
+        static const s32 art[4] = { 0x13000C, 0x130112, 0x130115, 0x130211 }; // "?", a panel's coin, VS, small numbers
+        void* data = DataRead(art[i]);
+        mpu_bonus_art(i, data);
+        DataClose(data);
+        sNamePicture[i] = sRowPicture[i] = -1;
+        sNameKey[i] = sRowKey[i] = -1;
     }
     sNames = omAddPrcObj(names_follow, 0, 0x2000, 0);
     omPrcSetStatBit(sNames, 0x80);
@@ -290,7 +395,8 @@ RECOMP_PATCH void MBStatusAnimKill_00107F68(void) {
     sNames = NULL;
     for (i = 0; i < 4; i++) {
         if (sNamePicture[i] != -1) HuSprKill(sNamePicture[i]); // (the panels are gone)
-        sNamePicture[i] = -1;
+        if (sRowPicture[i] != -1) HuSprKill(sRowPicture[i]);
+        sNamePicture[i] = sRowPicture[i] = -1;
     }
     for (i = 0; i < 29; i++) {
         if (i != 7) HuSprKill(D_80105588_shared_board[i]);
@@ -496,14 +602,26 @@ static void hidden_block(s32 out) {
     mpu_hidden_words(sHiddenWords);
 }
 
+// Who is offered which of the five: a table before them, for each shop [early, middle, late][place]. MP3 sells the Magic Lamp
+// to anyone early on and to all but the first in the middle. Board Changes' Early Magic Lamps off: nobody early on, and the
+// third and fourth in the middle; the others get what MP3 has for the first (a Boo Repellant in its place).
+s32 mpu_early_lamps;
+static void lamps_later(const ShopTables* shop) {
+    u8* who = (u8*)shop - 0x18; // (Toad's: Baby Bowser has no lamp)
+    s32 i;
+    if (mpu_early_lamps || who[4] != 1 || who[8] != 2 || who[9] != 3 || who[10] != 4 || who[11] != 4) return; // (no shop's here)
+    for (i = 0; i < 6; i++) who[i] = 1;
+}
+
 void mpu_items_board(void) { // a board is there (again), with its tables as they are in the ROM
     const s32 out = items_out();
     ShopTables* to;
     s32 s, t, i, k;
     mpu_items_out(out);
     hidden_block(out);
-    if (!out && !mpu_items_bomb()) return;
     to = (ShopTables*)kShops[mpu_board == 0 && GwSystem.current_board_index < 6 ? GwSystem.current_board_index : 0];
+    lamps_later(to);
+    if (!out && !mpu_items_bomb()) return;
     for (s = out ? 0 : 1; s < 2; s++) for (t = 0; t < 5; t++) {
         char* p = put(sMenu[s][t], s == 0 ? "\x0b\x1a\x1a\x1a\x1aWhat \x0fitem\x16 can I get for you today\xc3\n" : "\x0b\x1a\x1a\x1a\x1aWhat\\ll it be\xc3\n");
         s32 dear = 0;
