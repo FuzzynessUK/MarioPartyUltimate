@@ -18,9 +18,16 @@ namespace custom {
     bool there(int i, int k) { return kind_of(i) >= 0 && (k < 0 || kind_of(i) == k) && (mpu_data::sMpuMinigames[i].game != 1 || mpu_mp1_boards_ready()); }
     int all(int k) { int n = 0; for (int i = 0; i < custom_count; i++) n += there(i, k); return n; }
     int count(int k) { int n = 0; for (int i = 0; i < custom_count; i++) n += there(i, k) && !custom_out(i); return n; }
+    // A list changed is a list to play by: Board Changes' own line (whose minigames, whose duels) goes to Custom with it. Not for
+    // the 1-player ones, whose spaces' Custom has every other kind in it too.
+    void used() {
+        if (kind == 4) party_duels = 4;
+        else if (kind != 6) party_wheel = 4;
+    }
     void say() {
         const int n = count(kind);
-        line->set_text(n ? words(std::to_string(n) + " of " + std::to_string(all(kind)) + (looking ? " in. The host picks them." : " in. Press one to take it out or put it back."))
+        const std::string by = looking || kind == 6 || (kind == 4 ? party_duels : party_wheel).load() != 4 ? "" : kind == 4 ? " Duels From is Custom." : " Minigames From is Custom.";
+        line->set_text(n ? words(std::to_string(n) + " of " + std::to_string(all(kind)) + (looking ? " in. The host picks them." : " in. Press one to take it out or put it back." + by))
                          : words("None in: all of this kind are played."));
         for (int k = 0; k < kKinds; k++) tabs[k]->set_text(words(kKindWords[k]));
     }
@@ -41,6 +48,7 @@ namespace custom {
             b->add_pressed_callback([b, i]() { edit_title([b, i]() {
                 if (looking) return;
                 custom_off[i] = !custom_off[i];
+                used();
                 show_on(b, !custom_off[i]);
                 say();
             }); });
@@ -88,6 +96,7 @@ namespace custom {
             every_button.push_back(b);
             b->add_pressed_callback([out]() { edit_title([out]() {
                 for (const auto& t : tiles) { custom_off[t.second] = out; show_on(t.first, !out); }
+                used();
                 say();
             }); });
         };

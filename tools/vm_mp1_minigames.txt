@@ -153,3 +153,23 @@
 060088 i
 0607e8 i
 05fd5c r func_80049F98_main
+# Same Game and Yoshi's Tongue Meeting (overlays 6 and 8)
+008ef0 i
+0091bc i
+009340 i
+00941c i
+010ed4 i
+0115c8 i
+079078 i
+0790c0 i
+087000 i
+087adc i
+087fe0 i
+088200 i
+088254 i
+018910 i
+076174 i
+09c2a0 i
+0855b0 r sqrtf
+# the instruction page's picture of the two it has none for (hidden_rules has the page ask here)
+000404 s vm_page_picture

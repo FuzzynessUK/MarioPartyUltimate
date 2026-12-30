@@ -37,6 +37,21 @@ namespace {
     const std::string bg_2d_option = "bg_2d_mode";
 }
 
+namespace {
+    enum class VoiceMode { Original, First, Third, OptionCount };
+    const std::vector<recomp::config::ConfigOptionEnumOption> voice_options = {
+        {VoiceMode::Original, "Original", "Original"},
+        {VoiceMode::First, "MarioParty12", "Mario Party 1 & 2"},
+        {VoiceMode::Third, "MarioParty3", "Mario Party 3"},
+    };
+    const char* const voice_names[4] = { "Mario", "Luigi", "Peach", "Wario" };
+}
+// (ultimate_voices.inl) 0 Original, 1 Mario Party 1 & 2, 2 Mario Party 3.
+int mpu_voice_setting(int who) {
+    static const std::string ids[4] = { "voice_Mario", "voice_Luigi", "voice_Peach", "voice_Wario" };
+    return static_cast<int>(std::get<uint32_t>(recompui::config::get_sound_config().get_option_value(ids[who & 3])));
+}
+
 bool mpu_online(); // (ultimate_online.cpp)
 extern "C" void recomp_bg_zoom_2d(uint8_t* rdram, recomp_context* ctx) {
     (void)rdram;
@@ -82,7 +97,20 @@ void marioparty::init_config() {
         bg_2d_options,
         Bg2DMode::ZoomToFill
     );
-    recompui::config::create_sound_tab();
+    recomp::config::Config& sound = recompui::config::create_sound_tab();
+    for (int k = 0; k < 4; k++) {
+        const std::string name = voice_names[k];
+        sound.add_enum_option(
+            "voice_" + name,
+            name + (name.back() == 's' ? "' Voice" : "'s Voice"),
+            "Which voice " + name + " has. Only you hear it: online, each player can choose their own.<br/>"
+            "<b>Original:</b> the voice each board and minigame came with. "
+            "<b>Mario Party 1 & 2:</b> the voice from the first two games, everywhere. "
+            "<b>Mario Party 3:</b> the voice from the third game, everywhere.",
+            voice_options,
+            VoiceMode::Original
+        );
+    }
     recompui::config::create_mods_tab();
     recompui::config::finalize();
     mpu_settings_menu();

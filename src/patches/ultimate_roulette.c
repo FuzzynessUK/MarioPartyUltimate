@@ -506,12 +506,13 @@ s32 MBMasuLinkMasuIdGet(u16, u16);
 GW_PLAYER* MBPlayerGet(s32);
 void MBPlayerVibrate(s16, s16);
 s32 mpu_no_duel(void); // ultimate_boards.c
+extern s32 mpu_duel_always; // (Board Changes: Same Space Duels)
 RECOMP_PATCH s32 MBKettouPlayerBitGet(s32 arg0) {
     s16 space, players = 0;
     s32 i, lab[20];
     s32 all = mpu_lab_get(lab) && (lab[17] & 1);
     if (mpu_no_duel()) return 0;
-    if (!all && (GwSystem.total_turns - GwSystem.current_turn) >= 5) {
+    if (!all && !mpu_duel_always && (GwSystem.total_turns - GwSystem.current_turn) >= 5) {
         return 0;
     }
     space = MBMasuLinkMasuIdGet(MBPlayerGet(CUR_PLAYER)->clink, MBPlayerGet(CUR_PLAYER)->cidx);

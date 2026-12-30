@@ -251,7 +251,7 @@
 066c34 s vm_start
 06836c i
 0683bc i
-068328 i
+068328 s vm_flag2
 047bb8 r func_800DCBCC_shared_board
 047d78 r func_800DCD64_shared_board
 047e70 s vm_way
@@ -833,6 +833,8 @@
 47:103c94 s vm_help_end
 49:103f1c s vm_help_start
 49:103fec s vm_help_end
+# (Bowser Bank's coins)
+49:1064c0 s vm_loan_trays
 # (Boo's thefts: Boo Repellant)
 3e:10ab7c s vm_boo_coins
 3e:10a27c s vm_boo_star

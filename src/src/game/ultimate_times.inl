@@ -5,7 +5,8 @@ namespace board {
     Label *sum = nullptr, *net_line = nullptr, *cell[2][run::kKept][5] = {};
     TextInput* name_in = nullptr;
     Button *send = nullptr, *back = nullptr;
-    int games = 0, count = 0;
+    Button* level_button[3] = {};
+    int games = 0, count = 0, level = 2;
 
     std::string games_text(int g) {
         std::string s;
@@ -34,7 +35,8 @@ namespace board {
         const std::vector<run::Time> l = run::list(games, count);
         const mpu_times::View v = mpu_times::view();
         const bool ours = v.games == games && v.count == count;
-        sum->set_text(games_text(games) + ": " + std::to_string(count) + " minigames");
+        sum->set_text(games_text(games) + ": " + std::to_string(tour::all_size(true, true)) + " minigames");
+        for (int k = 0; k < 3; k++) tour::show_on(level_button[k], k == level, tour::looked_at == level_button[k]);
         for (size_t k = 0; k < run::kKept; k++) {
             put(0, k, k < l.size(), false, k < l.size() ? run::clock(l[k].ms, true) : "", "", k < l.size() ? l[k].chr : 0, k < l.size() ? l[k].date : 0);
             const bool there = ours && k < v.times.size();
@@ -44,12 +46,16 @@ namespace board {
         net_line->set_text(ours ? net_text(v) : " ");
         send->set_enabled(!l.empty() && !online::name.empty() && v.state != mpu_times::View::Asking && !(ours && v.place > 0 && v.ms <= l.front().ms));
     }
-    void open() {
+    void look_up(int lv) { // the list of those computers
+        level = lv;
         games = tour::games.load();
-        count = tour::all_size(true);
-        name_in->set_text(online::name);
+        count = tour::list_count(games, tour::all_size(true, true), level);
         mpu_times::ask(games, count, online::name);
         redraw();
+    }
+    void open() {
+        name_in->set_text(online::name);
+        look_up(tour::level);
         show_page(19);
     }
     void follow() { // (each frame: the answer has come)
@@ -63,6 +69,13 @@ namespace board {
         board_page->set_display(Display::None);
         heading(title_ctx, board_page, "LEADERBOARD");
         sum = title_ctx.create_element<Label>(board_page, " ", LabelStyle::Small);
+        Element* levels = flex(board_page, FlexDirection::Row, 12, NavigationType::Horizontal);
+        for (int k = 0; k < 3; k++) {
+            level_button[k] = title_ctx.create_element<Button>(levels, tour::kLevels[k], ButtonStyle::Success);
+            level_button[k]->set_min_width(150, Unit::Dp);
+            level_button[k]->add_pressed_callback([k]() { edit_title([k]() { if (level != k) look_up(k); }); });
+            level_button[k]->set_looked_at_callback([k](bool l) { tour::look(level_button[k], l, level == k); });
+        }
         Element* both = flex(board_page, FlexDirection::Row, 24, NavigationType::Horizontal);
         for (int side : { 1, 0 }) {
             Element* card = title_ctx.create_element<Element>(both);

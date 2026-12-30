@@ -14,6 +14,7 @@ typedef struct { void* seqp; u8* seq; void* bank; void* unk_0C; s32 seqSize; u8 
 typedef struct { MusPlayer* players; u8* songs; MusBank* banks; void* unk_0C; void* unk_10; s16 unk_14, unk_16; s8 playerCount, unk_19, unk_1A, unk_1B; s16 count; } MusState;
 
 s32 mpu_ui_music(void);                                   // the song chosen, 0 for none
+s32 mpu_ui_song_over(s32 song, u32 rom, u32 size, s32 ended); // shuffled: time for the next
 s32 mpu_mp1_bg_present(void);
 void func_8004A950_main(void);
 void HuAudSeqFadeOut(s16 speed);
@@ -249,6 +250,16 @@ void mpu_genie_song(s16 h) {
     sGenieSong = h;
     sLampStars = stars_now();
 }
+// The lamp has stopped the board's song for its own. MP3 begins the board's again at its star; an MP1 board asks for its song as
+// it comes back, but for a song that is on already, as far as anybody knew, nothing happens: silence (Eternal Star, whose star
+// has no song of its own in between).
+static void board_song_again(void) {
+    s16 song = *(s16*)0x800A1904;
+    if (mpu_board < 7 || mpu_board > 14 || song <= 0) return;
+    *(s16*)0x800A1904 = -1;
+    HuAudSeqPlay(song);
+    mpu_vm_log(16, -1, song);
+}
 void mpu_lamp_song_declined(void) {
     if (sGenieSong != -1) { // (a star that is taken ends it itself)
         if (stars_now() <= sLampStars) func_800039A4_main(sGenieSong, 0x3C);
@@ -260,6 +271,7 @@ void mpu_lamp_song_declined(void) {
     mpu_vm_log(16, -0x3C, *(s16*)0x800D037E);
     if (mpu_board >= 1 && mpu_board <= 14) func_800039A4_main(*(s16*)0x800D037E, 0x3C);
     sLampSong = 0;
+    board_song_again();
 }
 // (every frame) An MP1 board's star is his: its fanfare is an effect.
 void mpu_lamp_song_watch(void) {
@@ -281,11 +293,17 @@ RECOMP_PATCH s16 func_8004A5C4_main(s32 song) {
 
 // Each frame of the title and the minigame select: the song chosen plays, begun again when it ends.
 void mpu_menu_music(void) {
-    static s32 wait;
+    static s32 wait, fades;
     s32 want = mpu_ui_music();
     music_all();
+    if (fades > 0 && --fades > 0) return; // (the last one is going out; the next begins after it)
     if (want <= 0 || MUS == NULL || want >= MUS->count) {
         if (D_800A1904_main != -1) HuAudSeqFadeOut(30);
+        return;
+    }
+    if (D_800A1904_main == want && mpu_ui_song_over(want, ((u32*)(sSongs + want * 16))[2], ((u32*)(sSongs + want * 16))[3], D_800A1906_main & 1)) {
+        HuAudSeqFadeOut(30);
+        fades = 45;
         return;
     }
     if (D_800A1904_main == want && (D_800A1906_main & 1) && ++wait > 30) D_800A1904_main = -1;

@@ -97,6 +97,7 @@ RECOMP_PATCH void* HuMemMemoryAllocPerm(u32 size) {
     if (p == NULL) {
         if (sOverflowHeap == NULL) sOverflowHeap = HuMemHeapInit(OVERFLOW_HEAP, OVERFLOW_BYTES);
         p = HuMemMemoryAlloc(sOverflowHeap, size);
+        if (p != NULL) bzero(p, size); // (what a sound left there differs between online copies)
     }
     return p;
 }

@@ -290,7 +290,7 @@ namespace who {
         }
     }
 
-    // MP1's effects are its own driver's: its voices are four blocks of 7 effects, a character each (0x44A sad, 0x451 glad,
+    // MP1's effects are its own driver's: its voices are five blocks of 7 effects, a character each (0x443 a star got, 0x44A sad, 0x451 glad,
     // 0x458 the superstar, 0x45F the cry). Luigi's and Peach's become MP3's recordings of Waluigi and Daisy as they are
     // looked up, by records made in the memory the patches keep for it (engines/mp1/include/mpu_voices.h's way).
     constexpr uint32_t Bank = 0x1A56870u, Sounds = Bank + 0x74, VoiceArea = 0x802F0060u; // (where the records' address is)
@@ -299,10 +299,10 @@ namespace who {
         return at + 4 <= rom.size() ? (uint32_t)rom[at] << 24 | rom[at + 1] << 16 | rom[at + 2] << 8 | rom[at + 3] : 0;
     }
     uint32_t voice(uint8_t* rdram, int k, int block) { // its record: the envelope, the wave at 0x10, its book at 0x30, the sound at 0xE0
-        static const uint16_t ids[2][4] = { { 0x109, 0x12F, 0x10B, 0x10C }, { 0x110, 0x130, 0x112, 0x113 } };
+        static const uint16_t ids[2][5] = { { 0x108, 0x109, 0x12F, 0x10B, 0x10C }, { 0x10F, 0x110, 0x130, 0x112, 0x113 } };
         const uint32_t area = rd32(rdram, win(VoiceArea));
         if (area - K0 >= 0x20000000u || rom32(Bank) != 0x53424630) return 0;
-        const uint32_t to = area + (k * 4 + block) * 0x100;
+        const uint32_t to = area + (k * 5 + block) * 0x100;
         const uint32_t s = Sounds + ids[k][block] * 16, env = Sounds + rom32(s), wave = Sounds + rom32(s + 8), book = Sounds + rom32(wave + 16);
         const uint32_t order = rom32(book), predictors = rom32(book + 4);
         if (order != 2 || predictors == 0 || predictors > 4) return 0;
@@ -327,8 +327,8 @@ namespace who {
     void voice1(uint8_t* rdram, uint32_t id, uint32_t out, uint32_t kept) {
         static const bool all = getenv("MPU_LOG_SOUNDS") != nullptr;
         if (all && !kept) fprintf(stderr, "[ultimate-vm] effect %X\n", id);
-        if (id < 0x44A || id >= 0x44A + 28) return;
-        const int k = (int)((id - 0x44A) % 7) - 1, block = (int)(id - 0x44A) / 7;
+        if (id < 0x443 || id >= 0x443 + 35) return;
+        const int k = (int)((id - 0x443) % 7) - 1, block = (int)(id - 0x443) / 7;
         if (k < 0 || k > 1 || (kept ? rd32(rdram, kept) != pitched(rd32(rdram, out + 4)) : !(mini ? speaks(k) : told(rdram, k)))) return;
         const uint32_t own = rd32(rdram, out), to = own - K0 < 0x20000000u ? voice(rdram, k, block) : 0;
         if (to == 0) return;

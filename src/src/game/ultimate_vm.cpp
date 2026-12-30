@@ -364,7 +364,9 @@ namespace {
         { 0x06, 2, 0x04, 1, false }, { 0x08, 2, 0x0A, 2, true }, { 0x0C, 2, 0x0E, 1, true }, { 0x0E, 2, 0x0F, 1, true },
         { 0x10, 2, 0x10, 1, true }, { 0x12, 2, 0x11, 1, true }, { 0x14, 2, 0x12, 1, true }, { 0x17, 1, 0x1C, 1, false },
         { 0x18, 1, 0x1D, 1, true }, { 0x20, 4, 0x24, 4, false }, { 0x24, 2, 0x28, 2, false }, { 0x26, 2, 0x2A, 2, false },
-        { 0x28, 1, 0x2C, 1, false },
+        // the spaces landed on: happening, red, blue, Chance Time, mushroom (MP3's item spaces), Bowser
+        { 0x28, 1, 0x2C, 1, false }, { 0x29, 1, 0x2D, 1, false }, { 0x2A, 1, 0x2E, 1, false }, { 0x2C, 1, 0x2F, 1, false },
+        { 0x2D, 1, 0x32, 1, false }, { 0x2E, 1, 0x30, 1, false },
     };
     const Field Mp1System[] = {
         { 0x06, 2, 0x02, 1, false }, { 0x08, 2, 0x03, 1, false }, { 0x0A, 2, 0x05, 1, true }, { 0x0C, 2, 0x06, 1, true },
@@ -377,6 +379,9 @@ namespace {
         { 0x10, 2, 0x0F, 1, true }, { 0x12, 2, 0x10, 1, true }, { 0x14, 2, 0x11, 1, true }, { 0x16, 2, 0x12, 1, true },
         { 0x1A, 1, 0x1B, 1, false }, { 0x1B, 1, 0x1C, 1, false }, { 0x1C, 1, 0x1D, 1, true }, { 0x24, 4, 0x24, 4, true },
         { 0x28, 2, 0x28, 2, false }, { 0x2A, 2, 0x2A, 2, false },
+        // the spaces landed on: happening, red, blue, Chance Time, Bowser, battle, item, bank (the results and the Happening Star)
+        { 0x2C, 1, 0x2C, 1, false }, { 0x2D, 1, 0x2D, 1, false }, { 0x2E, 1, 0x2E, 1, false }, { 0x2F, 1, 0x2F, 1, false },
+        { 0x30, 1, 0x30, 1, false }, { 0x31, 1, 0x31, 1, false }, { 0x32, 1, 0x32, 1, false }, { 0x33, 1, 0x33, 1, false },
     };
     const Field Mp2System[] = { // (at 0x800F93A8)
         { 0x04, 2, 0x04, 1, false }, { 0x06, 2, 0x02, 1, false }, { 0x08, 2, 0x03, 1, false }, { 0x0A, 2, 0x05, 1, true },
@@ -1559,6 +1564,31 @@ extern "C" void mpu_vm_games(uint8_t* rdram, recomp_context* ctx) {
 }
 
 static void mpu_model_soft_none();
+// us.toml, MBStatusMain: a panel's star and coin where they belong (the places MP3 makes them at, D_801018E4 by member).
+extern "C" void mpu_icons_home(uint8_t* rdram, uint32_t status) {
+    const int16_t group = MEM_H(0xA, (gpr)(int32_t)status);
+    if (group < 0) return;
+    const gpr g = (gpr)(int32_t)MEM_W(group * 4, (gpr)(int32_t)0x800CDD70);
+    if (((uint32_t)g >> 28) != 8) return;
+    static const char* const lab = getenv("MPU_LAB_ICONS"); // tests: the star is put elsewhere now and then
+    static int calls = 0;
+    if (lab && ++calls % 2400 == 0) if (const gpr s = (gpr)(int32_t)MEM_W(0x18, g); ((uint32_t)s >> 28) == 8) MEM_W(0x48, s) = 0x42B40000; // 90
+    for (int m = 2; m < 4; m++) {
+        const gpr s = (gpr)(int32_t)MEM_W(0x10 + m * 4, g);
+        if (((uint32_t)s >> 28) != 8) continue;
+        const float home[2] = { (float)MEM_H(m * 4, (gpr)(int32_t)0x801018E4), (float)MEM_H(m * 4 + 2, (gpr)(int32_t)0x801018E4) };
+        for (int k = 0; k < 2; k++) {
+            uint32_t bits;
+            memcpy(&bits, &home[k], 4);
+            if ((uint32_t)MEM_W(0x48 + k * 4, s) == bits) continue;
+            static const bool told = getenv("MPU_VM_LOG") != nullptr;
+            if (told) fprintf(stderr, "[ultimate] panel %08X: its %s was out of place (%d: %08X)\n", status, m == 2 ? "star" : "coin", k, (uint32_t)MEM_W(0x48 + k * 4, s));
+            MEM_W(0x48 + k * 4, s) = (int32_t)bits;
+            MEM_W(0xC, g) = 1;
+        }
+    }
+}
+
 // mpu_vm_own(from, to): a minigame comes: the game's own functions there run as they are, whatever the table says (till it
 // is opened again), and what it reads of the engine is MP3's.
 extern "C" void mpu_vm_own(uint8_t* rdram, recomp_context* ctx) {
@@ -1619,7 +1649,13 @@ extern "C" void mpu_vm_overlay(uint8_t* rdram, recomp_context* ctx) {
     if (static const bool junk = getenv("MPU_LAB_JUNK") != nullptr; junk) { // tests: what is free in memory looks like lists of parts
         uint32_t at = K0 + 0x140000u;
         for (int k = 0; k < 20000; k++) {
-            if (!(rd32(rdram, at + 4) >> 16 & 0xFF)) for (uint32_t x = 16; x < rd32(rdram, at); x += 4) wr32(rdram, at + x, 0x801C03FFu);
+            if (!(rd32(rdram, at + 4) >> 16 & 0xFF)) for (uint32_t x = 16; x < rd32(rdram, at); x += 4) {
+                static const char* const how = getenv("MPU_LAB_JUNK"); // (1: that; r: anything; else the word itself)
+                static const uint32_t word = how[1] == 0 ? 0x801C03FFu : (uint32_t)strtoul(how, nullptr, 16);
+                static uint32_t any = 0x12345678u;
+                any = any * 1664525u + 1013904223u;
+                wr32(rdram, at + x, *how == 'r' ? any ^ any >> 15 : word);
+            }
             at = rd32(rdram, at + 12);
             if (at - K0 >= 0x800000u || at == K0 + 0x140000u) break;
         }
@@ -1675,8 +1711,35 @@ extern "C" void mpu_vm_overlay(uint8_t* rdram, recomp_context* ctx) {
 
 // mpu_vm_text(n, to, size): Mario Party's message n (its table at ROM 0xFCB860: the count, each one's place from the
 // table; a length in 2 bytes, then the text in the codes MP3 has too), with a 0 after it.
+// The two minigames MP1 has no pages for (Same Game, Yoshi's Tongue Meeting): their names, rules and controls in the places of
+// Slot Car Derby's copies of them. ( ( ! " and ' are its pictures of the stick, A, B and Z, < is "then"; ` is ', | is !. )
+static const char* hidden_words(uint32_t n) {
+    switch (n) {
+        case 0x32B: return "Same \nGame";
+        case 0x2EE: return "Ground Pound the joint colored\ntiles to clear that section.\nThe goal is to remove them all\nto obtain the chest.\x02"; // the rules
+        case 0x2B1: return "Don`t worry| You can always\ngrab a single coin|\x02"; // the tab after them
+        case 0x365: return "Ground Pound the joint colored\ntiles to clear that section.\nThe goal is to remove them all\nto obtain the chest.\n" // both in one
+                           "\x05" "Don`t worry| You can always\ngrab a single coin|\x02";
+        case 0x3A0: return " \n  (\x0e\x0eMove\x0e!\x0e\x0eJump  \n  !<'\x0eGround Pound   \n ";
+        case 0x32D: return "Yoshi`s Tongue\nMeeting";
+        case 0x2F0: return "Save the baby Wigglers, use\nYoshi`s long tongue to help\nreach their mother.\x02";
+        case 0x2B3: return "Time it carefully|\x02";
+        case 0x367: return "Save the baby Wigglers, use\nYoshi`s long tongue to help\nreach their mother.\n\x05" "Time it carefully|\x02";
+        case 0x3A2: return " \n  !\x0e\x0eStop the tongue  \n \n ";
+    }
+    return nullptr;
+}
 extern "C" void mpu_vm_text(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t n = (uint32_t)ctx->r4, to = (uint32_t)ctx->r5, size = (uint32_t)ctx->r6;
+    if (const char* own = game == 1 ? nullptr : hidden_words(n)) { // (in its letters: a space 0x10, a dot 0x85, and so on)
+        uint32_t k = 0;
+        for (; own[k] && k < size - 1; k++) {
+            const char c = own[k];
+            wr(rdram, to + k, 1, c == ' ' ? 0x10 : c == '.' ? 0x85 : c == ',' ? 0x82 : c == '`' ? 0x5C : c == '|' ? 0xC2 : (uint8_t)c);
+        }
+        wr(rdram, to + k, 1, 0);
+        return;
+    }
     std::span<const uint8_t> rom = recomp::get_rom();
     const uint32_t table = game == 1 ? RomAt[1] + 0x1142DD0 : RomAt[0] + 0xFCB860;
     auto at = [&](uint32_t a) { return (uint32_t)(rom[a] << 24 | rom[a + 1] << 16 | rom[a + 2] << 8 | rom[a + 3]); };
@@ -1979,6 +2042,7 @@ extern "C" void mpu_vm_records(uint8_t* rdram, recomp_context* ctx) {
         { 0x4650, 0xE10, 0xE10, 0x4650, 0, 0xE10, 0xE10, 0xE10 },
         { 0x4650, 0x1518, 0xE10, 0x1518, 0, 0x4B0, 0x5DC, 0x708 },
     };
+    const int many = game == 0 ? 8 : Records; // (MP1 has eight; other things of its save come after them)
     static uint16_t kept[2][Records];
     static bool read = false;
     const auto file = recompui::file::get_app_folder_path() / "ultimate_records.txt";
@@ -1991,19 +2055,23 @@ extern "C" void mpu_vm_records(uint8_t* rdram, recomp_context* ctx) {
             std::string name;
             words >> name;
             if (name != "mp1" && name != "mp2") continue;
-            for (int k = 0, v; k < Records && words >> v; k++) if (v >= 0 && v <= 0xFFFF) kept[name == "mp2"][k] = (uint16_t)v;
+            for (int k = 0, v; k < Records && words >> v; k++) {
+                const int g = name == "mp2";
+                if (v > 0 && v <= 0xFFFF && (g || k < 8)) kept[g][k] = (uint16_t)v; // (a time of 0 is no record: nobody could beat it)
+            }
         }
     }
     const uint32_t at = win(game == 0 ? 0x800ED102u : 0x800F8C62u);
     const bool match = mp_netplay::playing();
     if (ctx->r4 != 0) {
-        for (int k = 0; k < Records; k++) MEM_H(k * 2, (gpr)(int32_t)at) = (int16_t)(match ? fresh : kept)[game][k];
+        for (int k = 0; k < many; k++) MEM_H(k * 2, (gpr)(int32_t)at) = (int16_t)(match ? fresh : kept)[game][k];
         return;
     }
     if (match) return;
     bool changed = false;
-    for (int k = 0; k < Records; k++) {
+    for (int k = 0; k < many; k++) {
         const uint16_t v = (uint16_t)MEM_HU(k * 2, (gpr)(int32_t)at);
+        if (v == 0) continue;
         changed |= v != kept[game][k];
         kept[game][k] = v;
     }
@@ -2046,6 +2114,21 @@ extern "C" void mpu_vm_motion_read(uint8_t* rdram, gpr file) {
         if (at >= 0x100000) return; // (read before: its places are addresses by now)
         if (MEM_HU(at + 4, file) & 0x8000) MEM_H(at + 4, file) = 0;
     }
+}
+// The room MP3's loader builds a model's lists in (src/us.toml, 0x800227F0; the 4000 every one gets are added after): more for
+// theirs. MP3's own models keep theirs.
+static uint32_t list_room = 0, list_was = 0, list_faces = 0;
+extern "C" gpr mpu_vm_list_more(uint8_t* rdram, gpr room, gpr faces) {
+    const uint32_t n = (uint32_t)faces & 0xFFFF;
+    list_was = (uint32_t)room + 0xFA0;
+    list_faces = n;
+    if ((loading || mpu_vm_models(rdram)) && (uint32_t)room < n * 128) room = (gpr)(int32_t)((uint32_t)room + std::min(n * 96, 0xA000u));
+    list_room = (uint32_t)room + 0xFA0;
+    return room;
+}
+extern "C" void mpu_vm_list_used(uint32_t size) { // tests: a list that is longer than its room, or would have been
+    static const bool on = getenv("MPU_VM_LOG") != nullptr;
+    if (on && size > list_was) fprintf(stderr, "[ultimate-vm] list: %X bytes, %d faces, MP3's room %X, now %X%s\n", size, list_faces, list_was, list_room, size > list_room ? " TOO SMALL" : "");
 }
 extern "C" void mpu_vm_material(uint8_t* rdram, gpr material, gpr picture, gpr* high, gpr* low) {
     if (game != 0) return;

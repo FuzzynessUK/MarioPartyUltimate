@@ -15,9 +15,11 @@ namespace launcher {
         static const bool none = std::getenv("MPU_LAB_NOROMS") != nullptr; // tests: a first start's page
         return !none && (game == 3 ? recomp::is_rom_valid(game_id) : mpu_has_rom(game));
     }
-    void show_rom(Rom& r, bool on) {
-        r.state->set_text(on ? "Ready" : "Not found");
-        r.state->set_color(on ? Color{ 130, 245, 130, 255 } : Color{ 255, 190, 90, 255 });
+    bool wrong3 = false; // a file chosen for Mario Party 3 that wasn't it
+    bool is_wrong(int game) { return game == 3 ? wrong3 && !has(3) : !mpu_rom_wrong(game).empty(); }
+    void show_rom(Rom& r, bool on, bool bad = false) {
+        r.state->set_text(on ? "Ready" : bad ? "Wrong ROM" : "Not found");
+        r.state->set_color(on ? Color{ 130, 245, 130, 255 } : bad ? Color{ 255, 110, 100, 255 } : Color{ 255, 190, 90, 255 });
         if (r.choose == nullptr) return;
         r.choose->set_text(words(on ? "Change" : "Choose ROM"));
         r.choose->apply_button_style(on ? ButtonStyle::Tertiary : ButtonStyle::Warning);
@@ -41,10 +43,14 @@ namespace launcher {
             list[g].choose->add_pressed_callback([g, press]() { press(g); });
         }
     }
-    std::string not_that(int game) { return std::string("That file isn't the USA version of ") + kNames[game] + ". Nothing was changed."; }
-    void refresh(const std::string& said) {
-        const bool can = has(3), all = can && has(1) && has(2);
-        for (int g = 1; g < 4; g++) show_rom(roms[g], has(g));
+    std::string not_that(int game, const std::filesystem::path& path) {
+        const std::string why = mpu_rom_problem(game, path);
+        return why.empty() ? std::string("That file isn't the USA version of ") + kNames[game] + "." : why;
+    }
+    void refresh(std::string said) {
+        const bool stop = is_wrong(1) || is_wrong(2), can = has(3) && !stop, all = can && has(1) && has(2);
+        for (int g = 1; g < 4; g++) show_rom(roms[g], has(g), is_wrong(g));
+        if (said.empty() && stop) said = mpu_rom_wrong(is_wrong(1) ? 1 : 2);
         play->set_enabled(can);
         line->set_text(!said.empty() ? said : !can ? "Choose your Mario Party 3 (USA) ROM to start." :
             !all ? "You can play now. The missing game's boards and minigames are left out until you choose its ROM." : "All three games are ready.");
@@ -55,6 +61,7 @@ namespace launcher {
         recompui::hide_all_contexts();
     }
     void chosen(int game, const std::filesystem::path& path) {
+        const bool before = has(game);
         bool good = game == 3 ? recomp::select_rom(path, game_id) == recomp::RomValidationError::Good : mpu_choose_rom(game, path);
         if (good && game == 3) { // (it is stored: the list of valid ones is only made by looking again)
             recomp::check_all_stored_roms();
@@ -63,8 +70,9 @@ namespace launcher {
         Skin skin;
         ContextId ctx = recompui::get_launcher_context_id();
         in_context(ctx, [&]() {
-            refresh(good ? "" : not_that(game));
-            if (good && has(3)) play->focus();
+            if (game == 3) wrong3 = !good;
+            refresh(good ? "" : not_that(game, path) + (before ? " The one you had is kept." : ""));
+            if (good && has(3) && !is_wrong(1) && !is_wrong(2)) play->focus();
         });
         fprintf(stderr, "[ultimate] Mario Party %d's ROM chosen: %s; there now: %d%d%d\n", game, good ? "good" : "no", has(1), has(2), has(3));
         if (good && has(1) && has(2) && has(3)) start(); // (nothing more to ask)
@@ -83,8 +91,8 @@ namespace launcher {
     Rom shown[4] = {};
     bool roms_new = false;
     void refresh_roms(const std::string& said) {
-        show_rom(shown[1], has(1));
-        show_rom(shown[2], has(2));
+        show_rom(shown[1], has(1), is_wrong(1));
+        show_rom(shown[2], has(2), is_wrong(2));
         show_rom(shown[3], true);
         roms_add->set_display(roms_new ? Display::Flex : Display::None);
         roms_line->set_text(!said.empty() ? said : roms_new ? "The game starts again to add it." :
@@ -96,7 +104,7 @@ namespace launcher {
         roms_new |= good && game != 3;
         fprintf(stderr, "[ultimate] Game ROMs: Mario Party %d's chosen: %s\n", game, good ? "good" : "no");
         edit_title([&]() {
-            refresh_roms(!good ? not_that(game) : game == 3 && !roms_new ? "Mario Party 3's ROM is ready." : "");
+            refresh_roms(!good ? not_that(game, path) + (has(game) ? " The one you had is kept." : "") : game == 3 && !roms_new ? "Mario Party 3's ROM is ready." : "");
             if (good && roms_new) roms_add->focus();
         });
     }
@@ -170,6 +178,6 @@ namespace launcher {
         item("Mods", []() { settings(recompui::config::mods::id); });
         item("Exit", []() { ultramodern::quit(); });
         refresh("");
-        ctx.set_autofocus_element(has(3) ? play : roms[3].choose);
+        ctx.set_autofocus_element(!has(3) ? roms[3].choose : is_wrong(1) ? roms[1].choose : is_wrong(2) ? roms[2].choose : play);
     }
 }

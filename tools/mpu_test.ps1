@@ -72,7 +72,7 @@ $env:RT64_FRAME_DUMP_UI = if ($ui) { "1" } else { "0" }  # -ui: the window's pic
 $shots = @()
 $inputFile = Join-Path $out "input.txt"; Set-Content $inputFile "0 0 0"
 $env:MPU_TEST_INPUT = $inputFile
-$btn = @{ A=0x8000; B=0x4000; Z=0x2000; START=0x1000; DU=0x0800; DD=0x0400; DL=0x0200; DR=0x0100; L=0x20; R=0x10; CU=8; CD=4; CL=2; CR=1 }
+$btn = @{ A=0x8000; B=0x4000; Z=0x2000; START=0x1000; DU=0x0800; DD=0x0400; DL=0x0200; DR=0x0100; L=0x20; R=0x10; CU=8; CD=4; CL=2; CR=1; LZ=0x2020; CDB=0x4004 }
 $rom = Join-Path $root ("roms\" + $rom)
 $argline = (@("--offscreen", $(if ($launcher) { "--no-boot" } else { "--boot" }), "--window", $size, "`"--rom=$rom`"") + @($extra -split ' ' | Where-Object { $_ })) -join ' '
 $dir = (Resolve-Path $dir).Path

@@ -190,5 +190,7 @@ static const MpuMinigame sMpuMinigames[] = {
     { 1, 39, 0, "MARIO BANDSTAND", "Mario Bandstand" },
     { 1, 47, 0, "HOT ROPE JUMP", "Hot Rope Jump" },
     { 1, 48, 2, "HANDCAR HAVOC", "Handcar Havoc" },
+    { 1, 7, 8, "SAME GAME", "Same Game" },
+    { 1, 9, 0, "YOSHI'S TONGUE MEETING", "Yoshi's Tongue Meeting" },
 };
 #define MPU_MINIGAME_COUNT (s32)(sizeof(sMpuMinigames) / sizeof(sMpuMinigames[0]))

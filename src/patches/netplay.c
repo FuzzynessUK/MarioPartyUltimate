@@ -177,7 +177,7 @@ void netplay_loader_stopped(s32 loader) {
     loader_seen[loader] = frame;
 }
 
-NETPLAY_STATE static u32 pads_read[PORTS]; // the frame + 1 a board's event last read each pad (src/game/ultimate_online.cpp)
+NETPLAY_STATE static u32 pads_read[PORTS + 1]; // the frame + 1 a board's event last read each pad (src/game/ultimate_online.cpp)
 NETPLAY_STATE static u32 mask_now; // this frame's, kept with it: a rollback's frames are fingerprinted a few later
 static u32 noise_mask(void) {
     u32 mask = 0;
@@ -192,9 +192,13 @@ static u32 noise_mask(void) {
 }
 
 // @recomp This PC's readings and facts to the engine, and every PC's back, online; then the game's folding of them.
+// Boo at somebody's coins: START doesn't pause the board till his victim's two seconds of pressing A are over (the word after
+// the pads'; MP3's boards mark it themselves, us.toml's mpu_theft). frames: at most so long; 0 over.
+void mpu_theft_for(s32 frames) { pads_read[PORTS] = frames > 0 ? frame + frames : 0; }
 void mpu_vm_pads_read(void); // src/game/ultimate_vm.cpp
 void frame_facts_sounds(void); // patches/frame_facts.c
 void mpu_vm_sounds_put_right(void); // patches/ultimate_vm.c
+u16 mpu_buttons_asked(void); // patches/ultimate_vm.c
 RECOMP_PATCH s16 FlushController(void) {
     u32 io[IO_WORDS];
     u16 pressed[PORTS], repeat[PORTS];
@@ -256,7 +260,7 @@ RECOMP_PATCH s16 FlushController(void) {
             n++;
         }
         for (p = 0; p < PORTS; p++) {
-            D_800D5558_main[p] = pressed[p];
+            D_800D5558_main[p] = pressed[p] & mpu_buttons_asked();
             D_800D1244_main[p] = repeat[p];
         }
     }

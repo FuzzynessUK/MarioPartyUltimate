@@ -57,6 +57,8 @@ void mpu_reset_now(void);
 void mpu_debug_frame(void);
 void mpu_run_frame(void);
 void mpu_vm_sounds(void);
+void mpu_voice_memory(u32* to, u32 size); // (ultimate_voices.inl)
+static u32 sVoiceWaves[128][6]; // (this copy's own: the waves of the voices chosen here)
 extern u8 D_800A176C_main; // set from a change of scene's asking until the new one is loaded
 static s32 reset_wanted;
 
@@ -78,6 +80,7 @@ RECOMP_PATCH void func_8004D7D8_main(void) {
     frame_now++;
     frame_refreshes = frame_now * 2;
     mpu_vm_sounds(); // (a board of MP1's: patches/ultimate_vm.c)
+    mpu_voice_memory(sVoiceWaves[0], sizeof(sVoiceWaves));
     facts = facts_here();
     facts_from = frame_now;
     // Online play then puts every PC's facts, joined, in place of these (frame_facts_agreed, from patches/netplay.c's

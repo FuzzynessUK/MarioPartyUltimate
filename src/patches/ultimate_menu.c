@@ -20,6 +20,7 @@
 // a player, left/right the character, A person or computer, Z or B back to the list.
 
 #include "ultimate_minigames.h"
+#include "ultimate_goals.h"
 ROLLBACK_STATE_BEGIN // (what this file keeps is the game's state)
 
 // What each player holds as a minigame starts (it is played as on a board, where a minigame can take coins): the
@@ -276,6 +277,11 @@ RECOMP_PATCH s32 omOvlReturnEx(s16 level) {
     return 1;
 }
 s32 mpu_ui_skip_rules(void); // the minigames' pages: Skip Instructions (in a match, the host's)
+static s32 lab_pilot(void) { // tests: a computer plays for the person too
+    s32 lab[20];
+    return mpu_lab_get(lab) && lab[19];
+}
+static s32 sGoalCoins; // Bash 'n' Cash in the speedrun: twenty to begin with, as on Minigame Island
 static void play(s32 index) {
     const MpuMinigame* mg = &sMpuMinigames[index];
     const s32 skip = mpu_ui_skip_rules();
@@ -287,10 +293,11 @@ static void play(s32 index) {
             GwPlayer[i].pad = i;
             GwPlayer[i].group = group_of(mg->type, i);
             GwPlayer[i].cpu_difficulty = sLevel[i];
-            GwPlayer[i].stat = sCpu[i] ? (GwPlayer[i].stat | PLAYER_IS_CPU) : (GwPlayer[i].stat & ~PLAYER_IS_CPU);
+            GwPlayer[i].stat = sCpu[i] || lab_pilot() ? (GwPlayer[i].stat | PLAYER_IS_CPU) : (GwPlayer[i].stat & ~PLAYER_IS_CPU);
             GwPlayer[i].gameCoin = GwPlayer[i].bonusCoin = GwPlayer[i].checkCoin = 0;
-            GwPlayer[i].coin = MPU_START_COINS;
+            GwPlayer[i].coin = sGoalCoins ? sGoalCoins : MPU_START_COINS;
         }
+        sGoalCoins = 0;
         sPlaying = index;
         sMiniType = mg->type;
         GwSystem.current_player_index = 0;
@@ -299,7 +306,7 @@ static void play(s32 index) {
         mpu_vm_lone(0);
         D_800CC698_main = mg->type == 3 ? MPU_BATTLE_STAKE * 4 : 0; // (what its rules tell)
         mpu_vm_items(0);
-        mpu_vm_minigame(mg->game, mg->game == 1 ? mp1_overlay(mg->id) : mp2_overlay(mg->id), mg->id, skip ? -1 : 1);
+        mpu_vm_minigame(mg->game, mg->game == 1 ? mp1_overlay(mg->id) : mp2_overlay(mg->id), mg->id, skip || mg->type == 9 ? -1 : 1); // (9: MP1 has no rules for them)
         omOvlCallEx(0x48, 5, 0x192);
         return;
     }
@@ -354,7 +361,7 @@ static void play(s32 index) {
         GwPlayer[i].pad = i;
         GwPlayer[i].group = group_of(mg->type, i);
         GwPlayer[i].cpu_difficulty = sLevel[i];
-        GwPlayer[i].stat = sCpu[i] ? (GwPlayer[i].stat | PLAYER_IS_CPU) : (GwPlayer[i].stat & ~PLAYER_IS_CPU);
+        GwPlayer[i].stat = sCpu[i] || lab_pilot() ? (GwPlayer[i].stat | PLAYER_IS_CPU) : (GwPlayer[i].stat & ~PLAYER_IS_CPU);
         GwPlayer[i].gameCoin = GwPlayer[i].bonusCoin = 0;
         GwPlayer[i].coin = MPU_START_COINS; // coins to lose or bet (Bash 'n' Cash, battles); the result is the change
         GwPlayer[i].checkCoin = 0;
@@ -479,7 +486,7 @@ void mpu_debug_frame(void) {
 static s32 sDuels;           // the Party page's option: whose duels every board's duel wheel has, 2 MP2's, 3 MP3's, else both
 static s32 sOnePGames;       // and whose minigames the 1P spaces of MP1's boards: 0 item spaces, 1 all, 2 MP2's, 3 MP3's
 
-extern s32 mpu_hidden_from, mpu_banks; // (ultimate_boards.c; in the word above the wheel's)
+extern s32 mpu_hidden_from, mpu_banks, mpu_duel_always, mpu_chaos; // (ultimate_boards.c; in the word above the wheel's)
 static s32 sWheelGame;       // the Party page's option: whose minigames the wheel (and battles) has, 0 every game's, 1..3, 4 the Custom list's
 static s32 sCustom[6];       // the Custom list, a bit a minigame of ultimate_minigames.h
 static void recents_forget(void);
@@ -535,6 +542,8 @@ static void load_party(void) {
     sWheelGame = sSave.wheel & 0xFF;
     mpu_hidden_from = sSave.wheel >> 8 & 3;
     mpu_banks = sSave.wheel >> 10 & 3;
+    mpu_duel_always = sSave.wheel >> 12 & 1;
+    mpu_chaos = sSave.wheel >> 13 & 3;
     for (i = 0; i < 6; i++) sCustom[i] = sSave.custom[i];
     recents_forget();
     mpu_mushrooms_set(sSave.mushrooms);
@@ -585,10 +594,12 @@ RECOMP_PATCH void func_800500E0_main(s32 all) {
     s32 i;
     if (sBoardChosen != 0) {
         if (!sHadSave) _ClearFlag(0x16);
+        // (the last turn is over: the party goes to its results, and a turn past the last would be there to load)
+        if (GwSystem.total_turns > 0 && GwSystem.current_turn > GwSystem.total_turns) return;
         sSave.version = 1;
         sSave.board = sBoardChosen;
         sSave.duels = sDuels;
-        sSave.wheel = sWheelGame | mpu_hidden_from << 8 | mpu_banks << 10;
+        sSave.wheel = sWheelGame | mpu_hidden_from << 8 | mpu_banks << 10 | mpu_duel_always << 12 | mpu_chaos << 13;
         for (i = 0; i < 6; i++) sSave.custom[i] = sCustom[i];
         sSave.mushrooms = mpu_mushrooms_word;
         sSave.one_p = sOnePGames;
@@ -623,7 +634,7 @@ static void start_duel_mode(s32 map, const s32* p) {
     sBoardChosen = 0;
     sDuels = 3; // (its minigames are its own)
     sWheelGame = 3;
-    mpu_hidden_from = mpu_banks = 0;
+    mpu_hidden_from = mpu_banks = mpu_duel_always = mpu_chaos = 0;
     recents_forget();
     mpu_mushrooms_set(0);
     sOnePGames = 0;
@@ -671,6 +682,8 @@ static void start_party(void) {
     sWheelGame = p[16] & 0xFF;
     mpu_hidden_from = p[16] >> 8 & 3;
     mpu_banks = p[16] >> 10 & 3;
+    mpu_duel_always = p[16] >> 12 & 1;
+    mpu_chaos = p[16] >> 13 & 3;
     for (i = 0; i < 6; i++) sCustom[i] = p[29 + i];
     recents_forget();
     mpu_mushrooms_set(p[17]);
@@ -829,7 +842,8 @@ static void menu_frame(omObjData* obj) {
         mpu_ui_players(io, 0);
         for (i = 0; i < 4; i++) {
             sChr[i] = io[i];
-            sCpu[i] = io[4 + i];
+            sCpu[i] = io[4 + i] & 1;
+            sLevel[i] = io[4 + i] >> 4;
         }
         if (a >= 1000 && a - 1000 < MPU_MINIGAME_COUNT) {
             play(a - 1000);
@@ -924,6 +938,9 @@ void mpu_reset_to_title(void) {
     sMgUi = 0;
     sPlaying = -1;
     sForeign = 0;
+    sShowGoes = 0;
+    sVmFor = 0;
+    sGoalCoins = 0;
     sBoardChosen = 0;
     mpu_board = 0;
     mpu_lab_log(2, 5000, 0);
@@ -1209,7 +1226,7 @@ RECOMP_PATCH s32 MBItemFindEmpty(s32 player) {
 // Mushroom, 7 Boo Bell, 8 Bowser Suit, 9 Magic Lamp) as MP3's. The Bowser Bomb is Ultimate's own
 // item 21 (ultimate_items.c).
 s32 mpu_items_out_mp2(void); // ultimate_items.c
-static s32 mp2_item_to_mp3(s32 item) {
+s32 mp2_item_to_mp3(s32 item) {
     static const s8 map[10] = { 0, 1, 6, 21, 8, 5, 10, 11, 13, 14 };
     return (item >= 0 && item < 10) ? map[item] : -1;
 }
@@ -1233,7 +1250,7 @@ static s32 vm_board_start(const MpuMinigame* mg, s32 what, s32 type, const s32* 
     mpu_vm_minigame(mg->game, mg->game == 1 ? mp1_overlay(mg->id) : mp2_overlay(mg->id), mg->id, !GwSystem.show_minigame_explanations); // (MP3's: 1 hides them)
     return 1;
 }
-static s32 mp2_item_to_mp3(s32 item);
+s32 mp2_item_to_mp3(s32 item);
 static void vm_board_done(s32 how, const s32* coins, const s32* bonus) {
     s32 k, won[4];
     const s32 what = sVmFor;

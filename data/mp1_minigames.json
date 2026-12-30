@@ -50,5 +50,7 @@
  {"id": 53, "overlay": 51, "name": "Paddle Battle", "type": 1},
  {"id": 54, "overlay": 52, "name": "Bumper Ball Maze 3", "type": 8},
  {"id": 55, "overlay": 36, "name": "Coin Shower Flower", "type": 1},
- {"id": 56, "overlay": 27, "name": "Hammer Drop", "type": 0}
+ {"id": 56, "overlay": 27, "name": "Hammer Drop", "type": 0},
+{"id": 7, "overlay": 6, "name": "Same Game", "type": 8, "remade": true, "also": 3},
+{"id": 9, "overlay": 8, "name": "Yoshi's Tongue Meeting", "type": 0, "remade": true, "also": 3}
 ]

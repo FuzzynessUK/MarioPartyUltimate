@@ -393,6 +393,8 @@ s32 mpu_extras; // the party's: 1 no bonus stars, 2 | 4 how many Game Guys (3 no
                 // (16 bits); then 2 bits each: MP1's mushroom and Mini-Game spaces added to MP2's and MP3's boards; 1 << 27
                 // one battle space added to MP1's boards, not two, 1 << 29 none, 1 << 31 MP1's Bumper Ball Mazes on the wheels
 static s16 sShopSpace = -1;
+s32 mpu_duel_always; // players on one space duel in any turn, not only the last five (in the same word)
+s32 mpu_chaos; // Chaos Mode: 1 the spaces are drawn by lot, 2 anew every turn (in the same word)
 s32 mpu_banks; // bank spaces added to MP1's boards (in the word above the wheel's, ultimate_menu.c)
 static s16 sBankSpace[2] = { -1, -1 };
 static s32 sFresh; // the spaces were just made
@@ -714,6 +716,10 @@ static void start_by(s16 space) {
     }
 }
 
+// A star place that is no place for him: the star's, a false one's, and on Spiny Desert its own mirage's (the board's word).
+static s32 dark_not(s32 k, s32 now) {
+    return k == now || paths()->stars[k][0] == sFakeSpace || (board() == 0 && GwSystem.current_board_index == 2 && k == GwSystem.boardData.halfWordBytes[0]);
+}
 static void dark_made(void) {
     const s16 (*stars)[2] = paths()->stars;
     s32 now = GwSystem.star_spawn_indices[GwSystem.current_star_spawn], k, was = sDarkSpace;
@@ -723,9 +729,9 @@ static void dark_made(void) {
     }
     if (sDarkAt >= 0 && sDarkAt != now) sDarkWaits = 0;
     if (sDarkWaits) return; // (the star has not gone yet)
-    if (sDarkAt < 0 || sDarkAt == now || stars[sDarkAt][0] == sFakeSpace) {
+    if (sDarkAt < 0 || dark_not(sDarkAt, now)) {
         k = rand8() & 7;
-        while (k == now || stars[k][0] == sFakeSpace) k = (k + 1) & 7;
+        while (dark_not(k, now)) k = (k + 1) & 7;
         sDarkAt = k;
     }
     sDarkSpace = stars[sDarkAt][0];
@@ -955,11 +961,14 @@ static void bank_visit(s16 at) {
     }
 }
 
+s32 mpu_vm_bowser_bank(void); // (ultimate_vm.c)
 static void mp2_bank(void) {
     const s16 (*bk)[2] = paths()->banks;
     s16 at = MBMasuCurGet();
     for (; (*bk)[0] >= 0 && (*bk)[0] != at; bk++) {}
-    if ((*bk)[0] >= 0) bank_visit(at);
+    if ((*bk)[0] < 0) return;
+    mpu_board_log(10, at, GwSystem.bank_coins);
+    if (!mpu_vm_bowser_bank()) bank_visit(at);
 }
 
 // The item shop: Chilly Waters' own (MB1Ev_ShopMasu, asm), which pops its shop up beside its two shop spaces (119, 124).
@@ -967,6 +976,15 @@ static void mp2_bank(void) {
 // painted on the board.
 void MB1Ev_ShopMasu(void);
 #define SHOP_STOCK (*(s32*)0x8011E1D8) // which of Chilly's two shops' goods
+s32 mpu_vm_bowser_shop(void); // (ultimate_vm.c)
+// Who keeps the shop says so as MP3's comes up beside its space (0x8010BAC8): Baby Bowser, or Toad, who has another
+// voice for a player he can sell nothing to (no coins, three items, the last turn). A shop that opens only its window is silent.
+static void shop_voice(s32 host) {
+    s32 me = GwSystem.current_player_index;
+    if (me >= 4) return;
+    HuAudFXPlay(host == 2 ? 0x2A0
+                : GwPlayer[me].coin == 0 || MBItemFindEmpty(me) == -1 || GwSystem.current_turn == GwSystem.total_turns ? 0x29A : 0x298);
+}
 static void mp2_shop(void) {
     const s16 (*sh)[2] = paths()->shops;
     GW_PLAYER* p = MBPlayerGet(GwSystem.current_player_index);
@@ -977,11 +995,17 @@ static void mp2_shop(void) {
         return;
     }
     mpu_board_log(12, at, (*sh)[1]);
+    if (at == 131 && mpu_vm_bowser_shop()) { // (Bowser Land's second alone: its first, 140, has the code of every board's shop)
+        MBMasuCurSet(at);
+        return;
+    }
     SHOP_STOCK = 0;
     {
         s16* who = (s16*)((u8*)&GwSystem + 0x54); // whose shop it is: 0 either's, 1 Toad's, else Baby Bowser's
         s32 lab[20], was = *who;
         if (mpu_lab_get(lab) && lab[18] == 995) *who = 2; // (Debug Tests)
+        if (*who == 0) *who = rand8() % 3 == 0 ? 2 : 1; // (MP3's own odds)
+        shop_voice(*who);
         MB1Ev_ShopMasu();
         *who = was;
     }
@@ -1017,8 +1041,8 @@ static s32 own_star(void) {
 static void own_star_place(s16* star, s16* guide) {
     if (board() == MP1_YOSHI) {
         s32 swapped = mpu_vm_on() ? mpu_vm_word1(5) : sWords[0]; // (Toad and Bowser have changed islands)
-        *star = swapped ? 74 : 76; // (MP1's 0x800F7E24: on 74 Bowser waits until they have)
-        *guide = swapped ? 58 : 59;
+        *star = swapped ? 76 : 74; // (MP1's 0x800F7E24, 0x800F7E8C: on 74 Bowser waits once they have, on 76 until then)
+        *guide = swapped ? 59 : 58;
     } else {
         *star = 60;
         *guide = 4;
@@ -1029,7 +1053,7 @@ static void eruption_show(void) {
     s32 i;
     if (mpu_vm_on()) { // MP1's own code says (vm_types_in_chain); the star places, laid as blue after it, are red too
         for (i = 0; i < gTotalSpaces && i < 256; i++) {
-            if (mpu_vm_space(i) == 2 && MBMasuGet(i)->space_type == 1) MBMasuTypeSet(i, 2);
+            if (mpu_vm_space(i) == 2 && MBMasuGet(i)->space_type == 1 && !(mpu_chaos && sMp1Own[i] == 2)) MBMasuTypeSet(i, 2);
         }
         func_800EBDAC_shared_board();
         return;
@@ -1046,9 +1070,8 @@ static void eruption_show(void) {
 }
 extern Object* D_8011FA70_ChillyWaters; // the star where it stands
 
-// What an event changed on an MP1 board, shown here.
-static void mp1_event_shown(void) {
-    if (board() == MP1_MAGMA) eruption_show();
+// Where Yoshi's Toad is now. (The board's places are laid before its own program says which island he starts on.)
+static void own_star_now(void) {
     if (own_star()) {
         s16 star, guide;
         s32 i;
@@ -1065,6 +1088,12 @@ static void mp1_event_shown(void) {
         if (D_8011FA70_ChillyWaters != NULL) D_8011FA70_ChillyWaters->coords = MBMasuGet(guide)->coords;
         func_800EBDAC_shared_board();
     }
+}
+
+// What an event changed on an MP1 board, shown here.
+static void mp1_event_shown(void) {
+    if (board() == MP1_MAGMA) eruption_show();
+    own_star_now();
 }
 
 // Horror Land by night has its own picture (MP2's store, 0x15).
@@ -1210,16 +1239,17 @@ static void guide_show(void) {
 }
 
 // Eternal Star's seven stars, each with a Baby Bowser: the spaces look it (a Chance Time one where a star has gone, as
-// on the original), and MP3's idea of "the star" (its items') is one of those still there.
+// on the original), and MP3's idea of "the star" (its items') is one of those still there: any of them, drawn each time the board comes up (the Magic Lamp's
+// genie, the user's rule).
 extern Object* D_8011FA78_ChillyWaters[];
 s32 mpu_vm_space(s16 space);
 static void eternal_stars(void) {
-    s32 i, any = -1;
+    s32 i, any = -1, many = 0;
     if (board() != MP1_ETERNAL) return;
     for (i = 0; i < 7; i++) {
         s32 there = mpu_vm_space(mb1ev_StarMasu[i]) == 5;
         MBMasuTypeSet(mb1ev_StarMasu[i], there ? 0xE : 5);
-        if (there && any < 0) any = i;
+        if (there && rand8() % ++many == 0) any = i;
     }
     if (any >= 0) GwSystem.star_spawn_indices[GwSystem.current_star_spawn] = any;
     if (D_8011FA70_ChillyWaters != NULL) MBModelDispOff(D_8011FA70_ChillyWaters);
@@ -1700,7 +1730,7 @@ static void mushroom_event(void) {
 // landing there, then under another. What is in it is one of three, as likely each: Boo (the board's own, or MP1's: Board Changes),
 // With both games' it is MP3's three blocks, and what is in the one found one of six, as likely each (user, 29 Dec): MP3's own in
 // half of them. Koopa Troopa, who gives 20 coins, and Bowser, who takes some: MP1's scenes 0x60 and 0x45. (its 0x8005727C, 0x80041C64)
-s32 mpu_hidden_from; // whose hidden blocks: 0 MP3's, 1 MP1's, 2 both
+s32 mpu_hidden_from; // whose hidden blocks: 0 MP3's, 1 MP1's, 2 both, 3 none
 extern s16 kakusiMasuStar, kakusiMasuCoin, kakusiMasuItem;
 s32 mpu_vm_boo_here(void);
 void mpu_vm_hidden_scene(s32 scene);
@@ -1758,8 +1788,8 @@ static void hidden_event(void) {
     omDelPrcObj(NULL);
 }
 static void hidden_blocks(s16 space) { // someone has landed there; before the space's own
-    if (mpu_hidden_from == 1) kakusiMasuStar = kakusiMasuCoin = kakusiMasuItem = -1; // (MP3 has none)
-    if ((mpu_hidden_from == 0 && !hidden_debug()) || GwSystem.current_player_index > 3) return;
+    if (mpu_hidden_from & 1) kakusiMasuStar = kakusiMasuCoin = kakusiMasuItem = -1; // (MP3 has none)
+    if (((mpu_hidden_from == 0 || mpu_hidden_from == 3) && !hidden_debug()) || GwSystem.current_player_index > 3) return;
     if (hidden_debug()) {
         if (!hidden_place(space)) return;
     } else if (mpu_hidden_from == 2) {
@@ -1850,8 +1880,12 @@ static void shop_event(void) {
     HuPrcSleep(8);
     mpu_board_log(12, at, -1);
     if (board() > 0) {
+        s32 was = GwSystem.forceShopHost;
+        if (was == 0) GwSystem.forceShopHost = rand8() % 3 == 0 ? 2 : 1; // (MP3's own odds)
+        shop_voice(GwSystem.forceShopHost);
         SHOP_STOCK = 0;
         MB1Ev_ShopMasu();
+        GwSystem.forceShopHost = was;
     } else own_shop();
     MBMasuCurSet(at);
     landing_over();
@@ -1866,6 +1900,7 @@ static void new_shop(void) {
     // (its host as often Toad as Baby Bowser: MP3's own is Toad two times in three; 1 Toad, 2 Baby Bowser)
     if (GwSystem.forceShopHost == 0) GwSystem.forceShopHost = 1 + (rand8() >> 3 & 1);
     mpu_board_log(12, at, -1 - GwSystem.forceShopHost);
+    shop_voice(GwSystem.forceShopHost);
     SHOP_STOCK = 0;
     MB1Ev_ShopMasu();
     GwSystem.forceShopHost = 0;
@@ -2024,6 +2059,7 @@ static void parade_test(s32 playerNo, s32 way) {
 }
 static s16 sTestLink = -1, sTestIdx; // MP3's boards: the way on he is given, whatever the board says as he sets off
 static s32 sTestHappening;
+static void chaos_turn(void);
 static s32 event_test(s32 playerNo) {
     s32 lab[20], want, tries;
     s16 l, i;
@@ -2104,6 +2140,10 @@ static s32 event_test(s32 playerNo) {
         want = sBankSpace[playerNo & 1];
         bank_pass = playerNo == 1;
     }
+    if (want == 991) { // (a board of MP2's bank: two pass it, two land there)
+        want = paths()->banks[0][0];
+        bank_pass = playerNo < 2;
+    }
     if (want == 996) want = sShopSpace; // (the one Ultimate adds)
     if (want == 995) want = 997;
     if (want == 994) want = paths()->shops[0][0]; // (Baby Bowser's shop, mp2_shop)
@@ -2152,6 +2192,7 @@ RECOMP_PATCH Process* func_800DD6C4_shared_board(s32 playerNo) {
     Process* proc;
     DiceData* data;
 
+    chaos_turn();
     event_test(playerNo);
 
     if (playerNo < 4 && (sPoisoned >> playerNo & 1)) {
@@ -2805,6 +2846,16 @@ static s32 steps_near(s16 a, s16 b) { // within two steps on some path
     }
     return 0;
 }
+// On Wario's Battle Canyon nobody can use a shop beside a cannon (the four and Bowser's): none within two steps of one, nor
+// right by it on another path.
+static s32 by_cannon(s16 space) {
+    static const u8 cannons[] = { 101, 90, 107, 103, 94 };
+    s32 i;
+    for (i = 0; i < 5; i++) {
+        if (steps_near(space, cannons[i]) || dist2(MBMasuGet(space), MBMasuGet(cannons[i])) < 40.0f * 40.0f) return 1;
+    }
+    return 0;
+}
 #define NEW_MUSHROOM 16 // MP1's, item spaces to everything else
 #define NEW_MINI 17
 static s32 new_space(s32 type, s32 side, s32 events) { // side: -1 the left half only, 1 the right
@@ -2825,6 +2876,7 @@ static s32 new_space(s32 type, s32 side, s32 events) { // side: -1 the left half
             for (; q->space >= 0 && !steps_near(i, q->space); q++) {}
             if (q->space >= 0) continue;
             if (board() == MP1_LUIGI && i >= 45 && i <= 48) continue; // (the top left corner, behind its door)
+            if (board() == MP1_WARIO && by_cannon(i)) continue;
         }
         if (side != 0 && (s->coords.x > (left + right) * 0.5f) != (side > 0)) continue;
         far[i] = 1.0e12f;
@@ -2853,7 +2905,7 @@ static s32 new_space(s32 type, s32 side, s32 events) { // side: -1 the left half
 // MP1's mushroom and Mini-Game spaces on a board of MP2's or MP3's.
 static s32 mp1_spaces_on(void) {
     s32 lab[20];
-    return (mpu_extras >> 23 & 15) != 0 || (mpu_lab_get(lab) && (lab[16] == 8 || lab[16] == 10));
+    return (mpu_extras >> 23 & 15) != 0 || mpu_chaos || (mpu_lab_get(lab) && (lab[16] == 8 || lab[16] == 10));
 }
 static void mp1_spaces(s32 events) {
     s32 i, mushrooms = mpu_extras >> 23 & 3, minis = mpu_extras >> 25 & 3;
@@ -2888,12 +2940,75 @@ static void mp3_board_spaces(void) {
     }
     func_800EBDAC_shared_board();
 }
+// Chaos Mode. Every space somebody can land on is of a kind drawn by lot, from the party's own number (so the same on every
+// computer and after a load) and, with 2, the turn's. The paths, the star, the start, shops, banks and whatever else stands
+// on the board stay, so the star is there to be had as ever. A happening space is one only where the board has an event.
+static u8 sChaosWas[256];
+static event_list_entry* sChaosEvent[256];
+static s32 sChaosTurn;
+static s32 chaos_space(s32 i) { // one of those: its kind may change (2: a happening space)
+    event_list_entry* e = MBMasuGet(i)->event_list;
+    s32 was = sChaosWas[i], land = 0, other = 0;
+    if (was != 1 && was != 2 && was != 4 && was != 5 && was != 6 && was != 9 && was != 12 && was != 15) return 0;
+    for (; e != NULL && e->activation_type != 0; e++) {
+        if (e->activation_type == 3) land = 1;
+        else other = 1;
+    }
+    if (was == 4) return land && !other ? 2 : 0;
+    return !land;
+}
+static void chaos_paint(void) {
+    static const u8 kinds[] = { 1, 1, 1, 1, 1, 2, 2, 2, 2, 5, 5, 6, 6, 9, 9, 12, 12, 15, 15, NEW_MUSHROOM, NEW_MUSHROOM, NEW_MINI, NEW_MINI };
+    s32 i, kind, stays, what;
+    sChaosTurn = GwSystem.current_turn;
+    sDraw = (mpu_extras >> 7 & 0xFFFF) * 31 + board() * 7 + GwSystem.current_board_index + (mpu_chaos == 2 ? GwSystem.current_turn * 7919 : 0);
+    draw(2);
+    for (i = 0; i < gTotalSpaces && i < 256; i++) {
+        SpaceData* s = MBMasuGet(i);
+        kind = kinds[draw(sizeof(kinds))];
+        stays = draw(5) < 2;
+        s->event_list = sChaosEvent[i];
+        what = chaos_space(i);
+        if (what == 0 || s->space_type == 0xE || s->space_type == 3) continue; // (the star is there now, or Baby Bowser)
+        mushroom_space(i, 0);
+        mini_space(i, 0);
+        if (what == 2 && stays) {
+            MBMasuTypeSet(i, 4);
+            continue;
+        }
+        if (what == 2) s->event_list = NULL; // (its event would come whatever its kind)
+        MBMasuTypeSet(i, kind >= NEW_MUSHROOM ? 6 : kind);
+        if (kind == NEW_MUSHROOM) mushroom_space(i, 1);
+        if (kind == NEW_MINI) mini_space(i, 1);
+    }
+    if (board() == MP1_MAGMA) eruption_show();
+    func_800EBDAC_shared_board();
+    mpu_board_log(48, mpu_chaos, sChaosTurn);
+}
+static s32 chaos_on(void) {
+    s32 lab[20];
+    return mpu_chaos != 0 && gTotalSpaces > 0 && !(mpu_lab_get(lab) && lab[16] != 0 && lab[16] != ITEM_BOWSER_BOMB);
+}
+static void chaos_made(void) { // the board is new, with all its events
+    s32 i;
+    if (!chaos_on()) return;
+    for (i = 0; i < gTotalSpaces && i < 256; i++) {
+        sChaosWas[i] = MBMasuGet(i)->space_type;
+        sChaosEvent[i] = MBMasuGet(i)->event_list;
+    }
+    chaos_paint();
+}
+static void chaos_turn(void) { // somebody's turn begins
+    if (mpu_chaos == 2 && chaos_on() && sChaosTurn != GwSystem.current_turn) chaos_paint();
+}
+
 extern s32 D_80104070_shared_board;
 RECOMP_PATCH void func_800E6FBC_shared_board(void) {
     D_80104070_shared_board = 3;
     if (sFresh) {
         sFresh = 0;
         mp3_board_spaces();
+        chaos_made();
     }
 }
 static s32 new_spaces(s32 events) {
@@ -3148,6 +3263,11 @@ static Object* sTray3[5];
 RECOMP_PATCH void MB1_BankCoinHide(void) {
     if (is_mp1()) return; // (its added banks are a space alone)
     s32 count = (GwSystem.bank_coins + 9) / 10, i;
+    if (board() == 6) { // (Bowser Bank's own coins: the more it has lent, the fewer; one is always there)
+        count = 5 - (GwSystem.bank_coins - 1) / 10;
+        if (count < 1) count = 1;
+        if (count > 5) count = 5;
+    }
     for (i = 0; i < 10; i++) {
         if (i % 5 < count) MBModelDispOn(mb1_BankCoinMdl[i]); else MBModelDispOff(mb1_BankCoinMdl[i]);
     }
@@ -3602,6 +3722,29 @@ static void turn_round(GW_PLAYER* p, s16 at, s16 from) {
     }
     mpu_board_log(31, at, from);
 }
+// The Whomps: each stands on one of a crossroad's two ways, the one its word says. Nobody walks through one: who comes to it
+// from behind turns round, and from the crossroad its way is none of his. DK's has three (0 on the first arrow's way, but the
+// third's on the second's), Horror Land too (by day and by night; its own arrows are the other way round at 4 and 9).
+static s16 whomp_way(s16 gate) { // the space he bars the way to, -1 none
+    static const struct { s8 board, word, turned; s16 gate; } at[6] = {
+        { MP1_DK, 0, 0, 116 }, { MP1_DK, 1, 0, 126 }, { MP1_DK, 2, 1, 133 }, { 3, 2, 1, 4 }, { 3, 3, 0, 16 }, { 3, 4, 1, 9 },
+    };
+    const Mp2Junction* j = paths()->juncs;
+    s32 i, word;
+    for (i = 0; i < 6 && (at[i].board != board() || at[i].gate != gate); i++) {}
+    if (i == 6 || (!is_mp1() && !mpu_vm_on())) return -1;
+    word = is_mp1() ? (mpu_vm_on() ? mpu_vm_word1(at[i].word) : sWords[at[i].word]) : mpu_vm_word2(at[i].word);
+    for (; j->space >= 0; j++) if (j->space == gate) return j->arrows[(word != 0) ^ at[i].turned];
+    return -1;
+}
+static s16 sWhomp;
+static void whomp_met(void) {
+    MBPlayerMotionSet(-1, -1, 2);
+    func_800ED20C_shared_board(-1, 8, sWhomp);
+    HuPrcSleep(15);
+    omDelPrcObj(NULL);
+    while (1) HuPrcVSleep();
+}
 // Where a player walking backwards goes next from where he stands.
 static void back_next_from(s32 again);
 static void back_next(void) { back_next_from(0); }
@@ -3613,7 +3756,8 @@ static void back_next_from(s32 again) {
     for (i = 0; i < n; i++) if (way_leads(sWays[i], at)) sWays[m++] = sWays[i];
     if (m) n = m;
     if (j != NULL && !has_event(at, 1) && !locked_gate(at, mp2_junction)) {
-        for (i = 0; i < j->n; i++) n = way_add(sWays, n, j->chain[i], j->idx[i], at, from, 1);
+        const s16 barred = whomp_way(at);
+        for (i = 0; i < j->n; i++) if (j->arrows[i] != barred) n = way_add(sWays, n, j->chain[i], j->idx[i], at, from, 1);
     }
     if (j != NULL && locked_gate(at, mp2_junction)) {
         for (i = 0; i < j->n; i++) {
@@ -3638,6 +3782,14 @@ static void back_next_from(s32 again) {
     if ((p->rev & 1) && again < 4) {
         s16 to = path_at(p->nlink, p->nidx);
         j = crossroad(to);
+        if (j != NULL && whomp_way(to) == at) {
+            mpu_board_log(38, to, at);
+            sWhomp = to;
+            HuPrcChildLink(HuPrcCurrentGet(), omAddPrcObj(whomp_met, 0x4800, 0, 0));
+            HuPrcChildWait();
+            turn_round(p, at, from);
+            return;
+        }
         if (j != NULL && locked_gate(to, mp2_junction) && at == j->arrows[0]) {
             if (!mpu_vm_door(to, 0) || !door_open(to, to, 1)) turn_round(p, at, from);
             return;
@@ -3846,6 +3998,44 @@ RECOMP_PATCH s32 func_800EDA58_shared_board(void) {
     return 0;
 }
 
+// The Magic Lamp on Mario's Rainbow Castle: MP3 goes straight on to the dice after its star, and what comes after one there (the
+// tower turns and throws the player down to the start) never came: they stayed on the tower, whose path leads nowhere. It
+// comes before the dice now. (The dice's help lines are made next, func_800FC7C8 as it is.)
+s32 mpu_vm_event_open(void);
+extern void* D_80101E60_shared_board;
+extern void* D_80101E64_shared_board;
+extern void* D_80101E68_shared_board;
+extern void* D_80101E6C_shared_board;
+static void lamp_after_star(void) {
+    GW_PLAYER* p;
+    if (*(s32*)0x800D1240 != 0xA || board() != MP1_MARIO || GwSystem.current_player_index >= 4 || mpu_vm_event_open() != TOWER_TOP) return;
+    p = MBPlayerGet(GwSystem.current_player_index); // (at the top or, as the lamp puts them, right before it)
+    MBMasuEventCall(TOWER_TOP, 2);
+    MBMasuCurSet(path_at(p->clink, p->cidx));
+}
+RECOMP_PATCH void func_800FC7C8_shared_board(void) {
+    s32 y = 0xA0;
+    if (board() == MP1_YOSHI) { // (a lamp takes whose turn it is to where Toad is)
+        s16 star, guide;
+        own_star_place(&star, &guide);
+        if (star != mb1ev_StarMasu[0]) own_star_now();
+    }
+    lamp_after_star();
+    if (D_80101E60_shared_board == NULL) D_80101E60_shared_board = func_800E210C_shared_board(2, y, 1);
+    if (D_80101E64_shared_board == NULL && !(GwSystem.cur_player_used_item & 1)) {
+        y += 14;
+        D_80101E64_shared_board = func_800E210C_shared_board(0xD, y, 1);
+    }
+    if (D_80101E68_shared_board == NULL) {
+        y += 14;
+        D_80101E68_shared_board = func_800E210C_shared_board(3, y, 1);
+    }
+    if (D_80101E6C_shared_board == NULL) {
+        y += 14;
+        D_80101E6C_shared_board = func_800E210C_shared_board(0xB, y, 1);
+    }
+}
+
 // (what MP3's boards have in their lists for the start of a turn, mb1_TurnStatusEventTbl: the word that one is under a
 // mushroom's or Bowser's curse, slow dice or backwards, and the end of what circles him)
 void MB1Ev_NKinokoTurnStart(void);
@@ -3918,6 +4108,15 @@ RECOMP_PATCH s32 MBMasuEventCall(s16 arg0, s16 arg1) {
             if (lab[17] & 2048) { // (or from behind a locked gate, in turns; the first two players have keys)
                 static s32 turn;
                 s32 want = (turn++ >> 1) & 1, g, seen = 0;
+                if (whomp_way(board() == 3 ? 4 : 116) >= 0 && (board() != 3 || (turn & 1))) { // (behind a Whomp, in turns; Horror Land has both)
+                    static const s16 gates[2][3] = { { 116, 126, 133 }, { 4, 16, 9 } };
+                    static s32 next;
+                    const Mp2Junction* j = crossroad(gates[board() == 3][next++ % 3]);
+                    const s32 k = whomp_way(j->space) == j->arrows[1];
+                    l = j->chain[k];
+                    i = j->idx[k] + 1;
+                    want = -1;
+                }
                 for (g = 0; g < gTotalSpaces; g++) {
                     const Mp2Junction* j = crossroad(g);
                     if (j == NULL || !locked_gate(g, mp2_junction) || seen++ != want) continue;
@@ -4041,6 +4240,8 @@ static s32 masu_event_call(s16 arg0, s16 arg1) {
             mpu_vm_event(arg0, arg1, 1);
             ret = D_80105288_shared_board;
             entry = NULL;
+            // A scene opens (the star's): who came stands still there, as MP1's own walk has it, and does not walk on the spot.
+            if (arg1 == 1 && is_mp1() && D_80105664_shared_board >= 0) MBPlayerMotionSet(-1, -1, 2);
         }
     }
     if (entry != NULL) {

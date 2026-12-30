@@ -9,7 +9,8 @@
 // which a new version unzipped somewhere else finds too), then the ROMs Mario Party: Recompiled and Mario
 // Party 2: Recompiled keep after Load ROM (%LOCALAPPDATA%\MarioPartyRecompiled\marioparty.n64.us.1.0.z64 and
 // MarioParty2Recompiled's). A byte-swapped (.v64) or little-endian (.n64) dump is put in big-endian order. A ROM is
-// taken only if its header names the game (0x20, "MarioParty" / "MarioParty2") and its size is 32 MB.
+// taken only if its XXH3 is the USA version's, unchanged (kSums), as the runtime takes Mario Party 3's. A file that is there
+// for a game and isn't that keeps the start page's Play shut till the right one is chosen (mpu_rom_wrong).
 // Without them the game plays as Mario Party 3 alone; mpu_rom_present tells the patches which it has.
 
 #include "ultimate_costumes.h"
@@ -37,12 +38,14 @@
 #include "mpu_faces2.h"
 #include "mpu_transplant.h"
 #include "mpu_target.h"
+#include "mpu_page_picture.h"
 extern "C" {
 void hvqMpsInit1(uint8_t* rdram, recomp_context* ctx); // MP3's own (RecompiledFuncs)
 void hvqMpsDecodeStart1(uint8_t* rdram, recomp_context* ctx);
 void hvqMpsDecode1(uint8_t* rdram, recomp_context* ctx);
 }
 #include "stb/stb_image.h"
+#include "xxHash/xxh3.h"
 #include "librecomp/game.hpp"
 #include "librecomp/helpers.hpp"
 
@@ -56,32 +59,47 @@ namespace {
     bool present[3] = { false, false, false }; // [1] MP1, [2] MP2
     std::string found_path[3];
 
-    bool read_rom(const fs::path& path, const char* want_name, std::vector<uint8_t>& out) {
+    // The three games' ROMs (USA), big-endian: what the header calls each, and its XXH3.
+    const char* const kHeader[4] = { "", "MarioParty", "MarioParty2", "MarioParty3" };
+    const char* const kGame[4] = { "", "Mario Party", "Mario Party 2", "Mario Party 3" };
+    constexpr uint64_t kSums[4] = { 0, 0x19f905a0cbc9fe8fULL, 0xd2dbfb3b4d7a5e81ULL, 0x39f865d6ec68e629ULL };
+
+    // A file as a game's ROM, in big-endian order: "" if it is the right one, else what is wrong with it. named: its header
+    // names that game (another version of it, or a changed one).
+    std::string rom_problem(const fs::path& path, int game, std::vector<uint8_t>& out, bool& named) {
+        named = false;
+        const std::string want = std::string(kGame[game]) + " (USA)";
         std::error_code ec;
-        if (!fs::is_regular_file(path, ec) || fs::file_size(path, ec) != RomSize) {
-            return false;
-        }
+        const auto size = fs::is_regular_file(path, ec) ? fs::file_size(path, ec) : 0;
         std::ifstream f(path, std::ios::binary);
-        out.resize(RomSize);
-        if (!f.read(reinterpret_cast<char*>(out.data()), RomSize)) {
-            return false;
-        }
+        if (ec || !f || size < 0x1000) return "That file couldn't be read as a ROM. Choose " + want + ".";
+        out.assign(size_t(std::min<uintmax_t>(size, 2 * RomSize)), 0);
+        if (!f.read(reinterpret_cast<char*>(out.data()), std::streamsize(out.size()))) return "That file couldn't be read. Try it again, or choose another copy.";
+        if (memcmp(out.data(), "PK\3\4", 4) == 0 || memcmp(out.data(), "7z\xBC\xAF", 4) == 0 || memcmp(out.data(), "Rar!", 4) == 0)
+            return "That file is an archive. Unpack it first, then choose the ROM inside.";
         // Byte order from the first word: 80 37 12 40 big-endian (.z64), 37 80 40 12 byte-swapped (.v64),
         // 40 12 37 80 little-endian (.n64).
         if (out[0] == 0x37 && out[1] == 0x80) {
-            for (size_t i = 0; i < RomSize; i += 2) std::swap(out[i], out[i + 1]);
+            for (size_t i = 0; i + 1 < out.size(); i += 2) std::swap(out[i], out[i + 1]);
         } else if (out[0] == 0x40 && out[1] == 0x12) {
-            for (size_t i = 0; i < RomSize; i += 4) { std::swap(out[i], out[i + 3]); std::swap(out[i + 1], out[i + 2]); }
+            for (size_t i = 0; i + 3 < out.size(); i += 4) { std::swap(out[i], out[i + 3]); std::swap(out[i + 1], out[i + 2]); }
         }
-        if (out[0] != 0x80 || out[1] != 0x37) {
-            return false;
+        if (out[0] != 0x80 || out[1] != 0x37) return "That file isn't an N64 ROM. Choose " + want + ".";
+        std::string name(reinterpret_cast<const char*>(out.data()) + 0x20, 20);
+        name.resize(strlen(name.c_str()));
+        while (!name.empty() && name.back() == ' ') name.pop_back();
+        if (name != kHeader[game]) {
+            for (int g = 1; g < 4; g++) if (name == kHeader[g]) return std::string("That is ") + kGame[g] + "'s ROM. Choose " + want + " here.";
+            return "That is another game's ROM. Choose " + want + ".";
         }
-        char name[21] = {};
-        memcpy(name, out.data() + 0x20, 20);
-        std::string s(name);
-        while (!s.empty() && s.back() == ' ') s.pop_back();
-        return s == want_name;
+        named = true;
+        const char region = char(out[0x3E]);
+        if (region != 'E') return std::string("That is the ") + (region == 'P' ? "European" : region == 'J' ? "Japanese" : "wrong") + " version of " + kGame[game] + ". Only the USA version works.";
+        if (size != RomSize || XXH3_64bits(out.data(), out.size()) != kSums[game])
+            return std::string("That ") + kGame[game] + " ROM fails the checksum: it is damaged or was changed. Choose an unchanged USA ROM.";
+        return "";
     }
+    std::string wrong[3]; // [1] MP1, [2] MP2: a file is there for it, and what is wrong with that
 
     // The ROMs chosen, a path a line, the newest first: with the settings, not beside the program (where builds up to 0.9.3
     // kept it, and a new version in a folder of its own had lost them).
@@ -134,11 +152,22 @@ namespace {
     }
 
     bool find_rom(const char* file, const char* want, const char* recomp_folder, const char* stored, std::vector<uint8_t>& out) {
+        const int game = strcmp(want, "MarioParty2") == 0 ? 2 : 1;
+        wrong[game].clear();
         for (const fs::path& p : candidates(file, recomp_folder, stored)) {
-            if (read_rom(p, want, out)) {
-                found_path[strcmp(want, "MarioParty2") == 0 ? 2 : 1] = p.string();
+            std::error_code ec;
+            if (!fs::exists(p, ec)) continue;
+            bool named = false;
+            const std::string problem = rom_problem(p, game, out, named);
+            if (problem.empty()) {
+                wrong[game].clear();
+                found_path[game] = p.string();
                 fprintf(stderr, "[ultimate] %s from %s\n", want, p.string().c_str());
                 return true;
+            }
+            if ((named || p.filename() == file) && wrong[game].empty()) {
+                wrong[game] = problem;
+                fprintf(stderr, "[ultimate] %s: %s\n", p.string().c_str(), problem.c_str());
             }
         }
         fprintf(stderr, "[ultimate] %s not found: its content is left out\n", want);
@@ -159,9 +188,22 @@ bool mpu_has_rom(int game) {
     }
     return known[game] == 1;
 }
-bool mpu_choose_rom(int game, const fs::path& file) {
+// What is wrong with the file that is there for a game, "" if it is right or there is none (its own words, for the player).
+std::string mpu_rom_wrong(int game) {
+    return game < 1 || game > 2 || mpu_has_rom(game) ? std::string() : wrong[game];
+}
+// What is wrong with a file as a game's ROM, "" if nothing (Mario Party 3's too: the runtime only says no).
+std::string mpu_rom_problem(int game, const fs::path& file) {
     std::vector<uint8_t> rom;
-    if (game < 1 || game > 2 || !read_rom(file, game == 2 ? "MarioParty2" : "MarioParty", rom)) return false;
+    bool named = false;
+    return rom_problem(file, game, rom, named);
+}
+bool mpu_choose_rom(int game, const fs::path& file) {
+    if (game < 1 || game > 2) return false;
+    if (const std::string problem = mpu_rom_problem(game, file); !problem.empty()) {
+        if (!mpu_has_rom(game)) wrong[game] = problem;
+        return false;
+    }
     std::error_code ec;
     const std::u8string at = fs::absolute(file, ec).u8string();
     const std::string line(at.begin(), at.end());
@@ -1069,6 +1111,7 @@ extern "C" void mpu_mp1_bg_present(uint8_t* rdram, recomp_context* ctx) {
 bool mpu_mp1_boards_ready() { return mp1_bg_present; } // ultimate_ui.cpp's board select
 
 static void lab_dress(); // below
+#include "ultimate_voices.inl"
 // Called once before the game's entrypoint, with Mario Party 3's ROM loaded.
 // What the joined ROM is made of, by name, for a room to compare before a match (netplay's Hooks::pieces).
 static size_t pieces_at[2] = {}; // where the costumes' models begin and end
@@ -1116,6 +1159,7 @@ void mpu_append_roms() {
     dance_clips(joined);
     plain_waves(joined);
     if (present[1]) plain_waves1(joined);
+    voices::make(joined, present[1], present[2]);
     if (const char* to = std::getenv("MPU_LAB_ROMDUMP")) std::ofstream(to, std::ios::binary).write(reinterpret_cast<const char*>(joined.data()), std::streamsize(joined.size())); // tests
     recomp::set_rom_contents(std::move(joined));
 }
@@ -1160,6 +1204,11 @@ static std::vector<char> sprite_picture(const std::vector<uint8_t>& b, int& w, i
         out.push_back(char(c & 1 ? 255 : 0));
     }
     return out;
+}
+
+// MP3's star of the players' panels (0) and its flat coin (1), RGBA, for a saved party's places in a room.
+std::vector<char> mpu_count_picture(int coin, int& w, int& h) {
+    return sprite_picture(coin ? fs_file_in(recomp::get_rom(), 0x557E20, 0x21, 0x26) : fs_file_in(recomp::get_rom(), 0x557E20, 0x13, 0x111), w, h);
 }
 
 // A character's round portrait (MP3's file 0x40/5 on, by MP3's numbers; 50x50), RGBA, four times the size and smooth, as it
@@ -1322,7 +1371,7 @@ std::vector<char> mpu_enlarged(const std::vector<char>& pic, int w, int h, int K
     return out;
 }
 
-// The logo a board starts with in its own game (choice: 1..6 MP2's, 7..14 MP1's, 100..105 MP3's), RGBA. MP3's is two
+// The logo a board starts with in its own game (choice: 1..6 MP2's, 7..14 MP1's, 100..105 MP3's, 200..205 its duel boards'), RGBA. MP3's is two
 // pictures: the scene and, over its top, the name.
 std::vector<char> mpu_board_logo(int choice, int& w, int& h) {
     const auto rom = recomp::get_rom();
@@ -1334,10 +1383,11 @@ std::vector<char> mpu_board_logo(int choice, int& w, int& h) {
     }
     if (choice >= 1 && choice <= 6 && present[2]) return sprite_picture(fs_file_in(rom, Mp2Offset + 0x41DD30, 10, 0x17C + choice - 1), w, h);
     if (choice >= 7 && choice <= 14 && present[1]) return sprite_picture(fs_file_in(rom, Mp1Offset + 0x31C7E0, 10, 0x114 + choice - 7), w, h);
-    if (choice < 100 || choice > 105) return {};
-    std::vector<char> logo = sprite_picture(fs_file_in(rom, 0x557E20, 0x13, 0x16 + choice - 100), w, h);
+    const bool duel = choice >= 200 && choice <= 205;
+    if (!duel && (choice < 100 || choice > 105)) return {};
+    std::vector<char> logo = sprite_picture(fs_file_in(rom, 0x557E20, 0x13, duel ? 0x22 + choice - 200 : 0x16 + choice - 100), w, h);
     int nw = 0, nh = 0;
-    const std::vector<char> name = sprite_picture(fs_file_in(rom, 0x557E20, 0x13, 0x1C + choice - 100), nw, nh);
+    const std::vector<char> name = sprite_picture(fs_file_in(rom, 0x557E20, 0x13, duel ? 0x28 + choice - 200 : 0x1C + choice - 100), nw, nh);
     const int down = 6;
     if (nw != w || nh + down > h) return logo;
     for (int i = 0; i < nw * nh; i++) {
@@ -1597,14 +1647,22 @@ extern "C" int mpu_item_space(int drawn) {
 extern "C" void mpu_lab_get(uint8_t* rdram, recomp_context* ctx) {
     gpr out = (gpr)(int32_t)ctx->r4;
     static const char* duel = std::getenv("MPU_LAB_DUEL"); // tests: every landing a duel (patches/ultimate_roulette.c)
-    int v[19] = { lab_game, lab_id, lab_chars[0], lab_chars[1], lab_chars[2], lab_chars[3], lab_cpu[0], lab_cpu[1],
+    static const char* pilot = std::getenv("MPU_LAB_PILOT"); // tests: a computer plays for the speedrun's person
+    int v[20] = { lab_game, lab_id, lab_chars[0], lab_chars[1], lab_chars[2], lab_chars[3], lab_cpu[0], lab_cpu[1],
                   lab_cpu[2], lab_cpu[3], lab_results, lab_coins[0], lab_coins[1], lab_coins[2], lab_coins[3],
                   lab_board_game ? lab_board_game : std::getenv("MPU_LAB_BOARD_GAME") ? std::atoi(std::getenv("MPU_LAB_BOARD_GAME")) : 0,
                   debug_on ? debug_space.load() : lab_space, (duel ? std::atoi(duel) : 0) | debug_flags.load(),
-                  lab_event() };
+                  lab_event(), pilot != nullptr };
     if (v[18] == 994) v[15] = 3; // (one of MP3's)
-    for (int i = 0; i < 19; i++) MEM_W(i * 4, out) = v[i];
+    for (int i = 0; i < 20; i++) MEM_W(i * 4, out) = v[i];
     _return<s32>(ctx, mpu_lab_on || debug_on ? 1 : 0);
+}
+// Dizzy Dinghies' goal was crossed (us.toml's hook in it); what is asked with 0 forgets it.
+static std::atomic<bool> dizzy_goal{ false };
+extern "C" void mpu_dizzy_goal(void) { dizzy_goal = true; }
+extern "C" void mpu_dizzy_done(uint8_t* rdram, recomp_context* ctx) {
+    if (_arg<0, s32>(rdram, ctx) == 0) dizzy_goal = false;
+    _return<s32>(ctx, dizzy_goal ? 1 : 0);
 }
 // mpu_lab_log(what, a, b): the lab's log line.
 extern "C" void mpu_lab_log(uint8_t* rdram, recomp_context* ctx) {
@@ -1786,6 +1844,18 @@ static void mp1_names(std::vector<uint8_t>& b) {
         return;
     }
 }
+// mpu_page_draw(tongues, to): the picture on the instruction page of Yoshi's Tongue Meeting, else of Same Game.
+extern "C" void mpu_page_draw(uint8_t* rdram, recomp_context* ctx) {
+    static std::vector<uint16_t> made[2];
+    auto& picture = made[ctx->r4 != 0];
+    if (picture.empty()) {
+        picture.assign(mpu_page_picture::W * mpu_page_picture::H, 1);
+        const auto file = [](uint32_t d, uint32_t f) { return fs_file_in(recomp::get_rom(), Mp1Offset + 0x31C7E0, d, f); };
+        if (ctx->r4 != 0) mpu_page_picture::tongues(file, picture.data());
+        else mpu_page_picture::same_game(file, picture.data());
+    }
+    for (size_t k = 0; k < picture.size(); k++) MEM_H(2 * k, ctx->r5) = picture[k];
+}
 extern "C" void mpu_vm_own_file(uint8_t* rdram, recomp_context* ctx) {
     static std::map<uint32_t, std::vector<uint8_t>> all_files[2];
     static mpu_rerig::Carry all_carries[2][8];
@@ -1795,6 +1865,19 @@ extern "C" void mpu_vm_own_file(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t id = (uint32_t)ctx->r4, to = (uint32_t)ctx->r6, dir = id >> 16, n = id & 0xFFFF;
     const int chr = (int)(int32_t)ctx->r5, k = chr - 6;
     ctx->r2 = 0;
+    if (chr >> 8 == 1) { // Yoshi's Tongue Meeting's Yoshi in a costume (chr & 0xFF)
+        static std::map<int, std::vector<uint8_t>> made;
+        const int worn = chr & 0xFF;
+        if (!present[2] || id != 0x1A0004) return;
+        if (!made.count(worn)) {
+            made[worn] = mpu_costumes_made::tongue_yoshi(worn, [](int game, int d, int f) { return fs_file_in(recomp::get_rom(), game == 1 ? Mp1Offset + 0x31C7E0 : Mp2Offset + 0x41DD30, d, f); });
+            if (const char* lab = std::getenv("MPU_LAB_COSTUME_FILES")) std::ofstream(std::string(lab) + "y" + std::to_string(worn) + ".hmf", std::ios::binary).write((const char*)made[worn].data(), made[worn].size()); // (tests)
+        }
+        const std::vector<uint8_t>& b = made[worn];
+        if (to != 0) for (size_t i = 0; i < b.size(); i++) MEM_B(i, (gpr)(int32_t)to) = (int8_t)b[i];
+        ctx->r2 = (gpr)(int32_t)b.size();
+        return;
+    }
     if (id == (two ? 0x440002u : 0x130004u)) { // Chance Time's faces on the blocks, by who plays
         std::vector<uint8_t> b = chance_faces(rdram, two);
         if (to != 0) for (size_t i = 0; i < b.size(); i++) MEM_B(i, (gpr)(int32_t)to) = (int8_t)b[i];

@@ -438,6 +438,14 @@ text = "{ float mp_hud_sprite_shift(uint8_t*); if (((int32_t)MEM_W(0, (gpr)(int3
 # cursor moves in (hud.cpp), told the row where the function returns, after the hand is placed.
 # Mario Party Ultimate: that call is now made by patches/ultimate_roulette.c, which replaces the function.
 
+# Mario Party Ultimate: a panel's star and coin are the same two pictures as its first two items (members 2 and 3 of its
+# group), which take turns. An item carried out of the panel while it showed the star and coin took one of them along and
+# nothing put it back. In that state (MBStatusMain, s2 the panel's status, its first byte 0) both are at home each frame.
+[[patches.hook]]
+func = "MBStatusMain_00107020"
+before_vram = 0x800F34A4
+text = "{ void mpu_icons_home(uint8_t*, uint32_t); mpu_icons_home(rdram, (uint32_t)ctx->r18); }"
+
 # The item a player uses carried out of their panel by their character's hand (hud.cpp, mp_hud_item_at and
 # mp_hud_hand_read). MBStatusItemPosSet(player, item, x, y) moves item number item, member item + 2 of the panel's
 # group (its members' addresses from 0x10), whose place in the group is two floats at 0x48. The hand is the picture
@@ -844,15 +852,17 @@ text = "{ void mp_hud_loaded_end(uint8_t*); mp_hud_loaded_end(rdram); }"
 # texels in the frame before, so in a frame between the game's a band of strips was drawn on its way from there, a
 # bright line across the pool above it and a dark one below. Its span of the list has each strip's tile sized at the
 # rows it loaded, the same texels drawn: a hook at its start, and one after it stores the pointer back (0x8010BCF4).
+# The light is a picture in front of the scene too (mp_hud_front_light_start): stretched over a wide window, its circles
+# lay beside the machines and the swimmer they light. It keeps the 3D's shape, its dark edges carried to the sides.
 [[patches.hook]]
 func = "func_8010BA6C_spotlight_swim"
 before_vram = 0x8010BA6C
-text = "{ void mp_hud_rowed_start(uint8_t*, gpr); mp_hud_rowed_start(rdram, ctx->r4); }"
+text = "{ void mp_hud_rowed_start(uint8_t*, gpr); void mp_hud_front_light_start(uint8_t*, gpr); mp_hud_front_light_start(rdram, ctx->r4); mp_hud_rowed_start(rdram, ctx->r4); }"
 
 [[patches.hook]]
 func = "func_8010BA6C_spotlight_swim"
 before_vram = 0x8010BCF8
-text = "{ void mp_hud_rowed_end(uint8_t*); mp_hud_rowed_end(rdram); }"
+text = "{ void mp_hud_rowed_end(uint8_t*); void mp_hud_front_picture_end(uint8_t*, gpr); mp_hud_rowed_end(rdram); mp_hud_front_picture_end(rdram, ctx->r14); }"
 
 # A screen wipe past 4:3 (lib/mario-party-engine/src/wipe.cpp says how): the wipe module's whole-screen rectangle
 # (func_8006231C_main(gfx, alpha), out through 0x800623E8), and a shape wipe (func_800636D8_main(gfx, size, alpha), the
@@ -1301,17 +1311,24 @@ text = "{ void mpu_vm_material(uint8_t*, gpr, gpr, gpr*, gpr*); mpu_vm_material(
 [[patches.hook]]
 func = "func_80022660_main"
 before_vram = 0x80022AC4
-text = "{ void mp_model_tiles_copied(uint8_t*, gpr, gpr, gpr); mp_model_tiles_copied(rdram, ctx->r20, ctx->r5, (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800D1FF4) - ctx->r20); }"
+text = "{ void mp_model_tiles_copied(uint8_t*, gpr, gpr, gpr); mp_model_tiles_copied(rdram, ctx->r20, ctx->r5, (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800D1FF4) - ctx->r20); void mpu_vm_list_used(uint32_t); mpu_vm_list_used((uint32_t)MEM_W(0, (gpr)(int32_t)0x800D1FF4) - (uint32_t)ctx->r20); }"
 
 [[patches.hook]]
 func = "func_80022660_main"
 before_vram = 0x80022B54
-text = "{ void mp_model_tiles_copied(uint8_t*, gpr, gpr, gpr); mp_model_tiles_copied(rdram, ctx->r20, ctx->r5, (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800D1FF4) - ctx->r20); }"
+text = "{ void mp_model_tiles_copied(uint8_t*, gpr, gpr, gpr); mp_model_tiles_copied(rdram, ctx->r20, ctx->r5, (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800D1FF4) - ctx->r20); void mpu_vm_list_used(uint32_t); mpu_vm_list_used((uint32_t)MEM_W(0, (gpr)(int32_t)0x800D1FF4) - (uint32_t)ctx->r20); }"
 
 [[patches.hook]]
 func = "func_80022660_main"
 before_vram = 0x80022D44
-text = "{ void mp_model_tiles_copied(uint8_t*, gpr, gpr, gpr); mp_model_tiles_copied(rdram, ctx->r20, ctx->r5, (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800D1FF4) - ctx->r20); }"
+text = "{ void mp_model_tiles_copied(uint8_t*, gpr, gpr, gpr); mp_model_tiles_copied(rdram, ctx->r20, ctx->r5, (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800D1FF4) - ctx->r20); void mpu_vm_list_used(uint32_t); mpu_vm_list_used((uint32_t)MEM_W(0, (gpr)(int32_t)0x800D1FF4) - (uint32_t)ctx->r20); }"
+
+# The room it builds them in (a0; the faces are 0x1C of the model): 32 bytes for each face and 4000, not enough for a model of
+# MP1's whose faces change their material all the time (Slot Car Derby's: 54 for each), which ran past its end into the memory's list.
+[[patches.hook]]
+func = "func_80022660_main"
+before_vram = 0x800227F0
+text = "{ gpr mpu_vm_list_more(uint8_t*, gpr, gpr); ctx->r4 = mpu_vm_list_more(rdram, ctx->r4, ctx->r3); }"
 
 # A model's part that hides what is behind it without showing (Ice Rink Risk's rink, under its picture drawn on the
 # screen behind it): func_8002A358_main gives such a material (flag 0x80000 of 0x800C9940) the render mode 0x005553F0,
@@ -2366,3 +2383,145 @@ text = "{ int mpu_vm_minigame_on(void); if (mpu_vm_minigame_on()) ctx->r17 = MEM
 func = "func_8005CFE0_main"
 before_vram = 0x8005D1A0
 text = "{ void recomp_hud_sprite_nudge(uint8_t*, recomp_context*); gpr mpu_group = (gpr)(int32_t)MEM_W((int16_t)MEM_H(0x6C, ctx->r17) * 4, (gpr)(int32_t)0x800CDD70); if (mpu_group != 0) { recomp_context mpu_icon = *ctx; mpu_icon.r4 = (gpr)(int32_t)MEM_W(0x10 + (int32_t)ctx->r19 * 4, mpu_group); mpu_icon.r5 = 0; mpu_icon.r6 = 2; if (mpu_icon.r4 != 0) recomp_hud_sprite_nudge(rdram, &mpu_icon); } }"
+
+# Dizzy Dinghies: the goal crossed while it is played. It gives no coins, and the speedrun wants to know (mpu_dizzy_done).
+[[patches.hook]]
+func = "func_801095D4_dizzy_dinghies"
+before_vram = 0x80109714
+text = "{ void mpu_dizzy_goal(void); mpu_dizzy_goal(); }"
+
+# Mario Party Ultimate: View Map at a shop or a Boo away from the board's own places for them (every MP1 and MP2 board, and a
+# mushroom space's shop) went the way of the Item Shop phone's and the Boo Bell's: the map closed at once, and the byte that
+# holds the camera, on during an item, was left on for the rest of the game. Without an item it goes the usual way.
+[[patches.hook]]
+func = "MB1Ev_Teresa"
+before_vram = 0x8010E6DC
+text = "{ if (MEM_B(0, (gpr)(int32_t)0x800CB99C) == 0) ctx->r8 = 0; }"
+
+[[patches.hook]]
+func = "MB1Ev_Teresa"
+before_vram = 0x8010ECA8
+text = "{ if (MEM_B(0, (gpr)(int32_t)0x800CB99C) == 0) ctx->r8 = 0; }"
+
+[[patches.hook]]
+func = "MB1Ev_ShopMasu"
+before_vram = 0x8010C64C
+text = "{ if (MEM_B(0, (gpr)(int32_t)0x800CB99C) == 0) ctx->r2 = 0; }"
+
+[[patches.hook]]
+func = "func_8010B1C8_w02"
+before_vram = 0x8010C1B4
+text = "{ if (MEM_B(0, (gpr)(int32_t)0x800CB99C) == 0) ctx->r2 = 0; }"
+
+[[patches.hook]]
+func = "func_8010D9E4_w02"
+before_vram = 0x8010E244
+text = "{ if (MEM_B(0, (gpr)(int32_t)0x800CB99C) == 0) ctx->r8 = 0; }"
+
+[[patches.hook]]
+func = "func_8010D9E4_w02"
+before_vram = 0x8010E810
+text = "{ if (MEM_B(0, (gpr)(int32_t)0x800CB99C) == 0) ctx->r8 = 0; }"
+
+[[patches.hook]]
+func = "func_8010DF54_w03"
+before_vram = 0x8010E7B4
+text = "{ if (MEM_B(0, (gpr)(int32_t)0x800CB99C) == 0) ctx->r8 = 0; }"
+
+[[patches.hook]]
+func = "func_8010DF54_w03"
+before_vram = 0x8010ED80
+text = "{ if (MEM_B(0, (gpr)(int32_t)0x800CB99C) == 0) ctx->r8 = 0; }"
+
+[[patches.hook]]
+func = "func_8010B734_w03"
+before_vram = 0x8010C724
+text = "{ if (MEM_B(0, (gpr)(int32_t)0x800CB99C) == 0) ctx->r2 = 0; }"
+
+[[patches.hook]]
+func = "func_8010B1FC_w04"
+before_vram = 0x8010C1EC
+text = "{ if (MEM_B(0, (gpr)(int32_t)0x800CB99C) == 0) ctx->r2 = 0; }"
+
+[[patches.hook]]
+func = "func_8010DA1C_w04"
+before_vram = 0x8010E27C
+text = "{ if (MEM_B(0, (gpr)(int32_t)0x800CB99C) == 0) ctx->r8 = 0; }"
+
+[[patches.hook]]
+func = "func_8010DA1C_w04"
+before_vram = 0x8010E848
+text = "{ if (MEM_B(0, (gpr)(int32_t)0x800CB99C) == 0) ctx->r8 = 0; }"
+
+[[patches.hook]]
+func = "func_8010D428_w05"
+before_vram = 0x8010DC88
+text = "{ if (MEM_B(0, (gpr)(int32_t)0x800CB99C) == 0) ctx->r8 = 0; }"
+
+[[patches.hook]]
+func = "func_8010D428_w05"
+before_vram = 0x8010E254
+text = "{ if (MEM_B(0, (gpr)(int32_t)0x800CB99C) == 0) ctx->r8 = 0; }"
+
+[[patches.hook]]
+func = "func_8010AC0C_w05"
+before_vram = 0x8010BBF8
+text = "{ if (MEM_B(0, (gpr)(int32_t)0x800CB99C) == 0) ctx->r2 = 0; }"
+
+[[patches.hook]]
+func = "func_8010C9EC_w06"
+before_vram = 0x8010D9DC
+text = "{ if (MEM_B(0, (gpr)(int32_t)0x800CB99C) == 0) ctx->r2 = 0; }"
+
+[[patches.hook]]
+func = "func_8010F20C_w06"
+before_vram = 0x8010FA6C
+text = "{ if (MEM_B(0, (gpr)(int32_t)0x800CB99C) == 0) ctx->r8 = 0; }"
+
+[[patches.hook]]
+func = "func_8010F20C_w06"
+before_vram = 0x80110038
+text = "{ if (MEM_B(0, (gpr)(int32_t)0x800CB99C) == 0) ctx->r8 = 0; }"
+
+# Mario Party Ultimate: no pause while Boo's victim presses A (its two seconds went by, and he took all he could).
+[[patches.hook]]
+func = "MB1Ev_TeresaSteal"
+before_vram = 0x8010D8BC
+text = "{ void mpu_theft(uint8_t*); mpu_theft(rdram); }"
+
+[[patches.hook]]
+func = "func_8010CA28_w02"
+before_vram = 0x8010D424
+text = "{ void mpu_theft(uint8_t*); mpu_theft(rdram); }"
+
+[[patches.hook]]
+func = "func_8010CF98_w03"
+before_vram = 0x8010D994
+text = "{ void mpu_theft(uint8_t*); mpu_theft(rdram); }"
+
+[[patches.hook]]
+func = "func_8010CA60_w04"
+before_vram = 0x8010D45C
+text = "{ void mpu_theft(uint8_t*); mpu_theft(rdram); }"
+
+[[patches.hook]]
+func = "func_8010C46C_w05"
+before_vram = 0x8010CE68
+text = "{ void mpu_theft(uint8_t*); mpu_theft(rdram); }"
+
+[[patches.hook]]
+func = "func_8010E250_w06"
+before_vram = 0x8010EC4C
+text = "{ void mpu_theft(uint8_t*); mpu_theft(rdram); }"
+
+[[patches.hook]]
+func = "func_800FF158_shared_board_00112D78"
+before_vram = 0x800FF1CC
+text = "{ int mpu_theft_now(uint8_t*); if (mpu_theft_now(rdram)) ctx->r2 = 0; }"
+
+# A voice of the sound's thread is given its wave (a1 5): Mario's, Luigi's, Peach's and Wario's voices as this player chose
+# them (ultimate_voices.inl).
+[[patches.hook]]
+func = "func_8006B268_main"
+before_vram = 0x8006B268
+text = "{ uint32_t mpu_voice_wave(uint8_t*, uint32_t); if ((int32_t)ctx->r5 == 5) ctx->r6 = (gpr)(int32_t)mpu_voice_wave(rdram, (uint32_t)ctx->r6); }"

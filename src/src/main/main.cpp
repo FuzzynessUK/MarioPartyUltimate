@@ -76,7 +76,7 @@ bool mpu_online_rumble(); // ultimate_online.cpp
 #endif
 
 extern const std::string version_string; // (ultimate_update.cpp has it too)
-const std::string version_string = "1.0.4"; // Ultimate's own: the updater compares it with the newest release's
+const std::string version_string = "1.0.5"; // Ultimate's own: the updater compares it with the newest release's
 static const std::string base_version = "0.2.127"; // of Mario Party 3: Recompiled, which this is built on: mods go by it
 
 template<typename... Ts>
@@ -465,7 +465,10 @@ static bool autoboot = false;
 static bool start_page = false;
 static bool game_given = false;
 
+std::string mpu_rom_wrong(int game); // ultimate_roms.cpp
 static bool starts_at_once() {
+    static const bool wrong = !mpu_rom_wrong(1).empty() || !mpu_rom_wrong(2).empty();
+    if (wrong) return false; // (not till the right one is chosen on the start page)
     static const bool no_rom = std::getenv("MPU_LAB_NOROMS") != nullptr; // tests: a first start
     return autoboot || (!start_page && !game_given && !no_rom && recomp::is_rom_valid(supported_games[0].game_id));
 }

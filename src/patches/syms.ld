@@ -106,3 +106,7 @@ mpu_speedrun_send = 0x8F000518;
 mpu_run_frame = 0x8F00051C;
 mpu_tour_click = 0x8F000520;
 mpu_vm_resume = 0x8F000524;
+mpu_dizzy_done = 0x8F00052C;
+mpu_ui_song_over = 0x8F000530;
+mpu_page_draw = 0x8F000534;
+mpu_voice_memory = 0x8F000538;

@@ -110,10 +110,18 @@ index 6c59b61..e169475 100644
          bool has_enough_players_assigned();
          InputDevice get_player_input_device(int player_index, bool temp_player = false);
 diff --git a/recompinput/include/recompinput/profiles.h b/recompinput/include/recompinput/profiles.h
-index 45bedd1..2d1f15e 100644
+index 45bedd1..fc2801b 100644
 --- a/recompinput/include/recompinput/profiles.h
 +++ b/recompinput/include/recompinput/profiles.h
-@@ -56,8 +56,14 @@ namespace recompinput {
+@@ -34,6 +34,7 @@ namespace recompinput {
+ 
+         recompinput::InputField& get_input_binding(int profile_index, GameInput input, size_t binding_index);
+         void set_input_binding(int profile_index, recompinput::GameInput input, size_t binding_index, recompinput::InputField value);
++        void free_spare_b(int profile_index);
+         void clear_input_binding(int profile_index, GameInput input);
+         void reset_input_binding(int profile_index, InputDevice device, GameInput input);
+         void reset_profile_bindings(int profile_index, InputDevice device);
+@@ -56,8 +57,14 @@ namespace recompinput {
          int get_controller_profile_index_from_sdl_controller(SDL_GameController *game_controller);
          std::string get_mp_keyboard_profile_key(int player_index);
          std::string get_mp_keyboard_profile_name(int player_index);
@@ -129,7 +137,7 @@ index 45bedd1..2d1f15e 100644
          int get_or_create_mp_keyboard_profile_index(int player_index);
          std::string get_string_from_controller_guid(ControllerGUID guid);
 diff --git a/recompinput/src/input_binding.cpp b/recompinput/src/input_binding.cpp
-index 45d55a7..94a9337 100644
+index 45d55a7..ee45997 100644
 --- a/recompinput/src/input_binding.cpp
 +++ b/recompinput/src/input_binding.cpp
 @@ -54,6 +54,10 @@ namespace recompinput {
@@ -143,6 +151,24 @@ index 45d55a7..94a9337 100644
          const auto& player = players::get_player(BindingState.player_index);
          if (player.controller != nullptr) {
              SDL_JoystickID assigned_id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(player.controller));
+@@ -66,12 +70,11 @@ namespace recompinput {
+     }
+ 
+     void binding::set_scanned_input(recompinput::InputField value) {
+-        profiles::set_input_binding(
+-            profiles::get_input_profile_for_player(BindingState.player_index, BindingState.device),
+-            BindingState.game_input,
+-            BindingState.binding_index,
+-            value
+-        );
++        const int profile_index = profiles::get_input_profile_for_player(BindingState.player_index, BindingState.device);
++        profiles::set_input_binding(profile_index, BindingState.game_input, BindingState.binding_index, value);
++        if (BindingState.game_input != GameInput::B) {
++            profiles::free_spare_b(profile_index);
++        }
+         binding::stop_scanning();
+     }
+ 
 diff --git a/recompinput/src/input_events.cpp b/recompinput/src/input_events.cpp
 index c76a1dc..56bbde8 100644
 --- a/recompinput/src/input_events.cpp
@@ -872,7 +898,7 @@ index 08cb3f3..7cc459b 100644
  
  void playerassignment::add_keyboard_player() {
 diff --git a/recompinput/src/profiles.cpp b/recompinput/src/profiles.cpp
-index c89956e..8e97fc1 100644
+index c89956e..e5656af 100644
 --- a/recompinput/src/profiles.cpp
 +++ b/recompinput/src/profiles.cpp
 @@ -42,6 +42,8 @@ static const std::string controller_sp_profile_name = "Controller (SP)";
@@ -884,7 +910,31 @@ index c89956e..8e97fc1 100644
  
  // Make the button value array, which maps a button index to its bit field.
  #define DEFINE_INPUT(name, value, readable) uint16_t(value##u),
-@@ -93,13 +95,33 @@ namespace recompinput {
+@@ -72,6 +74,23 @@ namespace recompinput {
+         }
+     }
+ 
++    // B's second button is one the player never asked for (input_mapping.cpp): bound to another of the N64's buttons as
++    // well, it would press both, and some minigames take that for a wrong one.
++    void profiles::free_spare_b(int profile_index) {
++        if (input_profiles[profile_index].device != InputDevice::Controller) return;
++        const InputField spare = InputField::controller_digital(SDL_CONTROLLER_BUTTON_EAST);
++        if (get_input_binding(profile_index, GameInput::B, 1) != spare) return;
++        for (size_t i = 0; i < (size_t)GameInput::N64_BUTTON_COUNT; i++) {
++            const GameInput input = (GameInput)((size_t)GameInput::N64_BUTTON_START + i);
++            for (size_t k = 0; input != GameInput::B && k < num_bindings_per_input; k++) {
++                if (get_input_binding(profile_index, input, k) == spare) {
++                    set_input_binding(profile_index, GameInput::B, 1, InputField{});
++                    return;
++                }
++            }
++        }
++    }
++
+     void profiles::clear_input_binding(int profile_index, GameInput input) {
+         for (size_t binding_index = 0; binding_index < recompinput::num_bindings_per_input; binding_index++) {
+             profiles::set_input_binding(profile_index, input, binding_index, InputField{});
+@@ -93,13 +112,33 @@ namespace recompinput {
          return profiles::get_input_profile_by_key(profiles::get_mp_keyboard_profile_key(player_index));
      }
  
@@ -919,7 +969,7 @@ index c89956e..8e97fc1 100644
                      break;
                  }
              }
-@@ -129,6 +151,10 @@ namespace recompinput {
+@@ -129,6 +168,10 @@ namespace recompinput {
              return it->second;
          }
  
@@ -930,7 +980,7 @@ index c89956e..8e97fc1 100644
          int index = (int)(input_profiles.size());
          InputProfile profile{};
          profile.key = key;
-@@ -206,6 +232,28 @@ namespace recompinput {
+@@ -206,6 +249,28 @@ namespace recompinput {
              break;
          case InputDevice::Keyboard:
              players_input_profile_indices[player_index].second = profile_index;
@@ -959,7 +1009,7 @@ index c89956e..8e97fc1 100644
              break;
          default:
              assert(false && "Unknown input device.");
-@@ -336,6 +384,31 @@ namespace recompinput {
+@@ -336,6 +401,31 @@ namespace recompinput {
          }
      };
  
@@ -991,7 +1041,7 @@ index c89956e..8e97fc1 100644
      void profiles::initialize_input_bindings() {
          keyboard_sp_profile_index = profiles::add_input_profile(keyboard_sp_profile_key, keyboard_sp_profile_name, recompinput::InputDevice::Keyboard, false);
          controller_sp_profile_index = profiles::add_input_profile(controller_sp_profile_key, controller_sp_profile_name, recompinput::InputDevice::Controller, false);
-@@ -371,6 +444,88 @@ namespace recompinput {
+@@ -371,6 +461,88 @@ namespace recompinput {
          return "SERIAL_" + guid.serial + "_VID_" + std::to_string(guid.vendor) + "_PID_" + std::to_string(guid.product) +"_VERSION_" + std::to_string(guid.version) +"_CRC16_" + std::to_string(guid.crc16);
      }
  
@@ -1080,7 +1130,7 @@ index c89956e..8e97fc1 100644
      bool profiles::get_n64_input(int player_index, uint16_t* buttons_out, float* x_out, float* y_out) {
          uint16_t cur_buttons = 0;
          float cur_x = 0.0f;
-@@ -380,10 +535,15 @@ namespace recompinput {
+@@ -380,10 +552,15 @@ namespace recompinput {
                  if (profile_index < 0) {
                      return;
                  }
@@ -1097,7 +1147,7 @@ index c89956e..8e97fc1 100644
                  }
              };
  
-@@ -391,14 +551,19 @@ namespace recompinput {
+@@ -391,14 +568,19 @@ namespace recompinput {
                  if (profile_index < 0) {
                      return;
                  }
@@ -1121,7 +1171,7 @@ index c89956e..8e97fc1 100644
              check_buttons(profile_index_cont);
              check_buttons(profile_index_kb);
  
-@@ -415,6 +580,21 @@ namespace recompinput {
+@@ -415,6 +597,21 @@ namespace recompinput {
      }
  
      static void add_input_bindings(json& out, int profile_index, GameInput input) {
@@ -1143,7 +1193,7 @@ index c89956e..8e97fc1 100644
          const std::string& input_name = recompinput::get_game_input_enum_name(input);
          json& out_array = out[input_name];
          out_array = json::array();
-@@ -439,6 +619,9 @@ namespace recompinput {
+@@ -439,6 +636,9 @@ namespace recompinput {
              profile["device"] = profiles::get_input_profile_device(i);
              profile["custom"] = profiles::is_input_profile_custom(i);
              profile["mappings"] = json();
@@ -1153,7 +1203,7 @@ index c89956e..8e97fc1 100644
              
              for (int j = 0; j < (int)(GameInput::COUNT); j++) {
                  add_input_bindings(profile["mappings"], i, static_cast<GameInput>(j));
-@@ -515,7 +698,25 @@ namespace recompinput {
+@@ -515,7 +715,26 @@ namespace recompinput {
          return true;
      }
  
@@ -1170,6 +1220,7 @@ index c89956e..8e97fc1 100644
 +                set_input_binding(i, GameInput::B, 1, right);
 +                set_input_binding(i, GameInput::C_RIGHT, 1, InputField{});
 +            }
++            free_spare_b(i);
 +        }
 +        use_own_profiles();
 +        return loaded;

@@ -45,7 +45,7 @@ namespace {
     // Numbers of a party a menu could have made (the bytes come over the network).
     bool sane(const std::vector<int32_t>& v) {
         auto in = [&](int i, int from, int to) { return v[i] >= from && v[i] <= to; };
-        bool ok = (in(0, 1, 14) || in(0, 100, 105)) && in(1, 1, 99) && in(14, 0, 4) && in(15, 0, 4) && in(16, 0, 0xFFF) && (v[16] & 0xFF) <= 4 && (v[16] >> 8 & 3) != 3 && (v[16] >> 10 & 3) != 3 && ((v[17] & 0x40000000) == 0 || (v[17] & 3) == 1) && (v[17] >> 28 & 3) != 3 && (v[17] >> 5 & 3) != 3 && in(18, 0, 7);
+        bool ok = (in(0, 1, 14) || in(0, 100, 105)) && in(1, 1, 99) && in(14, 0, 4) && in(15, 0, 4) && in(16, 0, 0x7FFF) && (v[16] >> 13 & 3) != 3 && (v[16] & 0xFF) <= 4 && (v[16] >> 10 & 3) != 3 && ((v[17] & 0x40000000) == 0 || (v[17] & 3) == 1) && (v[17] >> 28 & 3) != 3 && (v[17] >> 5 & 3) != 3 && in(18, 0, 7);
         for (int i = 0; i < 4; i++) ok = ok && in(2 + i, 0, 7) && in(6 + i, 0, 1) && in(10 + i, 0, 2) && in(19 + i, 0, 9) && in(28 + i, 0, 5);
         for (int i = 23; i < 28; i++) ok = ok && in(i, 0, 2);
         ok = ok && in(36, 0, 4) && (v[36] == 3 ? in(37, 0, 5) : in(37, 1, v[36] == 4 ? 255 : 50)) && in(38, 0, 3) && in(39, 0, 1) && in(40, 0, 15) && in(kOnlineWords - 1, 0, 5) && ((uint32_t)v[kExtrasWord] >= 2) && (v[kExtrasWord] >> 23 & 3) != 3 && (v[kExtrasWord] >> 25 & 3) != 3 && (v[kExtrasWord] >> 3 & 3) != 3 && (v[kExtrasWord] >> 5 & 3) != 3 && (v[kExtrasWord] >> 1 & 3) != 0 && (v[kExtrasWord] >> 27 & 5) != 5; // (the pool: any bits; names: read letter by letter)
@@ -195,13 +195,13 @@ namespace {
         const int who = pad_on_turn(rdram);                        // (GwSystem.current_player_index's)
         const bool duel = given.size() > 36 && given[36] == 3;     // Duel Mode: its boards count a turn the same way
         const bool board = duel ? ov >= 0x5B && ov <= 0x60 : ov >= 0x47 && ov <= 0x4D; // (0x47: MP1's and MP2's)
-        const bool theirs = (ov >= 0x3B && ov <= 0x40) || (ov >= 0x42 && ov <= 0x46) || ov == 0x70; // item, Game Guy, Chance Time
+        const bool theirs = (ov >= 0x3B && ov <= 0x40) || (ov >= 0x42 && ov <= 0x46) || ov == 0x6A || (duel && ov == 0x5A); // item, Game Guy, Chance Time, the way from a duel board to them
         if (given.size() <= 36 || (given[36] != 0 && !duel) || who < 0 || who > 3) return -1;
         if (board && mode >= 1 && mode <= 0x13) turns_on = true;
         if (!turns_on || (!board && !theirs)) return -1;
         if (mpu_vm_minigame_played() && !mpu_vm_lone_player()) return -1; // (MP1's and MP2's run in a board's scene)
         std::lock_guard lock{ places_mutex };
-        if (board) if (const Pressers p = pressers(rdram, who); p.one >= 0) return from[p.one];
+        if (board && !duel) if (const Pressers p = pressers(rdram, who); p.one >= 0) return from[p.one]; // (a duel board's turn is one player's to its end)
         if (!computer(who)) return from[who];
         netplay::Session* s = mp_netplay::session();
         for (int p = 0; s != nullptr && p < 4; p++) if (s->port_seat(p) == 0) return p; // a computer's: the host's copy
@@ -215,7 +215,7 @@ namespace {
         if (!off && on_board(rdram) && !mpu_vm_minigame_played()) {
             static const bool golf = std::getenv("MPNET_BOARD_GOLF") != nullptr; // tests: the events as golf
             std::lock_guard lock{ places_mutex };
-            return !golf && pressers(rdram, pad_on_turn(rdram)).all;
+            return !golf && given[36] != 3 && pressers(rdram, pad_on_turn(rdram)).all;
         }
         return !off && ((ov >= 0x01 && ov <= 0x3A) || ov == 0x41 || (mpu_vm_minigame_played() && !mpu_vm_lone_player()));
     }
@@ -290,6 +290,15 @@ void mpu_online_pad_read(uint8_t* rdram, int pad) {
         if (was == 0 || now + 1 - was > 45) fprintf(stderr, "[pads] frame %u: pad %d, on turn %d\n", now, pad, pad_on_turn(rdram));
     }
     MEM_W(pad * 4, (gpr)(int32_t)read_at) = MEM_W(0, (gpr)(int32_t)frame_at) + 1;
+}
+// Boo at somebody's coins, each frame of the victim's pressing (us.toml), and whether that is now: no pause meanwhile.
+extern "C" void mpu_theft(uint8_t* rdram) {
+    if (read_at != 0) MEM_W(16, (gpr)(int32_t)read_at) = MEM_W(0, (gpr)(int32_t)frame_at) + 6;
+}
+extern "C" int mpu_theft_now(uint8_t* rdram) {
+    if (read_at == 0) return 0;
+    const uint32_t till = (uint32_t)MEM_W(16, (gpr)(int32_t)read_at), now = (uint32_t)MEM_W(0, (gpr)(int32_t)frame_at);
+    return till != 0 && till - now < 1200;
 }
 extern "C" void mpu_board_pad(uint8_t* rdram, gpr at) {
     for (const uint32_t list : { 0x800C9520u, 0x800D5558u, 0x800D1244u }) {

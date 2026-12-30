@@ -45,8 +45,10 @@
 }
 
 .mpu-song { justify-content: flex-start; text-align: left; }
+.mpu-song.mpu-song-off { color: #aeaad0; font-effect: none; }
 .mpu-song:hover, .mpu-song:focus { color: #ffe95a; font-effect: outline( 2dp #1a1248cc ), shadow( 0dp 3dp #1a124899 ); }
 .mpu-song.mpu-song-on { color: #8dff70; }
+.mpu-song.mpu-song-off:hover, .mpu-song.mpu-song-off:focus { color: #aeaad0; font-effect: none; }
 .mpu-songs { color: #ffd850; margin-top: 14dp; width: 1230dp; }
 
 .mpu-root { font-effect: outline( 2dp #1a1248d0 ); color: #ffffff; z-index: 0; }
@@ -65,6 +67,9 @@
 .mpu-p3 { border-color: #ffd23a; decorator: vertical-gradient( #ffc83ccc #8a4a08d0 ); }
 .mpu-p4 { border-color: #58d860; decorator: vertical-gradient( #54cc5ccc #0c5a34d0 ); }
 
+/* What a place of a saved party had, in a room; and what stays at the bottom of a card. */
+.mpu-had { background-color: #140e3cbe; border-radius: 14dp; padding: 6dp 12dp 6dp 16dp; }
+.mpu-low { margin-top: auto; }
 .mpu-card.mpu-now { border-color: #ffffff; border-width: 6dp; transform: scale(1.06); }
 
 @keyframes mpu-bob {

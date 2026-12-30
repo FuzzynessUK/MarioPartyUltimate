@@ -4,6 +4,7 @@
 // It goes only while a minigame is there to be played (frame): not while one is loaded, on its page of rules, between two
 // or after one lost, so a slow PC's time is as fair as a fast one's.
 // The best times are kept in ultimate_menu.txt, a list for each choice of games.
+namespace tour { int list_count(int g, int n, int lv); extern std::atomic<int> level; }
 namespace run {
     struct Time { int games, count, ms, date, chr; }; // (games: a bit each; count: how many minigames there were)
     constexpr size_t kKept = 10;
@@ -11,8 +12,20 @@ namespace run {
     std::atomic<bool> going{ false };
     std::atomic<int64_t> played{ 0 }; // the time so far, in microseconds
     std::atomic<int> at{ 0 }, of{ 0 }; // the minigame it is at
+    std::atomic<int> which{ -1 };      // (of the list)
+    std::atomic<int64_t> goal_from{ 0 }; // since when its goal is shown (ms), at the top for 3.5 seconds
+    constexpr int64_t kGoalMs = 3500;
+    int64_t ms_now() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+    std::string goal() {
+        const int k = which;
+        if (k < 0) return "";
+        const auto& m = mpu_data::sMpuMinigames[k];
+        const mpu_data::MpuGoal* g = mpu_data::mpu_goal(m.game, m.id);
+        return std::string("Goal: ") + (g ? g->text : m.type == 8 ? "Clear the minigame" : "Win the minigame");
+    }
     int last = 0, place = -1, before = 0; // the run just over: its time, its place in its list, the best there was (0 none)
     Time mine{};
+    int level = 2; // (its computers: tour::kLevels)
 
     std::string clock(int ms, bool fine) {
         char s[32];
@@ -54,7 +67,8 @@ namespace run {
 
     // --- the time in the corner ---
     ContextId ctx = ContextId::null();
-    Label *label = nullptr, *count = nullptr;
+    Label *label = nullptr, *count = nullptr, *goal_text = nullptr;
+    Element* goal_box = nullptr;
     int now() { return int(played / 1000); }
     // Each game frame (patches/frame_facts.c), on the game's thread. A minigame's clock starts as its picture first comes in
     // (a scene is loaded by then), and a frame counts for a tenth of a second at the most: what a PC stops for is no time.
@@ -80,6 +94,7 @@ namespace run {
         if (here < 0) return;
         if (!open && (MEM_BU(0, (gpr)(int32_t)0x800CC0BA) == 1 || ++frames > 120)) { // (the fade: 1 in, 2 out)
             open = true;
+            goal_from = ms_now();
             return;
         }
         if (open) played += step;
@@ -94,6 +109,9 @@ namespace run {
                 label->set_text(clock(now(), true));
                 count->set_text(std::to_string(at.load()) + "/" + std::to_string(of.load()));
             }
+            const bool tell = going && ms_now() - goal_from < kGoalMs;
+            if (tell) goal_text->set_text(goal());
+            goal_box->set_display(tell ? Display::Flex : Display::None);
             queue_update();
         }
         std::string_view get_type_name() override { return "MpuRunClock"; }
@@ -128,6 +146,26 @@ namespace run {
         }
         label->set_min_width(150, Unit::Dp); // (its box keeps its width as the digits change)
         label->set_text_align(TextAlign::Right);
+        // The goal: in the middle at the top, over a strip as wide as the window that takes no presses.
+        goal_box = ctx.create_element<Element>(ctx.get_root_element());
+        goal_box->set_position(Position::Absolute);
+        goal_box->set_top(70, Unit::Dp);
+        goal_box->set_left(0);
+        goal_box->set_right(0);
+        goal_box->set_display(Display::None);
+        goal_box->set_flex_direction(FlexDirection::Row);
+        goal_box->set_justify_content(JustifyContent::Center);
+        goal_box->set_pointer_events(PointerEvents::None);
+        Element* plate = ctx.create_element<Element>(goal_box);
+        plate->set_padding(8, Unit::Dp);
+        plate->set_padding_left(22, Unit::Dp);
+        plate->set_padding_right(22, Unit::Dp);
+        plate->set_border_radius(12, Unit::Dp);
+        plate->set_background_color(Color{ 0, 0, 0, 150 });
+        goal_text = ctx.create_element<Label>(plate, " ", LabelStyle::Normal);
+        goal_text->set_font_family("Lilita One");
+        goal_text->set_font_size(38, Unit::Dp);
+        goal_text->set_line_height(43, Unit::Dp);
         ctx.create_element<Hand>(box)->queue_update();
         ctx.close();
         if (prev != ContextId::null()) prev.open();
@@ -140,7 +178,9 @@ namespace run {
     }
 
     // What the game says (tour_show's words), each time they change: 1 the minigames begin or go on, 4 it is over, 0 it was left.
-    void follow(int state, int round, int rounds, int games, int chr, int tries) {
+    void follow(int state, int round, int rounds, int games, int chr, int tries, int index) {
+        which = index;
+        goal_from = 0; // (till its picture is there)
         static int tried = 0;
         if (state == 0) {
             going = false;
@@ -155,7 +195,7 @@ namespace run {
             going = false;
             board::gone = false;
             show_clock(false);
-            const std::vector<Time> was = list(games, rounds);
+            const std::vector<Time> was = list(games, tour::list_count(games, rounds, level));
             before = was.empty() ? 0 : was.front().ms;
             const std::time_t t = std::time(nullptr);
             std::tm d{};
@@ -164,15 +204,16 @@ namespace run {
 #else
             localtime_r(&t, &d);
 #endif
-            mine = { games, rounds, last, (d.tm_year + 1900) * 10000 + (d.tm_mon + 1) * 100 + d.tm_mday, chr & 7 };
+            mine = { games, tour::list_count(games, rounds, level), last, (d.tm_year + 1900) * 10000 + (d.tm_mon + 1) * 100 + d.tm_mday, chr & 7 };
             place = 1;
             for (const Time& o : was) place += o.ms <= last;
             add(mine);
-            fprintf(stderr, "[ultimate-ui] speedrun: %d minigames in %d ms, place %d, best before %d\n", rounds, last, place, before);
+            fprintf(stderr, "[ultimate-ui] speedrun: %d minigames in %d ms, place %d, best before %d, level %d, list %d\n", rounds, last, place, before, level, mine.count);
             return;
         }
         if (!going || tries != tried) { // (begun, or begun again)
             tried = tries;
+            level = tour::level;
             played = 0;
             going = true;
         }

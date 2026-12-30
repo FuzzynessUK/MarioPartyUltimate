@@ -531,4 +531,35 @@ namespace mpu_costumes_made {
         const Model own(read(3, 9, 0));
         return own.ok && daisy(m, own, o, costume) ? m.write() : Bytes{};
     }
+
+    // The Yoshi of MP1's Yoshi's Tongue Meeting (its file 0x1A, 4) with the hat of one of MP2's costumes, for a player who is
+    // Yoshi in it: his head there and MP2's face the same way about the same point and are of a size. His boots too, and Space
+    // Land's white suit, which has no hat.
+    inline Bytes tongue_yoshi(int costume, const std::function<Bytes(int, int, int)>& read) {
+        static const int first[6] = { 0, 109, 105, 0, 0, 0 }, count[6] = { 0, 11, 18, 26, 0, 30 }; // the hat's faces in the head
+        if (costume < 1 || costume > 5) return {};
+        Model m(read(1, 0x1A, 4)), o(read(2, 4, 0xD5 + 2 * (costume - 1)));
+        const auto head = m.parts.find("c003_sita-head"), worn = o.parts.find("c003_000-head_1");
+        if (!m.ok || !o.ok || head == m.parts.end() || worn == o.parts.end() || worn->second.size() < size_t(first[costume] + count[costume])) return {};
+        m.tag = "mpuy" + std::to_string(costume) + "_";
+        const auto paint = [&m](const char* part, float below, float above, Rgb c) { // the faces of a part between two heights
+            const auto at = m.parts.find(part);
+            const int mat = m.material(c);
+            if (at != m.parts.end()) for (Face& f : at->second) if (high(f, 1) <= below && high(f, 1) > above) { f.tex = 0xFFFF; f.mat = mat; }
+        };
+        const char *legs = "c003_sita-obj4", *arms = "c003_sita-bmerge6";
+        if (costume >= 3) paint(legs, -22, -100, costume == 3 ? Rgb{ 112, 72, 168 } : costume == 4 ? Rgb{ 28, 26, 34 } : Rgb{ 122, 46, 10 });
+        if (costume == 4) { paint(legs, 100, -22, { 236, 236, 240 }); paint(arms, 100, -20, { 236, 236, 240 }); return m.write(); }
+        Wardrobe w{ m, o, [](Rgb c) { return c; }, {}, {} };
+        const auto from = worn->second.begin() + first[costume];
+        // (his head there leans back: the hat is tipped forward to sit on top of it)
+        const float c = cosine(0.7f), s = sine(0.7f);
+        Part on = w.bring(Part(from, from + count[costume]), [c, s](Vec p) -> Vec { const float y = p[1] - 46; return { p[0], 49 + y * c - p[2] * s, 4 + y * s + p[2] * c }; });
+        for (Face& f : on) for (Point& p : f.p) {
+            const float y = p.n[1], z = p.n[2];
+            p.n[1] = int8_t(std::clamp(std::lround(y * c - z * s), -127l, 127l)); p.n[2] = int8_t(std::clamp(std::lround(y * s + z * c), -127l, 127l));
+        }
+        head->second.insert(head->second.end(), on.begin(), on.end());
+        return m.write();
+    }
 }

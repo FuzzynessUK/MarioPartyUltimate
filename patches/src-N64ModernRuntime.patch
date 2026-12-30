@@ -20760,15 +20760,19 @@ index 0000000..fd0af15
 +
 +#endif
 diff --git a/ultramodern/include/ultramodern/extensions.h b/ultramodern/include/ultramodern/extensions.h
-index 0b9095b..fe82aab 100644
+index 0b9095b..dc68c8b 100644
 --- a/ultramodern/include/ultramodern/extensions.h
 +++ b/ultramodern/include/ultramodern/extensions.h
-@@ -40,6 +40,11 @@ namespace ultramodern {
+@@ -40,6 +40,15 @@ namespace ultramodern {
          void on_displaylist_submitted(PTR(u64) displaylist);
          void on_displaylist_parsed(PTR(u64) displaylist);
          void on_displaylist_completed(PTR(u64) displaylist);
 +        // How many graphics lists and sound tasks have been run to their end since the program started: who changes the
 +        // game's memory from outside (a rollback) waits for those started to be done.
++        // tasks_left: how many are queued or running now; a queued one thrown away counts as done.
++        void on_graphics_task_queued();
++        void on_sound_task_queued();
++        int32_t tasks_left();
 +        uint32_t graphics_tasks_done();
 +        uint32_t sound_tasks_done();
 +        void on_sound_task_done();
@@ -21103,7 +21107,7 @@ index 0000000..be6c588
 +
 +#endif
 diff --git a/ultramodern/src/events.cpp b/ultramodern/src/events.cpp
-index 17d7a47..b682c3d 100644
+index 17d7a47..04ec40d 100644
 --- a/ultramodern/src/events.cpp
 +++ b/ultramodern/src/events.cpp
 @@ -39,7 +39,11 @@ struct DummyWorkloadAction {
@@ -21474,7 +21478,7 @@ index 17d7a47..b682c3d 100644
      uint8_t* rdram = events_context.rdram;
      std::lock_guard lock{ events_context.message_mutex };
      ultramodern::enqueue_external_message_src(events_context.dp.mq, events_context.dp.msg, false, ultramodern::EventMessageSource::Dp);
-@@ -287,11 +572,24 @@ void task_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_r
+@@ -287,11 +572,25 @@ void task_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_r
          if (task == nullptr) {
              return;
          }
@@ -21485,6 +21489,7 @@ index 17d7a47..b682c3d 100644
 +            []<typename T>(moodycamel::BlockingConcurrentQueue<T>& queue) {
 +                T task_left;
 +                while (queue.try_dequeue(task_left)) {
++                    ultramodern::extensions::on_sound_task_done();
 +                }
 +            }(events_context.sp_task_queue);
 +            events_context.sp_tasks_done.signal();
@@ -21499,7 +21504,7 @@ index 17d7a47..b682c3d 100644
  
          // Tell the game that the RSP has completed
          sp_complete();
-@@ -327,6 +625,15 @@ void ultramodern::trigger_config_action() {
+@@ -327,6 +626,15 @@ void ultramodern::trigger_config_action() {
      events_context.action_queue.enqueue(UpdateConfigAction{});
  }
  
@@ -21515,7 +21520,7 @@ index 17d7a47..b682c3d 100644
  std::atomic<ultramodern::renderer::SetupResult> renderer_setup_result = ultramodern::renderer::SetupResult::Success;
  std::atomic<ultramodern::renderer::GraphicsApi> renderer_chosen_api = ultramodern::renderer::GraphicsApi::Auto;
  
-@@ -361,6 +668,9 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
+@@ -361,6 +669,9 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
      while (!exited) {
          // Try to pull an action from the queue
          Action action;
@@ -21525,7 +21530,7 @@ index 17d7a47..b682c3d 100644
          if (events_context.action_queue.wait_dequeue_timed(action, 1ms)) {
              // Determine the action type and act on it
              if (const auto* task_action = std::get_if<SpTaskAction>(&action)) {
-@@ -400,6 +710,10 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
+@@ -400,6 +711,10 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
              else if (const auto* dummy_workload_action = std::get_if<DummyWorkloadAction>(&action)) {
                  renderer_context->send_dummy_workload(dummy_workload_action->fb_address);
              }
@@ -21536,7 +21541,7 @@ index 17d7a47..b682c3d 100644
          }
      }
  
-@@ -459,9 +773,57 @@ void set_dummy_vi(bool odd) {
+@@ -459,9 +774,57 @@ void set_dummy_vi(bool odd) {
      }
  }
  
@@ -21594,30 +21599,48 @@ index 17d7a47..b682c3d 100644
  }
  
  extern "C" void osViSetMode(RDRAM_ARG PTR(OSViMode) mode_) {
+@@ -567,10 +930,12 @@ void ultramodern::submit_rsp_task(RDRAM_ARG PTR(OSTask) task_) {
+ 
+     // Send gfx tasks to the graphics action queue
+     if (task->t.type == M_GFXTASK) {
++        ultramodern::extensions::on_graphics_task_queued();
+         events_context.action_queue.enqueue(SpTaskAction{ *task });
+     }
+     // Set all other tasks as the RSP task
+     else {
++        ultramodern::extensions::on_sound_task_queued();
+         events_context.sp_task_queue.enqueue(task);
+     }
+ }
 diff --git a/ultramodern/src/extensions.cpp b/ultramodern/src/extensions.cpp
-index e18b276..e7f5cfe 100644
+index e18b276..12e86fb 100644
 --- a/ultramodern/src/extensions.cpp
 +++ b/ultramodern/src/extensions.cpp
-@@ -3,6 +3,9 @@
+@@ -3,6 +3,10 @@
  
  #include "ultramodern/extensions.h"
  #include "ultramodern/ultramodern.hpp"
 +#include <atomic>
 +
 +static std::atomic<uint32_t> graphics_done = 0, sound_done = 0;
++static std::atomic<int32_t> graphics_left = 0, sound_left = 0;
  
  struct DLEvent {
      PTR(OSMesgQueue) mq;
-@@ -57,4 +60,9 @@ void ultramodern::extensions::on_displaylist_parsed(PTR(void) displaylist) {
+@@ -57,4 +61,13 @@ void ultramodern::extensions::on_displaylist_parsed(PTR(void) displaylist) {
  
  void ultramodern::extensions::on_displaylist_completed(PTR(void) displaylist) {
      dispatch_displaylist_events(displaylist, OS_EX_DISPLAYLIST_EVENT_COMPLETED);
 +    graphics_done++;
++    graphics_left--;
  }
 +
 +uint32_t ultramodern::extensions::graphics_tasks_done() { return graphics_done; }
 +uint32_t ultramodern::extensions::sound_tasks_done() { return sound_done; }
-+void ultramodern::extensions::on_sound_task_done() { sound_done++; }
++void ultramodern::extensions::on_sound_task_done() { sound_done++; sound_left--; }
++void ultramodern::extensions::on_graphics_task_queued() { graphics_left++; }
++void ultramodern::extensions::on_sound_task_queued() { sound_left++; }
++int32_t ultramodern::extensions::tasks_left() { return graphics_left + sound_left; }
 diff --git a/ultramodern/src/mesgqueue.cpp b/ultramodern/src/mesgqueue.cpp
 index 9944a02..d8efbc3 100644
 --- a/ultramodern/src/mesgqueue.cpp

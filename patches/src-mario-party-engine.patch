@@ -154,7 +154,7 @@ index 24d1c14..942daf0 100644
      inline Game game;
  
 diff --git a/src/hud.cpp b/src/hud.cpp
-index 94dfe61..04e6115 100644
+index 94dfe61..65d251a 100644
 --- a/src/hud.cpp
 +++ b/src/hud.cpp
 @@ -803,6 +803,7 @@
@@ -364,7 +364,19 @@ index 94dfe61..04e6115 100644
          fraction = std::clamp(x / (float)SCREEN_W, 0.0f, 1.0f);
      }
      sprite_aligned = !picture_4x3 && (over_bar || split || (side != 0) ||
-@@ -5736,6 +5826,14 @@ extern "C" void mp_hud_strips_picture_start(uint8_t* rdram, gpr gfx, uint32_t ke
+@@ -5421,6 +5511,11 @@ extern "C" void mp_hud_front_picture_start(uint8_t* rdram, gpr gfx) {
+     front_start = (front_pictures && !picture_4x3) ? (gpr)(int32_t)MEM_W(0, gfx) : 0;
+ }
+ 
++// The same for one picture alone, whatever the scene's other pictures are (Mario Party 3's Spotlight Swim's light).
++extern "C" void mp_hud_front_light_start(uint8_t* rdram, gpr gfx) {
++    front_start = !picture_4x3 ? (gpr)(int32_t)MEM_W(0, gfx) : 0;
++}
++
+ extern "C" void mp_hud_front_picture_end(uint8_t* rdram, gpr gfx) {
+     gpr start = front_start;
+     front_start = 0;
+@@ -5736,6 +5831,14 @@ extern "C" void mp_hud_strips_picture_start(uint8_t* rdram, gpr gfx, uint32_t ke
      view_backdrop = false;
      view_strips = (int32_t)MEM_W(0, gfx);
  }
@@ -379,7 +391,7 @@ index 94dfe61..04e6115 100644
  
  // mp_hud_wide_strips_picture_start: mp_hud_strips_picture_start for a picture that fills the screen, stretched over
  // the window in a picture wider than 4:3 (kept to 4:3 in a 4:3 one) until mp_hud_view_picture_end. RT64 by itself
-@@ -6463,6 +6561,14 @@ extern "C" void mp_hud_rescaled_end(uint8_t* rdram, gpr gfx, uint32_t key, uint3
+@@ -6463,6 +6566,14 @@ extern "C" void mp_hud_rescaled_end(uint8_t* rdram, gpr gfx, uint32_t key, uint3
          if ((drawn & (1u << ((w1 >> 24) & 7))) == 0) {
              continue;
          }
@@ -1594,10 +1606,30 @@ index 60115d2..9e88399 100644
      int seat() const;
      int seats() const;
 diff --git a/src/netplay/punch.cpp b/src/netplay/punch.cpp
-index fc44ce6..c37b7ce 100644
+index fc44ce6..314d12f 100644
 --- a/src/netplay/punch.cpp
 +++ b/src/netplay/punch.cpp
-@@ -120,6 +120,12 @@ Candidates gather(UdpSocket& sock, const GatherOptions& opt) {
+@@ -61,14 +61,13 @@ std::string why_failed(const Candidates& mine, const Candidates& theirs) {
+     else if (mine.nat == NatKind::Symmetric) who = "Your router";
+     else if (theirs.nat == NatKind::Symmetric) who = "The other player's router";
+     if (!who.empty())
+-        return who + " gives each connection its own port (a symmetric NAT), so joining without port forwarding "
+-                     "could not get through. Join by address and port instead, with the host's port forwarded "
+-                     "(or opened by UPnP).";
++        return who + " gives each connection its own port (a symmetric NAT), so the two PCs could not find each other. "
++                     "Try another network, such as a phone's hotspot.";
+     if (mine.nat == NatKind::NoStun || theirs.nat == NatKind::NoStun)
+         return std::string(mine.nat == NatKind::NoStun ? "This PC" : "The other player's PC") +
+-               " could not reach a STUN server, so its public address is unknown. Join by address and port instead.";
+-    return "No reply got through the routers in time. Join by address and port instead, with the host's port "
+-           "forwarded (or opened by UPnP).";
++               " could not find out its public address. Check its internet connection and its firewall.";
++    return "No reply got through in time: something on one of the two sides blocks the game. Allow it in both PCs' "
++           "firewalls, turn off any VPN, or try another network, such as a phone's hotspot.";
+ }
+ 
+ } // namespace
+@@ -120,6 +119,12 @@ Candidates gather(UdpSocket& sock, const GatherOptions& opt) {
      random_bytes(nb, sizeof nb);
      c.nonce = get64(nb);
  
@@ -1612,10 +1644,10 @@ index fc44ce6..c37b7ce 100644
          for (const char* const* s = kDefaultStunServers; *s; s++) {
 diff --git a/src/netplay/rollback.cpp b/src/netplay/rollback.cpp
 new file mode 100644
-index 0000000..23ff6dd
+index 0000000..9f8592f
 --- /dev/null
 +++ b/src/netplay/rollback.cpp
-@@ -0,0 +1,802 @@
+@@ -0,0 +1,794 @@
 +// Rollback in a match (rollback.h says what it is). The driver and the caught calls are rollback_proof.cpp's, which says how
 +// they work; the two are never in one build.
 +#if (defined(__linux__) || defined(_WIN32)) && defined(__x86_64__) && defined(MP_ROLLBACK) && !defined(MP_ROLLBACK_PROOF)
@@ -1647,6 +1679,8 @@ index 0000000..23ff6dd
 +#include "../process_coroutines.h"
 +#include "../process_threads.h"
 +#include "ultramodern/extensions.h"
++
++extern std::atomic_bool exited;  // ultramodern: the program is closing, its graphics thread runs nothing more
 +
 +namespace mp_rollback {
 +
@@ -1716,7 +1750,6 @@ index 0000000..23ff6dd
 +void* waiting_at = nullptr;  // a call that waits for the real inputs: where
 +const char* waiting_for = nullptr;
 +
-+std::atomic<uint32_t> graphics_started{0}, sound_started{0};
 +std::vector<Sound> to_do;   // sounds a correction found missing or wrong (sound_next)
 +size_t to_do_next = 0;
 +
@@ -1835,17 +1868,10 @@ index 0000000..23ff6dd
 +    for (int i = 0; i < WORDS; i++) put_word(io_at + 4 * uint32_t(i), words[i]);
 +}
 +
++// The graphics and sound tasks read the game's memory: none may be left as it changes, however long one takes. (The wait was
++// once given up after 200 ms, and the count then stayed one ahead.)
 +void wait_for_tasks() {
-+    Clock::time_point t = Clock::now();
-+    while (ultramodern::extensions::graphics_tasks_done() - graphics_started.load() > 0x80000000u ||
-+           ultramodern::extensions::sound_tasks_done() - sound_started.load() > 0x80000000u) {
-+        std::this_thread::sleep_for(std::chrono::microseconds(50));
-+        if (since(t) > 200) {
-+            // (a task made and thrown away, as a game that starts over does: from here on they are counted from now)
-+            graphics_started = ultramodern::extensions::graphics_tasks_done();
-+            sound_started = ultramodern::extensions::sound_tasks_done();
-+        }
-+    }
++    while (ultramodern::extensions::tasks_left() > 0 && !exited) std::this_thread::sleep_for(std::chrono::microseconds(50));
 +}
 +
 +// ---- Going back ----
@@ -2410,10 +2436,8 @@ index 0000000..23ff6dd
 +BARRIER(osStopTimer_recomp, "a timer stopped")
 +BARRIER(recomp_load_overlays, "an overlay loaded")
 +
-+// The tasks: a correction waits until those started are done.
++// (caught for rollback_proof.cpp; the runtime counts the tasks itself)
 +CAUGHT(osSpTaskStartGo_recomp) {
-+    if (word(rdram, uint32_t(ctx->r4)) == 2) sound_started++;  // M_AUDTASK
-+    else graphics_started++;
 +    REAL(osSpTaskStartGo_recomp)(rdram, ctx);
 +}
 +
@@ -3049,7 +3073,7 @@ index a2877d1..76f4408 100644
  
  // Every copy starts the game again into the match. It takes a second, so not on the UI's thread.
 diff --git a/src/netplay/session.cpp b/src/netplay/session.cpp
-index 82f61aa..2b11959 100644
+index 82f61aa..aaf007b 100644
 --- a/src/netplay/session.cpp
 +++ b/src/netplay/session.cpp
 @@ -59,7 +59,7 @@ bool Inputs::operator==(const Inputs& o) const {
@@ -3066,7 +3090,7 @@ index 82f61aa..2b11959 100644
  
  constexpr uint32_t MAGIC = 0x504E504Du;  // "MPNP"
 -constexpr uint8_t VERSION = 5;  // 3: the seat's secret in the key; 4: a report's facts' age; 5: PEER
-+constexpr uint8_t VERSION = 25;  // 25: hidden blocks and banks options accepted; 21-24: hidden blocks, banks on MP1 boards, coins lost in minigames; 20: seven star places on MP1/MP2 boards, Big Boo sent away by all; 19: player numbers in the lists of names; 18: no shop in the Engine Room's top left corner; 17: MP1/MP2 minigames take their turns in their own order; 16: twelve more minigames, Boo Bell and Repellant; 15: 1.0.2, a turn begins with a glide; 14: 1.0.1, the Bowser Bomb's price; 13: 1.0.0, the tour's and Boo's words; 12: sounds' numbers by their voices; 11: START says rollback's delay; 10: MP1's 1-player games on the item wheels; 9: the wheels draw anew, the Custom list; 8: the party has one more number; 7: rollback windows; 6: golf's carry; 3: the seat's secret in the key; 4: a report's facts' age; 5: PEER
++constexpr uint8_t VERSION = 26;  // 26: 1.0.5, Same Space Duels, Chaos Mode, Same Game and Yoshi's Tongue Meeting, the voices; 25: hidden blocks and banks options accepted; 21-24: hidden blocks, banks on MP1 boards, coins lost in minigames; 20: seven star places on MP1/MP2 boards, Big Boo sent away by all; 19: player numbers in the lists of names; 18: no shop in the Engine Room's top left corner; 17: MP1/MP2 minigames take their turns in their own order; 16: twelve more minigames, Boo Bell and Repellant; 15: 1.0.2, a turn begins with a glide; 14: 1.0.1, the Bowser Bomb's price; 13: 1.0.0, the tour's and Boo's words; 12: sounds' numbers by their voices; 11: START says rollback's delay; 10: MP1's 1-player games on the item wheels; 9: the wheels draw anew, the Custom list; 8: the party has one more number; 7: rollback windows; 6: golf's carry; 3: the seat's secret in the key; 4: a report's facts' age; 5: PEER
  constexpr uint32_t RING = 256;           // frames of reports, fingerprints and agreed frames kept
  // Every packet repeats all the reports the other side hasn't confirmed (runs of one report, packed), as many as fit
  // in one datagram, and up to 30 fingerprints (8 bytes each).

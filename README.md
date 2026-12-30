@@ -33,11 +33,11 @@ project, not connected with or endorsed by Nintendo or Hudson Soft.
 - **A save every turn,** if you like: load one of your last five parties and carry on, offline or online.
 
 ### Minigames
-- **186 minigames** from the three games, mixed on every board or picked from your own list.
+- **188 minigames** from the three games, mixed on every board or picked from your own list.
 - **Free Play:** any minigame, any time.
 - **Tournament:** a set number of rounds, with points and rules for who picks.
 - **Play All Minigames:** every one of them, one after the other.
-- **Speedrun:** every minigame against the clock, with an online leaderboard.
+- **Speedrun:** every minigame against the clock on Easy, Normal or Hard, each with its own online leaderboard.
 
 ### Characters
 - **Eight characters everywhere.** Waluigi and Daisy also play on the Mario Party and Mario Party 2 boards and in their

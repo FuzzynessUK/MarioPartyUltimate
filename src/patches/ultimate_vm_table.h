@@ -171,12 +171,13 @@ const VmEntry sVmMp1[] = {
     { 0x8004CC8C, (void*)0x800ECB14, 0x0 }, // MBPlayerPosMasuSet
     { 0x8004CDCC, (void*)0x800ECC54, 0x0 }, // func_800ECC54_shared_board
     { 0x8004CFC0, (void*)0x800ECE9C, 0x0 }, // MBRandCheck100
+    { 0x8004D7D8, (void*)vm_place, 0x0 }, // vm_place
     { 0x8004D8A4, (void*)vm_star_moves, 0x0 }, // vm_star_moves
     { 0x8004F28C, (void*)vm_see_map, 0x0 }, // vm_see_map
     { 0x8004F860, (void*)vm_nothing, 0x0 }, // vm_nothing
     { 0x8004F8DC, (void*)vm_sprites_init, 0x0 }, // vm_sprites_init
-    { 0x800500A4, (void*)vm_nothing, 0x0 }, // vm_nothing
-    { 0x80050160, (void*)vm_nothing, 0x0 }, // vm_nothing
+    { 0x800500A4, (void*)vm_song_dip, 0x0 }, // vm_song_dip
+    { 0x80050160, (void*)vm_song_rise, 0x0 }, // vm_song_rise
     { 0x8005021C, (void*)0x800EEF80, 0x0 }, // MBRand
     { 0x800503B0, (void*)vm_vibrate, 0x0 }, // vm_vibrate
     { 0x80052BE8, (void*)0x800F2304, 0x0 }, // MBPlayerMotionSet
@@ -220,6 +221,7 @@ const VmEntry sVmMp1[] = {
     { 0x80059520, (void*)vm_nothing, 0x0 }, // vm_nothing
     { 0x80059578, (void*)vm_nothing, 0x0 }, // vm_nothing
     { 0x800596DC, (void*)vm_nothing, 0x0 }, // vm_nothing
+    { 0x80059798, (void*)vm_flag1, 0x0 }, // vm_flag1
     { 0x800598A0, (void*)0x800360F0, 0x0 }, // HuMemMemoryAlloc
     { 0x8005B024, (void*)vm_nothing, 0x0 }, // vm_nothing
     { 0x8005B280, (void*)vm_nothing, 0x0 }, // vm_nothing
@@ -361,6 +363,7 @@ const VmEntry sVmMp2[] = {
     { 0x471096A0, (void*)vm_boo_coins, 0x0 }, // vm_boo_coins
     { 0x49103F1C, (void*)vm_help_start, 0x0 }, // vm_help_start
     { 0x49103FEC, (void*)vm_help_end, 0x0 }, // vm_help_end
+    { 0x491064C0, (void*)vm_loan_trays, 0x0 }, // vm_loan_trays
     { 0x491093F4, (void*)vm_boo_star, 0x0 }, // vm_boo_star
     { 0x49109CF4, (void*)vm_boo_coins, 0x0 }, // vm_boo_coins
     { 0x55105328, (void*)vm_swap_players, 0x0 }, // vm_swap_players
@@ -764,6 +767,7 @@ const VmEntry sVmMp2[] = {
     { 0x80067C6C, (void*)vm_map_scroll, 0x0 }, // vm_map_scroll
     { 0x80068150, (void*)vm_nothing, 0x0 }, // vm_nothing
     { 0x800681D8, (void*)vm_nothing, 0x0 }, // vm_nothing
+    { 0x80068328, (void*)vm_flag2, 0x0 }, // vm_flag2
     { 0x80068480, (void*)0x800360F0, 0x0 }, // HuMemMemoryAlloc
     { 0x80068CD4, (void*)vm_text_load, 0x0 }, // vm_text_load
     { 0x800691FC, (void*)vm_mes, 0x0 }, // vm_mes
@@ -960,6 +964,11 @@ const VmEntry sVmMp2[] = {
     { 0, 0, 0 },
 };
 const VmEntry sVmMp1Mini[] = {
+    { 0x80000404, (void*)vm_page_picture, 0x0 }, // vm_page_picture
+    { 0x80008EF0, (void*)0, 0 },
+    { 0x800091BC, (void*)0, 0 },
+    { 0x80009340, (void*)0, 0 },
+    { 0x8000941C, (void*)0, 0 },
     { 0x8000AD80, (void*)vm_sndp_read, 0x0 }, // vm_sndp_read
     { 0x8000AFA0, (void*)vm_sndp_memory, 0x0 }, // vm_sndp_memory
     { 0x8000BEBC, (void*)vm_song, 0x0 }, // vm_song
@@ -967,6 +976,8 @@ const VmEntry sVmMp1Mini[] = {
     { 0x8000C5C4, (void*)vm_nothing, 0x0 }, // vm_nothing
     { 0x8000C64C, (void*)vm_nothing, 0x0 }, // vm_nothing
     { 0x8000C748, (void*)vm_song_cue, 0x0 }, // vm_song_cue
+    { 0x80010ED4, (void*)0, 0 },
+    { 0x800115C8, (void*)0, 0 },
     { 0x8001249C, (void*)0, 0 },
     { 0x800145B0, (void*)vm_data_read, 0x0 }, // vm_data_read
     { 0x80014614, (void*)vm_data_read_temp, 0x0 }, // vm_data_read_temp
@@ -976,6 +987,7 @@ const VmEntry sVmMp1Mini[] = {
     { 0x80017940, (void*)0x8000B690, 0x0 }, // func_8000B690_main
     { 0x800179C0, (void*)0x8000B710, 0x0 }, // func_8000B710_main
     { 0x800187D0, (void*)0, 0 },
+    { 0x80018910, (void*)0, 0 },
     { 0x8001897C, (void*)0x8000B880, 0x0 }, // func_8000B880_main
     { 0x80018C50, (void*)0x8000BB54, 0x0 }, // func_8000BB54_main
     { 0x80018C90, (void*)0x8000BB94, 0x0 }, // func_8000BB94_main
@@ -1085,10 +1097,19 @@ const VmEntry sVmMp1Mini[] = {
     { 0x8006768C, (void*)0x800555B8, 0x0 }, // func_800555B8_main
     { 0x8006DB3C, (void*)vm_win_picture, 0x0 }, // vm_win_picture
     { 0x8006E288, (void*)0x8005C02C, 0x0 }, // func_8005C02C_main
+    { 0x80076174, (void*)0, 0 },
     { 0x80076FF4, (void*)0, 0 },
+    { 0x80079078, (void*)0, 0 },
+    { 0x800790C0, (void*)0, 0 },
+    { 0x800855B0, (void*)0x80081240, 0x0 }, // sqrtf
     { 0x80085A90, (void*)0x80079800, 0x0 }, // guLookAt
+    { 0x80087000, (void*)0, 0 },
     { 0x80087280, (void*)0x8007E040, 0x0 }, // func_8007E040_main
+    { 0x80087ADC, (void*)0, 0 },
     { 0x80087C60, (void*)0x8007B210, 0x0 }, // func_8007B210_main
+    { 0x80087FE0, (void*)0, 0 },
+    { 0x80088200, (void*)0, 0 },
+    { 0x80088254, (void*)0, 0 },
     { 0x80089230, (void*)vm_physical, 0x0 }, // vm_physical
     { 0x8008A800, (void*)vm_sndp_allocate, 0x0 }, // vm_sndp_allocate
     { 0x8008A8C0, (void*)vm_sndp_deallocate, 0x0 }, // vm_sndp_deallocate
@@ -1109,5 +1130,6 @@ const VmEntry sVmMp1Mini[] = {
     { 0x8009B618, (void*)0x800878E8, 0x0 }, // fmod
     { 0x8009B6F0, (void*)0x800879C0, 0x0 }, // floor
     { 0x8009B850, (void*)0x80087B20, 0x0 }, // strcmp
+    { 0x8009C2A0, (void*)0, 0 },
     { 0, 0, 0 },
 };

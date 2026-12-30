@@ -52,7 +52,7 @@
 05021c r MBRand
 01758c r rand8
 08c490 i
-059798 i
+059798 s vm_flag1
 0597dc i
 05982c i
 03d514 i
@@ -161,7 +161,7 @@
 04d2a4 i
 04d3f4 i
 04d648 i
-04d7d8 i
+04d7d8 s vm_place
 04d844 i
 04d8a4 s vm_star_moves
 04dbbc i
@@ -188,8 +188,8 @@
 04f9f4 i
 04fa90 i
 04febc i
-0500a4 s vm_nothing
-050160 s vm_nothing
+0500a4 s vm_song_dip
+050160 s vm_song_rise
 0503b0 s vm_vibrate
 058910 s vm_vibrate2
 052be8 r MBPlayerMotionSet

@@ -56,6 +56,7 @@ static void walk_mover(void) {
     omDelPrcObj(NULL);
 }
 
+extern s32 mpu_board; // 7 to 14: MP1's
 s32 mpu_walk_fastest(void); // 1: the title screen's Movement Speed is Fastest (the host's online)
 
 RECOMP_PATCH void MBPlayerPosMoveSet(s16 playerNo, s32 interpolationFrameTotal) {
@@ -80,6 +81,15 @@ RECOMP_PATCH void MBPlayerPosMoveSet(s16 playerNo, s32 interpolationFrameTotal) 
         interpolationFrameTotal = 2;
     }
     move->steps = interpolationFrameTotal + 1;
+    // MP3 and MP2 give each step the same time, however long it is. MP1's walk has one speed (its func_8004D6FC: 19 a frame, in
+    // ten times these measures), so that a bridge takes its time. On its boards 30, about what lies between two of its spaces,
+    // takes as long as a step of MP3's at the speed chosen. A jump has a time of its own there too.
+    if (mpu_board >= 7 && mpu_board <= 14 && player->player_obj->velocity.y == 0.0f) {
+        move->steps = (s32)(HuVecDistance(&from, &to) * move->steps / 30.0f + 0.5f);
+        if (move->steps < 2) {
+            move->steps = 2;
+        }
+    }
     HuPrcChildLink(HuPrcCurrentGet(), process);
     HuPrcChildWait();
 }

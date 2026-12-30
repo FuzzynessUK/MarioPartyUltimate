@@ -57,6 +57,8 @@ namespace online {
         Button *chr = nullptr, *costume = nullptr, *seat = nullptr, *level = nullptr, *left = nullptr, *right = nullptr, *kick = nullptr, *shown = nullptr;
         Image* face = nullptr;
         Element* moves = nullptr;
+        Element* had = nullptr; // a saved party's: what this place had
+        Label *had_place = nullptr, *had_stars = nullptr, *had_coins = nullptr;
         std::string said; // what `state` shows
     } cards[4];
     struct Waiting { Element* row = nullptr; Label* text = nullptr; Button* accept = nullptr; } waiting[netplay::MAX_SEATS];
@@ -98,6 +100,8 @@ namespace online {
     }
 
     // --- the host's words to every guest: the party, a number after another, each in 7-bit pieces ---
+    // (After the match's own words and a saved party's turn: what each place of that party had, coins | stars << 16.)
+    constexpr int kHadWord = kOnlineWords + 1, kRoomWords = kHadWord + 4;
     std::string packed(const std::vector<int32_t>& v) {
         std::string out(1, '\1');
         for (int32_t n : v) {
@@ -110,7 +114,7 @@ namespace online {
     bool unpacked(const std::string& in, std::vector<int32_t>& v) { // (it comes over the network)
         v.clear();
         if (in.empty() || in[0] != '\1') return false;
-        for (size_t i = 1; i < in.size() && v.size() < size_t(kOnlineWords + 1);) {
+        for (size_t i = 1; i < in.size() && v.size() < size_t(kRoomWords);) {
             uint32_t u = 0;
             for (int k = 0; k < 35; k += 7) {
                 if (i >= in.size()) return false;
@@ -120,13 +124,13 @@ namespace online {
             }
             v.push_back(int32_t(u >> 1) ^ -int32_t(u & 1));
         }
-        return v.size() == size_t(kOnlineWords + 1);
+        return v.size() == size_t(kRoomWords);
     }
 
     // The party as the host has set it up, by the ports: mpu_online_party's words, then the turn a saved one is at (0: a
     // new party).
     std::vector<int32_t> party() {
-        std::vector<int32_t> v(kOnlineWords + 1, 0);
+        std::vector<int32_t> v(kRoomWords, 0);
         v[0] = all_boards()[party_board_index.load()].choice;
         v[1] = party_turns.load();
         for (int i = 0; i < 12; i++) v[2 + i] = party_players[i].load();
@@ -144,6 +148,8 @@ namespace online {
             for (int i = 0; i < 4; i++) {
                 v[2 + i] = load_chr[i].load() & 7;
                 v[28 + i] = worn(load_chr[i].load(), load_costume[i].load());
+                const uint8_t* had = saved[load].data.data() + kSavedPlayers + i * 0x38;
+                v[kHadWord + i] = std::clamp<int>(int16_t(had[10] << 8 | had[11]), 0, 999) | std::clamp<int>(int8_t(had[14]), 0, 99) << 16;
             }
         }
         for (int i = 0; i < 4; i++) v[6 + i] = view.ports[i] == "-" ? 1 : 0;
@@ -352,7 +358,7 @@ namespace online {
         const bool h = view.host;
         std::vector<int32_t> v;
         if (h) v = party();
-        else if (!unpacked(view.info, v)) v.assign(kOnlineWords + 1, 0);
+        else if (!unpacked(view.info, v)) v.assign(kRoomWords, 0);
         for (int i = 0; i < 12; i++) chrs[i] = i < 4 ? v[2 + i] & 7 : v[2 + i];
         for (int i = 0; i < 4; i++) costumes[i] = std::clamp<int>(v[28 + i], 0, 5);
         board = v[0]; turns = v[1]; turn = v[kOnlineWords]; wheel = v[16] & 0xFF;
@@ -398,6 +404,18 @@ namespace online {
             c.state->set_text(c.said = card_state(p));
             c.state->set_color(who != nullptr && (s == 0 || who->ready) ? Color{ 120, 255, 140, 255 } : Color{ 220, 220, 220, 255 });
             c.face->set_src(face_name(chrs[p].load() & 7));
+            c.had->set_display(loaded ? Display::Flex : Display::None);
+            if (loaded) {
+                const auto worth = [&v](int o) { return v[kHadWord + o] >> 16 & 0x7F ? (v[kHadWord + o] >> 16 & 0x7F) * 1000 + (v[kHadWord + o] & 0x3FF) : v[kHadWord + o] & 0x3FF; };
+                int place = 0;
+                for (int o = 0; o < 4; o++) place += worth(o) > worth(p);
+                static const char* const kth[4] = { "1st", "2nd", "3rd", "4th" };
+                static const Color tint[4] = { { 255, 222, 70, 255 }, { 215, 225, 240, 255 }, { 240, 170, 110, 255 }, { 170, 190, 235, 255 } };
+                c.had_place->set_text(kth[place]);
+                c.had_place->set_color(tint[place]);
+                c.had_stars->set_text("x" + std::to_string(v[kHadWord + p] >> 16 & 0x7F));
+                c.had_coins->set_text("x" + std::to_string(v[kHadWord + p] & 0x3FF));
+            }
             const bool can = (h ? (s <= 0) : my_pad(p) >= 0);
             c.chr->set_enabled(can);
             c.costume->set_text(costume_name(chrs[p].load() & 7, costumes[p].load()));
@@ -554,6 +572,7 @@ namespace online {
     void begin() {
         if (view.host) {
             words = party();
+            words.resize(kOnlineWords + 1); // (what the places had is the room's only)
             words[kExtrasWord] = extras_word(true);
             save.clear();
             if (load >= 0 && load < int(saved.size())) {
@@ -795,8 +814,24 @@ namespace online {
             c.head = title_ctx.create_element<Label>(card, "", LabelStyle::Small);
             c.who = title_ctx.create_element<Label>(card, "", LabelStyle::Normal);
             c.state = title_ctx.create_element<Label>(card, "", LabelStyle::Small);
+            c.state->set_min_height(21, Unit::Dp); // (a computer's has no words: the four stay level)
             c.chr = face_button(title_ctx, card, p, c.face);
             c.chr->add_pressed_callback([p]() { edit_title([p]() { choose_character(p); }); });
+            c.had = flex(card, FlexDirection::Row, 6, NavigationType::None);
+            c.had->set_align_items(AlignItems::Center);
+            c.had->set_class("mpu-had");
+            c.had_place = title_ctx.create_element<Label>(c.had, "", LabelStyle::Small);
+            c.had_place->set_width(58, Unit::Dp);
+            const auto count = [&c](const char* picture, float w, float h) {
+                Image* i = title_ctx.create_element<Image>(c.had, picture);
+                i->set_width(w, Unit::Dp);
+                i->set_height(h, Unit::Dp);
+                return title_ctx.create_element<Label>(c.had, "", LabelStyle::Small);
+            };
+            c.had_stars = count("?/mpu_star", 36, 36);
+            c.had_stars->set_width(44, Unit::Dp);
+            c.had_coins = count("?/mpu_coin", 27, 31);
+            c.had_coins->set_width(56, Unit::Dp);
             c.costume = btn(card, "", [](int n) {
                 if (!dressed(chrs[n].load())) return;
                 pick_costume(cards[n].costume, n, costumes[n].load(), [n](int next) {
@@ -806,9 +841,6 @@ namespace online {
             }, p);
             c.level = btn(card, "", [](int n) { pick_level(cards[n].level, n); }, p);
             c.seat = btn(card, "", seat_pressed, p);
-            c.moves = flex(card, FlexDirection::Row, 8, NavigationType::Horizontal);
-            c.left = btn(c.moves, "<", [](int n) { swap_places(n, n - 1); }, p, ButtonStyle::Secondary);
-            c.right = btn(c.moves, ">", [](int n) { swap_places(n, n + 1); }, p, ButtonStyle::Secondary);
             c.shown = btn(card, "Show Name", [](int n) {
                 int s = -1, k = 0;
                 const netplay::LobbyPlayer* who = who_at(n, s, k) ? player(s) : nullptr;
@@ -820,6 +852,10 @@ namespace online {
                 if (lobby && who_at(n, s, k) && s > 0) lobby->remove(s);
                 redraw();
             }, p, ButtonStyle::Danger);
+            c.moves = flex(card, FlexDirection::Row, 8, NavigationType::Horizontal);
+            c.left = btn(c.moves, "<", [](int n) { swap_places(n, n - 1); }, p, ButtonStyle::Secondary);
+            c.right = btn(c.moves, ">", [](int n) { swap_places(n, n + 1); }, p, ButtonStyle::Secondary);
+            c.moves->set_class("mpu-low"); // (at the bottom of the card, level on all four)
         }
         mode_row = flex(room_page, FlexDirection::Row, 12, NavigationType::Horizontal);
         mode_buttons[0] = btn(mode_row, "Party Mode", to_mode, 0, ButtonStyle::Secondary);
@@ -856,7 +892,7 @@ namespace online {
         room_sum = title_ctx.create_element<Label>(room_end, "", LabelStyle::Normal);
         room_line = title_ctx.create_element<Label>(room_end, "", LabelStyle::Normal);
         Element* last = flex(room_end, FlexDirection::Row, 12, NavigationType::Horizontal);
-        start = btn(last, "Start!", [](int) { if (lobby) lobby->start(); redraw(); }, 0, ButtonStyle::Primary);
+        start = btn(last, "Start", [](int) { if (lobby) lobby->start(); redraw(); }, 0, ButtonStyle::Primary);
         ready = btn(last, "Ready", [](int) {
             bool now = false;
             for (const auto& p : view.players) if (p.you) now = p.ready;
@@ -939,7 +975,7 @@ namespace online {
     // Tests: MPU_LAB_ROOM=check: every choice of every option goes through a room's words as it does to the guests, and
     // has to come out the same there and be a party the match takes.
     void check_words() {
-        int tried = 0, bad = 0;
+        int tried = 0, bad = 0; size_t most = 0;
         const auto one = [&](const std::string& what, const std::atomic<int>* p) {
             std::vector<int32_t> v = party(), got;
             v[kExtrasWord] = extras_word(true);
@@ -947,7 +983,7 @@ namespace online {
             int there = 0;
             if (p != nullptr) { looked = v; looking = true; there = change_value(p); looking = false; }
             const bool same = p == nullptr || there == change_value(p);
-            tried++;
+            tried++; most = std::max(most, packed(v).size());
             if (whole && takes && same) return;
             bad++;
             fprintf(stderr, "[check] %s: %s%s%s\n", what.c_str(), whole ? "" : "lost on the way ", takes ? "" : "NOT TAKEN ", same ? "" : ("a guest sees " + std::to_string(there)).c_str());
@@ -980,7 +1016,7 @@ namespace online {
         }
         party_mode = mode_was;
         party_board_index = board_was;
-        fprintf(stderr, "[check] %d tried, %d wrong\n", tried, bad);
+        fprintf(stderr, "[check] %d tried, %d wrong, the longest %zu of %zu\n", tried, bad, most, netplay::MAX_INFO);
     }
     // Tests: MPU_LAB_ROOM=host|join, the code by way of MPU_LAB_ROOM_FILE; the guest picks MPU_LAB_ROOM_CHR and is ready;
     // the host starts MPU_LAB_ROOM_GO matches (0: the room stays as it is), with MPU_LAB_ROOM_LOAD the newest saved party.

@@ -16,21 +16,29 @@ namespace tour {
     bool there(int i) { return mpu_data::sMpuMinigames[i].game != 1 || mpu_mp1_boards_ready(); }
     int type_of(int i) { return mpu_data::sMpuMinigames[i].type == 7 ? 0 : mpu_data::sMpuMinigames[i].type; }
     bool can(int i) { return there(i) && type_of(i) < 5; } // (more than one plays)
-    // Play All Minigames (4) and its speedrun (5): every minigame of the games chosen, those only one plays with one person on player 1.
-    bool in_all(int i, bool alone) {
-        static const int only = std::getenv("MPU_LAB_ALLTYPE") ? std::atoi(std::getenv("MPU_LAB_ALLTYPE")) : -1; // tests: those of one kind
-        return (only < 0 || type_of(i) == only) && there(i) && (games.load() >> (mpu_data::sMpuMinigames[i].game - 1) & 1) && (type_of(i) < 5 || alone); }
-    int all_size(bool alone) {
-        int n = 0;
-        for (int i = 0; i < kCount; i++) n += in_all(i, alone);
-        return n;
-    }
-    std::atomic<int> running{ 0 }; // the mode being played (0 none)
     // Tests: MPU_LAB_POOL="1:15 1:18" only those minigames in a tournament.
     bool lab_pool(int i) {
         static const char* const only = std::getenv("MPU_LAB_POOL");
         return only == nullptr || (" " + std::string(only) + " ").find(" " + std::to_string(mpu_data::sMpuMinigames[i].game) + ":" + std::to_string(mpu_data::sMpuMinigames[i].id) + " ") != std::string::npos;
     }
+    // Play All Minigames (4) and its speedrun (5): every minigame of the games chosen, those only one plays with one person on player 1.
+    // The speedrun has no item minigames: nobody wins or loses those.
+    bool in_all(int i, bool alone, bool race) {
+        static const int only = std::getenv("MPU_LAB_ALLTYPE") ? std::atoi(std::getenv("MPU_LAB_ALLTYPE")) : -1; // tests: those of one kind
+        return (only < 0 || type_of(i) == only) && lab_pool(i) && there(i) && (games.load() >> (mpu_data::sMpuMinigames[i].game - 1) & 1) && (type_of(i) < 5 || alone) && !(race && type_of(i) == 5); }
+    int all_size(bool alone, bool race) {
+        int n = 0;
+        for (int i = 0; i < kCount; i++) n += in_all(i, alone, race);
+        return n;
+    }
+    // A speedrun's list of times, by the games and how many minigames. Up to 1.0.4 MP2's and MP3's item minigames were in, and
+    // those lists are not these: 20 more than there are, which no older list has. Easy and Normal computers have lists of
+    // their own the same way, 80 and 40 more again (the server tells lists apart by these two numbers alone; how many
+    // minigames a choice of games has is always the same, so none is another's).
+    const char* const kLevels[3] = { "Easy", "Normal", "Hard" };
+    std::atomic<int> level{ 2 }; // the speedrun's computers
+    int list_count(int g, int n, int lv) { return n + (g & 6 ? 20 : 0) + (2 - lv) * 40; }
+    std::atomic<int> running{ 0 }; // the mode being played (0 none)
     bool listed(int i) { return can(i) && lab_pool(i) && (games.load() >> (mpu_data::sMpuMinigames[i].game - 1) & 1) && (types.load() >> type_of(i) & 1); }
     int pool_size() {
         int n = 0;
@@ -52,11 +60,11 @@ namespace tour {
         bool alone = v[6] == 0;
         for (int p = 1; p < 4; p++) alone = alone && v[6 + p] != 0;
         static const int few = std::getenv("MPU_LAB_ALLMAX") ? std::atoi(std::getenv("MPU_LAB_ALLMAX")) : kCount; // tests: so many of them
-        const int step = all ? std::max(1, all_size(alone) / std::max(1, few)) : 1;
-        if (all) v[kFirst + 1] = all_size(alone), v[kFirst + 2] = 3, v[kFirst + 3] = 1;
+        const int step = all ? std::max(1, all_size(alone, mode == 5) / std::max(1, few)) : 1;
+        if (all) v[kFirst + 1] = all_size(alone, mode == 5), v[kFirst + 2] = 3, v[kFirst + 3] = 1 | (mode == 5 ? level.load() << 8 : 0); // (and how good its computers are)
         int n = 0;
         for (int i = 0; mode != 0 && i < kCount; i++) {
-            if (mode == 1 ? there(i) : all ? in_all(i, alone) && n++ % step == 0 && n / step < few : listed(i) && !off[i]) v[kFirst + 5 + i / 32] |= int32_t(1u << (i % 32));
+            if (mode == 1 ? there(i) : all ? in_all(i, alone, mode == 5) && n++ % step == 0 && n / step < few : listed(i) && !off[i]) v[kFirst + 5 + i / 32] |= int32_t(1u << (i % 32));
         }
         for (int p = 0; p < 4; p++) for (int k = 0; k < 3; k++) {
             uint32_t w = 0;
@@ -81,7 +89,7 @@ namespace tour {
     // --- the settings, two rows of the party page, and the pool's page ---
     Element *row[3] = {}, *pool_page = nullptr, *pool_grid = nullptr;
     Button *rounds_button = nullptr, *who_button = nullptr, *points_button = nullptr, *pool_button = nullptr, *pool_back = nullptr;
-    Button *game_button[3] = {}, *type_button[5] = {};
+    Button *game_button[3] = {}, *type_button[5] = {}, *level_button[3] = {};
     Label *pool_line = nullptr, *points_hint = nullptr;
     // A button that is switched on or off: green, and nearly see-through while it is off (less so while it is looked at).
     void show_on(Button* b, bool on, bool looked = false) {
@@ -101,6 +109,10 @@ namespace tour {
     void refresh(int mode) {
         for (Element* r : row) r->set_display(mode == 2 || (mode >= 4 && r == row[1]) ? Display::Flex : Display::None);
         for (Button* b : type_button) b->set_display(mode == 2 ? Display::Flex : Display::None);
+        for (int k = 0; k < 3; k++) {
+            level_button[k]->set_display(mode == 5 ? Display::Flex : Display::None);
+            show_on(level_button[k], level.load() == k, looked_at == level_button[k]);
+        }
         rounds_button->set_text("Rounds: " + std::to_string(rounds.load()));
         who_button->set_text(std::string("Picks: ") + kWho[who.load()]);
         points_button->set_text(points.load() ? "Points: Placings" : "Points: 1st Only");
@@ -110,10 +122,10 @@ namespace tour {
         hint();
         board_button->set_display(mode == 5 ? Display::Flex : Display::None);
         if (mode >= 4) {
-            const int n = all_size(mode == 5);
-            const std::vector<run::Time> l = run::list(games.load(), n);
+            const int n = all_size(mode == 5, mode == 5);
+            const std::vector<run::Time> l = run::list(games.load(), list_count(games.load(), n, level.load()));
             points_hint->set_text(mode == 4 ? "Every minigame once, in a random order, one after the other. Placings: 3, 2, 1 and 0 points."
-                : std::to_string(n) + " minigames against the clock, one after the other.   " + (l.empty() ? "No best time yet." : "Best time: " + run::clock(l.front().ms, true)));
+                : std::to_string(n) + " minigames against the clock, all computers on " + kLevels[level.load()] + ".   " + (l.empty() ? "No best time yet." : "Best time: " + run::clock(l.front().ms, true)));
         }
         pool_button->set_text("Choose Minigames: " + std::to_string(pool_size()));
     }
@@ -154,6 +166,12 @@ namespace tour {
             type_button[t]->set_text(kTypeWords[t]);
             type_button[t]->set_looked_at_callback([t](bool l) { look(type_button[t], l, types.load() >> t & 1); });
         }
+        for (int k = 0; k < 3; k++) {
+            level_button[k] = option(row[1], 130, [](int n) { level = n; }, k);
+            level_button[k]->set_text(kLevels[k]);
+            level_button[k]->set_looked_at_callback([k](bool l) { look(level_button[k], l, level.load() == k); });
+        }
+        level_button[0]->set_margin_left(48, Unit::Dp);
         pool_button = title_ctx.create_element<Button>(row[2], "", ButtonStyle::Secondary);
         pool_button->set_min_width(560, Unit::Dp);
         pool_button->add_pressed_callback([]() { edit_title([]() { open_pool(); }); });
@@ -221,7 +239,7 @@ namespace tour {
     std::string kept() { // for ultimate_menu.txt
         std::string s = "tour " + std::to_string(rounds.load()) + " " + std::to_string(who.load()) + " " + std::to_string(points.load()) + " " + std::to_string(games.load()) + " " + std::to_string(types.load()) + "\ntourout";
         for (int i = 0; i < kCount; i++) if (off[i]) s += " " + std::to_string(mpu_data::sMpuMinigames[i].game * 1000 + mpu_data::sMpuMinigames[i].id);
-        return s + "\n";
+        return s + "\nrunlevel " + std::to_string(level.load()) + "\n";
     }
     void read(const std::string& key, const std::vector<int>& v) {
         if (key == "tourout") {
@@ -362,7 +380,7 @@ namespace tour {
         const int state = v[0], mode = v[1];
         running = state == 0 ? 0 : mode;
         if (mode == 5) {
-            run::follow(state, v[2], v[3], games.load(), v[8], v[4]);
+            run::follow(state, v[2], v[3], games.load(), v[8], v[4], v[28] < kCount ? v[28] : -1);
             if (state != 4 && state != 6) {
                 if (ctx != ContextId::null() && is_context_shown(ctx)) hide_context(ctx);
                 shown.clear();
@@ -443,7 +461,7 @@ namespace tour {
             const std::vector<run::Time> l = run::list(run::mine.games, run::mine.count);
             const bool first = run::before == 0 || run::last < run::before;
             top = "SPEEDRUN COMPLETE";
-            text = std::to_string(run::mine.count) + " minigames";
+            text = std::to_string(v[3]) + " minigames, " + kLevels[run::level] + " computers";
             under = board::foot();
             run_time->set_text(run::clock(run::last, true));
             run_best->set_text(first ? (run::before == 0 ? std::string("Your first time: a new personal best!") : "New personal best!   It was " + run::clock(run::before, true)) : "Personal best: " + run::clock(run::before, true));

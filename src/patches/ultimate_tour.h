@@ -14,6 +14,9 @@ void mpu_speedrun_send(void); // its time goes to the online leaderboard
 s32 mpu_tour_click(void); // the mouse on the page of a minigame lost: 1 to 3 a button pressed, 4 to 6 pointed at
 void mpu_speedrun_computers(s32* chr, const s32* cpu); // other computers, in other clothes
 u8 rand8(void);
+static s32 lab_pilot(void);
+extern s32 mpu_alone_won; // (ultimate_vm.c)
+s32 mpu_dizzy_done(s32 look); // Dizzy Dinghies' goal reached since it was last asked with 0
 
 #define TOUR_POOL_WORDS 6
 #define TOUR_COLS 3
@@ -184,14 +187,14 @@ static void start_tour(void) {
         sTour.cpu[i] = sCpu[i];
         sChr[i] = p[2 + i];
         sCpu[i] = p[6 + i];
-        sLevel[i] = p[10 + i];
+        sLevel[i] = w[0] == 5 ? w[3] >> 8 : p[10 + i]; // (a speedrun's computers are all as chosen)
         sTour.score[i] = 0;
         sTour.place[i] = -1;
     }
     sTour.mode = w[0];
     sTour.rounds = w[1];
     sTour.who = w[2];
-    sTour.points = w[3];
+    sTour.points = w[3] & 0xFF;
     sTour.hosts = w[4];
     for (i = 0; i < TOUR_POOL_WORDS; i++) sTour.pool[i] = sTour.left[i] = w[5 + i];
     if (tour_size() == 0) return;
@@ -286,12 +289,29 @@ static void tour_points(const s32* coins, const s32* order) {
     }
     for (i = 0; i < 4; i++) sTour.score[i] += sTour.gain[i];
 }
+extern s32 mpu_goal_got[4]; // (ultimate_vm.c)
+void mpu_vm_long_rules(s32 on);
+// Its goal was reached (ultimate_goals.h): the place is nothing then, but in a rope the person must not be who fell.
+static s32 tour_goal(const MpuGoal* goal, const s32* coins, s32 me) {
+    switch (goal->kind) {
+        case GOAL_COINS: return coins[me] >= goal->need;
+        case GOAL_JUMPS: return mpu_goal_got[me] >= goal->need && coins[me] > 0;
+        case GOAL_NO_MISTAKE: return mpu_goal_got[me] == 0;
+        case GOAL_LEFT: return MPU_START_COINS + coins[me] >= goal->need;
+        default: return mpu_goal_got[me] >= goal->need;
+    }
+}
 // The speedrun: the person won it. Places are tour_points'; of four with the same (place -1) all have won or none has.
 static s32 tour_won(const s32* coins) {
     s32 type = sMpuMinigames[sTour.index].type, i, me = 0;
+    const MpuGoal* goal = mpu_goal(sMpuMinigames[sTour.index].game, sMpuMinigames[sTour.index].id);
     for (i = 0; i < 4; i++) if (!sCpu[i]) me = i;
-    if (type == 5) return 1; // (an item minigame has no loser)
-    if (type == 6 || type == 8) return coins[me] > 0; // (alone)
+    if (goal != NULL) return tour_goal(goal, coins, me);
+    if (type == 6 || type == 8) { // alone: it was finished, whatever coins there were
+        if (sMpuMinigames[sTour.index].game != 3) return mpu_alone_won;
+        if (sMpuMinigames[sTour.index].id == 71) return mpu_dizzy_done(1); // (Dizzy Dinghies has no coins: the goal was reached)
+        return GwPlayer[me].bonusCoin > 0; // (Game Guy's: how many times the stake comes back)
+    }
     if (type == 1 || type == 2 || type == 3 || type == 4) return sTour.place[me] == 0;
     return coins[me] > 0 && sTour.place[me] <= 0;
 }
@@ -317,10 +337,12 @@ static void tour_played(const s32* coins, const s32* order) {
     if (sTour.mode == 2) tour_used(sTour.index);
     if (sTour.mode == 5 && !tour_won(coins)) { // lost: it again, or all of it again
         mpu_lab_log(2, 6300 + sTour.round, sTour.index);
+        if (!lab_pilot()) { // (a test goes on to the next one)
         sTour.state = TOUR_LOST;
         sTour.cursor = 0;
         sTour.held = 1;
         return;
+        }
     }
     if (sTour.mode == 5) { // the speedrun goes straight on
         if (sTour.round >= sTour.rounds) {
@@ -339,8 +361,14 @@ static void tour_play(s32 index) {
     s32 i;
     sTour.index = index;
     sTour.state = TOUR_PLAY;
+    mpu_alone_won = 0;
+    mpu_dizzy_done(0);
     for (i = 0; i < 4; i++) GwPlayer[i].bonusCoin = 0;
     tour_show();
+    if (sTour.mode == 5) {
+        mpu_vm_long_rules(1);
+        sGoalCoins = sMpuMinigames[index].game == 1 && sMpuMinigames[index].id == 17 ? 20 : 0;
+    }
     HuAudSeqFadeOut(30); // (as Free Play's: with the rules skipped the menu's song went on into the minigame)
     play(index);
     if (sTour.state == TOUR_PLAY && sPlaying < 0) { // it couldn't start

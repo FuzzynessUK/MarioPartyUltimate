@@ -97,13 +97,12 @@ RECOMP_PATCH void MBStatusBackSprCreate_00107990(s32 player) {
     HuSprAttrSet(group, NAME, 0x8000);
 }
 
-static void name_set(s32 i, s32 key) {
-    s16 group = mbStatusData[i].playerIndex;
+static void name_set_in(s16 group, s32 member, s32 i, s32 key) {
     s32 pad = GwPlayer[i].pad, size;
     u8* data;
     sNameKey[i] = key;
-    HuSprAttrSet(group, NAME, 0x8000);
-    HuSprGrpData[group]->members[NAME]->unk_84 = NULL;
+    HuSprAttrSet(group, member, 0x8000);
+    HuSprGrpData[group]->members[member]->unk_84 = NULL;
     if (sNamePicture[i] != -1) HuSprKill(sNamePicture[i]);
     sNamePicture[i] = -1;
     if (key < 0) return;
@@ -113,9 +112,12 @@ static void name_set(s32 i, s32 key) {
     mpu_name_picture(pad, data);
     sNamePicture[i] = func_80055810_main(data);
     HuMemFree(data);
-    func_80055024_main(group, NAME, sNamePicture[i], 0);
-    HuSprPriSet(group, NAME, i * 5 + 0x478E);
-    HuSprAttrSet(group, NAME, 0x9000);
+    func_80055024_main(group, member, sNamePicture[i], 0);
+    HuSprPriSet(group, member, i * 5 + 0x478E);
+    HuSprAttrSet(group, member, 0x9000);
+}
+static void name_set(s32 i, s32 key) {
+    name_set_in(mbStatusData[i].playerIndex, NAME, i, key);
 }
 // The panels one under the other (the last five turns' standings): each name above its own panel, or the second of the upper
 // two and the first of the lower two stood on each other between them.
@@ -163,6 +165,86 @@ RECOMP_PATCH void func_800F6A88_shared_board(s16 group, u16 how) {
     s32 i;
     HuSprGrpData[group]->unk_08 = how;
     for (i = 0; sNames != NULL && i < 4; i++) if (mbStatusData[i].playerIndex == group) name_place(i);
+}
+
+// A duel board's two panels: the same, a thirtieth member of each one's group. A partner's card stands over or under its
+// player's panel, or both, and the name then goes past it.
+typedef struct {
+    s8 unk_00[4];
+    s16 group;
+    s8 unk_06[0x66];
+} DuelStatus; // 0x6C bytes
+extern DuelStatus D_80105630_name_81[2];
+extern Process* D_80105410_name_81;
+extern s16 D_80105414_name_81[];
+void func_800F6408_name_81(s32 player);
+void func_800F6220_name_81(void);
+void func_800F6F84_name_81(void);
+#define DUEL_NAME 29
+#define DUEL_CARD 25
+static void duel_name_place(s32 i, HuSprGrp* panel) {
+    s16 group = D_80105630_name_81[i].group;
+    HuSprite* back = panel->members[0];
+    s32 k, y = NAME_Y;
+    if (sNamePicture[i] == -1) return;
+    if (back->unk_5C & 0x8000) {
+        HuSprAttrSet(group, DUEL_NAME, 0x8000);
+        return;
+    }
+    for (k = 7; k < DUEL_NAME; k++) { // (the two cards' own)
+        HuSprite* card = panel->members[k];
+        if (card == NULL || card->unk_84 == NULL || (card->unk_5C & 0x8000)) continue;
+        if (i == 0 ? card->unk_4C < -12.0f : card->unk_4C > 12.0f) {
+            y += DUEL_CARD;
+            break;
+        }
+    }
+    func_80054904_main(group, DUEL_NAME, 0, (i == 0 ? -y : y) * 4);
+    HuSprScaleSet(group, DUEL_NAME, back->unk_50 * NAME_SCALE, back->unk_54 * NAME_SCALE);
+    HuSprAttrReset(group, DUEL_NAME, 0x8000);
+}
+static void duel_names_follow(void) {
+    s32 i;
+    while (1) {
+        for (i = 0; i < 2; i++) {
+            s32 key = mpu_name_key(GwPlayer[i].pad);
+            HuSprGrp* panel = HuSprGrpData[D_80105630_name_81[i].group];
+            if (panel == NULL || panel->unk_0A <= DUEL_NAME) continue;
+            if (key != sNameKey[i]) name_set_in(D_80105630_name_81[i].group, DUEL_NAME, i, key);
+            duel_name_place(i, panel);
+        }
+        HuPrcVSleep();
+    }
+}
+// (as it is, with one member more)
+RECOMP_PATCH void func_800F55FC_name_81(s32 player) {
+    s16 group = HuSprGrpCreate(30, 2);
+    D_80105630_name_81[player].group = group;
+    func_80055024_main(group, 0, D_80105414_name_81[0], 0);
+    HuSprPriSet(group, 0, player * 5 + 0x4790);
+    HuSprAttrSet(group, 0, 0);
+    func_80054904_main(group, 0, 0, 0);
+    HuSprAttrSet(group, DUEL_NAME, 0x8000);
+    sNamePicture[player] = -1;
+    sNameKey[player] = -1;
+    if (player == 1) {
+        sNames = omAddPrcObj(duel_names_follow, 0, 0x2000, 0);
+        omPrcSetStatBit(sNames, 0x80);
+    }
+}
+// (as it is, and the names away)
+RECOMP_PATCH void func_800F64FC_name_81(void) {
+    s32 i;
+    if (sNames != NULL) HuPrcKill(sNames);
+    sNames = NULL;
+    for (i = 0; i < 2; i++) {
+        func_800F6408_name_81(i);
+        if (sNamePicture[i] != -1) HuSprKill(sNamePicture[i]);
+        sNamePicture[i] = -1;
+    }
+    func_800F6220_name_81();
+    HuPrcKill(D_80105410_name_81);
+    func_800F6F84_name_81();
 }
 
 void mpu_items_game_over(void);
@@ -279,8 +361,16 @@ RECOMP_PATCH void MBItemDesc_000F7E1C(void) {
 extern s32 mpu_mushrooms_word;
 void mpu_items_out(s32 out);
 #define ITEMS_RARE 15
+extern s32 mpu_board, mpu_banks;
+// What no board of Mario Party's has, by any way: the Skeleton Key (there is no locked gate), the Lucky Lamp
+// (the user's rule; so is the Bowser Bomb's, mpu_items_bomb), the Koopa Kard without a bank.
+static s32 items_useless(void) {
+    if (mpu_board < 7 || mpu_board > 14) return 0;
+    return 1 << 1 | 1 << 9 | (mpu_banks == 0 ? 1 << 15 : 0);
+}
 static s32 items_out(void) {
     s32 out = mpu_mushrooms_word >> 7 & 0xFFFFF;
+    if ((~(out | items_useless()) & 0x7FFF) != 0) out |= items_useless(); // (a pool of nothing else keeps them)
     return out != 0 && !mpu_items_bomb() ? out | 1 << 19 : out;
 }
 static s32 item_in(s32 out, s32 item) {
