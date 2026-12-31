@@ -13,6 +13,8 @@
   <a href="#credits"><b>Credits</b></a>
 </p>
 
+**This project was made using Claude Code, with a lot of testing from myself and the community so far**
+
 Every board, minigame and character from the three Nintendo 64 games, playable together in one game. It runs natively on
 Windows and Linux, not in an emulator.
 
