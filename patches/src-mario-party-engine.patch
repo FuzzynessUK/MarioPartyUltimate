@@ -183,7 +183,7 @@ index 24d1c14..942daf0 100644
      inline Game game;
  
 diff --git a/src/hud.cpp b/src/hud.cpp
-index 94dfe61..a76a8a7 100644
+index 94dfe61..3d17e4d 100644
 --- a/src/hud.cpp
 +++ b/src/hud.cpp
 @@ -803,6 +803,7 @@
@@ -418,7 +418,42 @@ index 94dfe61..a76a8a7 100644
          fraction = std::clamp(x / (float)SCREEN_W, 0.0f, 1.0f);
      }
      sprite_aligned = !picture_4x3 && (over_bar || split || (side != 0) ||
-@@ -5421,6 +5529,11 @@ extern "C" void mp_hud_front_picture_start(uint8_t* rdram, gpr gfx) {
+@@ -4899,6 +5007,9 @@ namespace {
+         out.push_back({0xDE000000u, (uint32_t)at});
+     }
+ 
++    // How far off an edge a shaken picture may be and still be mirrored there (zoom_to_sides), in quarter pixels.
++    constexpr int32_t SHAKE_MOST = 24 * 4;
++
+     // The commands from start to *gfx with each texture rectangle zoomed about the screen's centre by zoom (a scene's
+     // about the line recomp_hud_scene_centre names, which is its middle unless a game says another), a picture's
+     // until the screen's width reaches the window's (see the header): its edges as far from the centre as zoom times as
+@@ -5046,6 +5157,10 @@ namespace {
+             int32_t edge_left = 0, edge_right = (SCREEN_W - 1) * 4;
+             bool on_left = (ulx < pattern), on_right = (lrx + past > edge_right - pattern);
+             bool reach_left = false, reach_right = false;
++            // A room mirrored at its sides may stop this far short of an edge as the game shakes it: Mario Party 3's
++            // Toadstool Titan, at each hit, whose mirrored side went black while its picture was moved off that edge.
++            // Not over a floor (Toad in the Box), whose pieces start at the edge.
++            int32_t short_of = (mirror && (floor_top <= 0)) ? SHAKE_MOST : 0;
+             if (on_left || on_right) {
+                 for (int j = 0; j < count; j++) {
+                     if (!is_rect[j]) {
+@@ -5055,11 +5170,11 @@ namespace {
+                     if ((q.uly >= lry + past) || (uly >= q.lry + q.past)) {
+                         continue;
+                     }
+-                    if (q.ulx <= 0) {
++                    if (q.ulx <= short_of) {
+                         edge_left = reach_left ? std::min(edge_left, q.ulx) : q.ulx;
+                         reach_left = true;
+                     }
+-                    if (q.lrx + q.past >= (SCREEN_W - 1) * 4) {
++                    if (q.lrx + q.past >= (SCREEN_W - 1) * 4 - short_of) {
+                         int32_t q_right = std::min(q.lrx + q.past, SCREEN_W * 4);
+                         edge_right = reach_right ? std::max(edge_right, q_right) : q_right;
+                         reach_right = true;
+@@ -5421,6 +5536,11 @@ extern "C" void mp_hud_front_picture_start(uint8_t* rdram, gpr gfx) {
      front_start = (front_pictures && !picture_4x3) ? (gpr)(int32_t)MEM_W(0, gfx) : 0;
  }
  
@@ -430,7 +465,7 @@ index 94dfe61..a76a8a7 100644
  extern "C" void mp_hud_front_picture_end(uint8_t* rdram, gpr gfx) {
      gpr start = front_start;
      front_start = 0;
-@@ -5736,6 +5849,14 @@ extern "C" void mp_hud_strips_picture_start(uint8_t* rdram, gpr gfx, uint32_t ke
+@@ -5736,6 +5856,14 @@ extern "C" void mp_hud_strips_picture_start(uint8_t* rdram, gpr gfx, uint32_t ke
      view_backdrop = false;
      view_strips = (int32_t)MEM_W(0, gfx);
  }
@@ -445,7 +480,7 @@ index 94dfe61..a76a8a7 100644
  
  // mp_hud_wide_strips_picture_start: mp_hud_strips_picture_start for a picture that fills the screen, stretched over
  // the window in a picture wider than 4:3 (kept to 4:3 in a 4:3 one) until mp_hud_view_picture_end. RT64 by itself
-@@ -6463,6 +6584,14 @@ extern "C" void mp_hud_rescaled_end(uint8_t* rdram, gpr gfx, uint32_t key, uint3
+@@ -6463,6 +6591,14 @@ extern "C" void mp_hud_rescaled_end(uint8_t* rdram, gpr gfx, uint32_t key, uint3
          if ((drawn & (1u << ((w1 >> 24) & 7))) == 0) {
              continue;
          }

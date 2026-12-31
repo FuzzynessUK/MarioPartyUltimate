@@ -111,7 +111,7 @@ namespace run {
         void process_event(const Event& e) override {
             if (e.type != EventType::Update) return;
             if (going) {
-                label->set_text(clock(now(), true));
+                label->set_text(clock(now(), false));
                 count->set_text(std::to_string(at.load()) + "/" + std::to_string(of.load()));
             }
             const bool tell = going && ms_now() - goal_from < kGoalMs;
@@ -143,7 +143,7 @@ namespace run {
         box->set_background_color(Color{ 0, 0, 0, 130 });
         box->set_pointer_events(PointerEvents::None);
         count = ctx.create_element<Label>(box, " ", LabelStyle::Small);
-        label = ctx.create_element<Label>(box, "0:00.00", LabelStyle::Small);
+        label = ctx.create_element<Label>(box, "0:00", LabelStyle::Small);
         for (Label* l : { count, label }) {
             l->set_font_family("Lilita One");
             l->set_font_size(32, Unit::Dp);

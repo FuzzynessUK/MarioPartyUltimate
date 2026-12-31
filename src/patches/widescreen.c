@@ -703,11 +703,6 @@ typedef struct {
 //   mp_hud_sprite_zoom_fields): left at 4:3's size, black corners showed under the zoomed sky.
 // - 0x14, Slot Synch, 1.78: the sky over the stands and the stage's front; the score panels and the slots stay in view.
 //   The stage's wall is drawn in triangles, zoomed as Log Jam's hills are.
-// - 0x16, Toadstool Titan: its room, a picture of the screen's size func_8010AD8C_toadstool_titan draws in rectangles of
-//   its own, and past 4:3 the crowd of Marios coming into it, which the zoom keeps out of view as 4:3 does. At 1.78 the
-//   room's middle three quarters of its height show (rows 30-210 of 240): the top of the back wall and the floor's front
-//   border are cut, and the players at the front corners, where they start, still stand whole above the window's
-//   bottom (measured at 16:9); wider would cut them.
 // - 0x1D, Messy Memory, 1.45: the room's window at the top and its floor's front edge; the players at the front of the
 //   room and the cards for the things to put back stand in the band 1.78 would cut. The items on its shelves and floor,
 //   their shadows and the players' gloves are drawn over the 3D, and are zoomed with it (us.toml, #479).
@@ -718,9 +713,6 @@ typedef struct {
 //   under the players. The players at the towers' feet stay whole: about the middle they were cut at the window's
 //   bottom. Each quarter's trees (us.toml's hooks on func_80107858_awful_tower) are zoomed with its 3D, and its 3D cut
 //   as a widened split screen's, as Thwomp Pull's halves are.
-// - 0x27, Pipe Cleaners, 1.55: the tiled wall's top and bottom bands; the players' A and B pads at the top and bottom
-//   are in the band 1.78 would cut.
-// - 0x2A, Stacked Deck, 1.78: the carpet's far band, the tops of its three ? marks, and its near edge.
 // - 0x2B, Three Door Monty, 1.55 about line 140 (zoom_centres): the brick wall's top over the doors' button signs, and
 //   a strip of the cobbles' front under the players. The signs, which say which button opens which door, stay whole:
 //   1.6 about line 210 cut them in half.
@@ -733,11 +725,6 @@ typedef struct {
 //   the window's top.
 // - 0x38, Crowd Cover, 1.62 about line 164 (zoom_centres): the desk over the paper and under it; the players and the
 //   Toads' cards at the paper's bottom stay whole.
-// - 0x39, Tick Tock Hop, 1.78: the clock's wooden case over and under its face.
-// - 0x3B, Winner's Wheel, 1.78: the brick wall's top and the checkered floor's front, the player's button cut at its
-//   base. The star behind the wheel, a picture the game draws through a viewport of its own that grows as it zooms
-//   out (mp_hud_view_picture_start), is zoomed with the scene: left as RT64 draws it, a 32:9 window stretched it into a
-//   ring three times as wide as it is high.
 // - 0x45, Game Guy's Sweet Surprise, 1.78: the curtain's top and the stage's front edge with its lights.
 // - 0x4F, a board's results on the star stage, 1.78, while its curtain and cannon play: the star over the cannon's
 //   top point at its highest. The curtain and the spotlight, 2D, are drawn on to the cap's sides, not zoomed, and the
@@ -766,9 +753,9 @@ typedef struct {
 // mp_bowser_toss_sky_start and mp_bowser_toss_sky_end), and it fills a window whole, sky past the gate's tower.
 static const ShortScene zoomed_scenes[] = {
     { 0x05, 1.78f }, { 0x07, 1.5f },  { 0x08, 1.78f }, { 0x09, 1.78f }, { 0x0B, 1.55f },
-    { 0x0F, 1.78f }, { 0x11, 1.55f }, { 0x12, 1.78f }, { 0x13, 1.78f }, { 0x14, 1.78f }, { 0x16, 1.78f },
-    { 0x1D, 1.45f }, { 0x1E, 1.55f }, { 0x25, 1.78f }, { 0x27, 1.55f }, { 0x2A, 1.78f }, { 0x2B, 1.55f },
-    { 0x31, 1.55f }, { 0x38, 1.62f }, { 0x39, 1.78f }, { 0x3B, 1.78f },
+    { 0x0F, 1.78f }, { 0x11, 1.55f }, { 0x12, 1.78f }, { 0x13, 1.78f }, { 0x14, 1.78f },
+    { 0x1D, 1.45f }, { 0x1E, 1.55f }, { 0x25, 1.78f }, { 0x2B, 1.55f },
+    { 0x31, 1.55f }, { 0x38, 1.62f },
     { 0x45, 1.78f }, { 0x4F, 1.78f }, { 0x62, 1.78f }, { 0x6B, 2.2f },  { 0x6C, 2.2f },  { 0x6D, 2.2f },
     { 0x6E, 2.2f },  { 0x6F, 2.2f },  { 0x7A, 2.0f },
 };
@@ -822,9 +809,27 @@ typedef struct {
     u8 overlay;
     u8 pattern;
     u8 mirror;
+    f32 widest; // zoomed up to this first, as zoomed_scenes' are (0: held at 4:3's size)
 } HeldScene;
+// Those with a widest are zoomed only so far, less than zoomed_scenes had them, and what the window is wider than that goes on
+// mirrored: whole at 16:9 they lost their top and their front (the players' feet, the ? marks, the clock's 12 and 6). The pattern
+// is as wide as the picture's side is without anything that stands there. Nothing is stretched, and 16:9 is filled.
+// - 0x2F, Storm Chasers: was stretched over the window. Its front fence is held with the picture (us.toml's hooks on
+//   func_801063B0_storm_chasers).
+// - 0x16, Toadstool Titan: its room is drawn in rectangles of its own (func_8010AD8C_toadstool_titan, us.toml), which stop a
+//   few pixels short of an edge as a hit shakes it (hud.cpp, SHAKE_MOST).
+// - 0x27, Pipe Cleaners: the players' A and B pads are at the top and bottom; the pattern is the wall outside the pipes.
+// - 0x3B, Winner's Wheel: the star behind the wheel, a picture drawn through a viewport of its own that grows as it zooms
+//   out (mp_hud_view_picture_start), is zoomed with the scene.
 
-static const HeldScene held_scenes[] = { { 0x06, 31, FALSE }, { 0x42, 160, TRUE }, { 0x43, 160, TRUE }, { 0x44, 160, TRUE } };
+static const HeldScene held_scenes[] = { { 0x06, 31, FALSE }, { 0x42, 160, TRUE }, { 0x43, 160, TRUE }, { 0x44, 160, TRUE },
+    { 0x2F, 160, TRUE, 1.5f }, // Storm Chasers
+    { 0x16, 160, TRUE, 1.5f }, // Toadstool Titan
+    { 0x2A, 160, TRUE, 1.62f }, // Stacked Deck
+    { 0x27, 26, TRUE, 1.45f }, // Pipe Cleaners
+    { 0x39, 160, TRUE, 1.55f }, // Tick Tock Hop
+    { 0x3B, 160, TRUE, 1.6f }, // Winner's Wheel
+};
 
 static const ShortScene short_scenes[] = {
     { 0x01, 2.05f }, { 0x15, 1.6f },  { 0x1A, 1.45f }, { 0x20, 1.8f }, { 0x26, 1.8f },
@@ -934,7 +939,7 @@ void widescreen_overlay(s32 overlay) {
     for (i = 0; i < sizeof(held_scenes) / sizeof(held_scenes[0]); i++) {
         if (held_scenes[i].overlay == overlay) {
             if (recomp_bg_zoom_2d()) {
-                scene_zoomed = 4.0f / 3.0f;
+                scene_zoomed = held_scenes[i].widest > 0.0f ? held_scenes[i].widest : 4.0f / 3.0f;
                 pattern = held_scenes[i].pattern;
                 mirror = held_scenes[i].mirror;
             } else {

@@ -9,7 +9,9 @@ namespace testrun {
 
     bool one_of(int i) {
         const auto& m = mpu_data::sMpuMinigames[i];
-        return i == tour::kCount || m.type == 6 || is_puzzle_pro(i) || is_drivers_ed(i) || mpu_data::mpu_goal(m.game, m.id) != nullptr;
+        return i == tour::kCount || m.type == 6 || is_puzzle_pro(i) || is_drivers_ed(i) || mpu_data::mpu_goal(m.game, m.id) != nullptr ||
+            (m.game == 1 && m.id == 46) || // (Running of the Bulb, Hot Bob-omb, Day at the Races, Sky Pilots: the person's part, ultimate_vm.c's run_seat and bomb_watch)
+            (m.game == 2 && (m.id == 14 || m.id == 11 || m.id == 31 || m.id == 51)); // (51: Hexagon Heat, to look for what is wrong with it)
     }
     int chosen() {
         int n = 0;

@@ -120,7 +120,7 @@ static void tour_with_the_three(void) {
     sSide[k] = 0;
     sSide[i] = 1;
 }
-// (In MP1's Deep Sea Divers the first of each team dives, the second is in the boat: the speedrun's person is the left team's diver.)
+// (In MP1's Deep Sea Divers the speedrun's person is of the left team; who of it dives: run_seat, ultimate_vm.c.)
 static void tour_diver(void) {
     s32 i, k;
     if (sTour.mode != 5 || sMpuMinigames[sTour.index].game != 1 || sMpuMinigames[sTour.index].id != 50) return;
@@ -205,9 +205,16 @@ static void tour_to_pick(void) {
     if (sTour.mode == 5) mpu_speedrun_computers(sChr, sCpu); // (new ones for each minigame; Try Again keeps them)
 }
 
+// Nothing a speedrun set for its next minigame is any other mode's: as one starts, as one is left, and before each minigame.
+void mpu_vm_next_clear(void);
+static void run_clear(void) {
+    mpu_vm_next_clear();
+    sGoalCoins = sDizzyCourse = sDizzyBoat = 0;
+}
 static void start_tour(void) {
     s32 p[35], w[5 + TOUR_POOL_WORDS], i;
     if (!mpu_tour_get(w)) return;
+    run_clear();
     mpu_ui_party(p);
     for (i = 0; i < 4; i++) {
         sTour.chr[i] = sChr[i];
@@ -244,6 +251,7 @@ static void tour_forget(void) {
     s32 i;
     if (sTour.state == TOUR_OFF) return;
     sTour.state = TOUR_OFF;
+    run_clear();
     sTour.half = 0;
     for (i = 0; i < 4; i++) {
         sChr[i] = sTour.chr[i];
@@ -386,9 +394,16 @@ static void tour_played(const s32* coins, const s32* order) {
     sTour.state = TOUR_RESULT;
 }
 static void play(s32 index);
+// The minigames whose computers are Medium in a Hard speedrun, as the user wants it.
+static s32 tour_softer(s32 index) {
+    switch (sMpuMinigames[index].game * 1000 + sMpuMinigames[index].id) {
+        case 2018: case 2041: case 3012: return 1; // Move to the Music, Mecha-Marathon, Baby Bowser Broadside
+    }
+    return 0;
+}
 void HuAudSeqFadeOut(s16 speed);
 static void tour_play(s32 index) {
-    s32 i;
+    s32 i, level[4];
     sTour.index = index;
     tour_with_the_three();
     tour_diver();
@@ -397,6 +412,8 @@ static void tour_play(s32 index) {
     mpu_dizzy_done(0);
     for (i = 0; i < 4; i++) GwPlayer[i].bonusCoin = 0;
     tour_show();
+    mpu_vm_long_rules(0);
+    sGoalCoins = 0;
     if (sTour.mode == 5) {
         const s32 level = sLevel[0] < 0 || sLevel[0] > 2 ? 2 : sLevel[0];
         if (sMpuMinigames[index].game == 2 && sMpuMinigames[index].id == 57) {
@@ -404,11 +421,17 @@ static void tour_play(s32 index) {
         }
         sDizzyCourse = sMpuDinghies[level][0]; // (its time: mpu_dizzy_finish)
         sDizzyBoat = 2;
-        mpu_vm_long_rules(lab_pilot() != 3 && mpu_ends_early(sMpuMinigames[index].game, sMpuMinigames[index].id) ? 3 : 1);
+        mpu_vm_long_rules(lab_pilot() != 3 && mpu_ends_early(sMpuMinigames[index].game, sMpuMinigames[index].id) ? 7 : 5); // (4: the speedrun itself, no challenge)
         sGoalCoins = sMpuMinigames[index].game == 1 && sMpuMinigames[index].id == 17 ? 20 : 0;
     }
     HuAudSeqFadeOut(30); // (as Free Play's: with the rules skipped the menu's song went on into the minigame)
+    for (i = 0; i < 4; i++) {
+        level[i] = sLevel[i];
+        if (sTour.mode == 5 && sLevel[i] == 2 && tour_softer(index)) sLevel[i] = 1;
+    }
     play(index);
+    for (i = 0; i < 4; i++) sLevel[i] = level[i];
+    if (sTour.mode == 5) mpu_lab_log(2, 6500 + GwPlayer[3].cpu_difficulty * 10 + sLevel[3], index);
     if (sTour.state == TOUR_PLAY && sPlaying < 0) { // it couldn't start
         if (tour_all()) { // (the next one, then)
             sTour.half = 0;

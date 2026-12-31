@@ -138,6 +138,7 @@ for bi, (ovl, ors, vram, ds, de) in enumerate(overlays()):
         starts = [d for d in range(len(chains)) if d != c and chains[d][0] != last]
         if not starts: continue
         d = min(starts, key=lambda d: near(last, chains[d][0]))
+        if bi == 2 and last == 75: d = 0 # (the south bridge's middle: over it, as its toll's event has it)
         ends.append((last, d, 0, -1)); handled.add(last)
         print('   fallback: chain %d end %d -> chain %d (start %d)' % (c, last, d, chains[d][0]))
     tag = 'Mp1B%d' % bi

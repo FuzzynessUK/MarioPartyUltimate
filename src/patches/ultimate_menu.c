@@ -811,6 +811,7 @@ static void start_challenge(s32 which) {
         if (which == 0 ? is_puzzle_pro(i) : which == 6 ? m->game == 2 && m->id == 38 : m->game == 2 && m->id == 57) index = i;
     }
     if (index < 0) return;
+    run_clear();
     mpu_ui_party(p);
     for (i = 0; i < 4; i++) {
         sWereChr[i] = sChr[i];

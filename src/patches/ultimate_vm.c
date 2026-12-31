@@ -239,6 +239,7 @@ static s16 sMiniCoins[4], sMiniStars[4]; // what each has as it starts
 static s32 sTrackIn, sTrackInNext; // the speedrun: it must be driven in less than this many thirtieths of a second (0: its own minute)
 static s32 sTrack, sTrackNext; // which of the five courses of MP2's Driver's Ed, from 0: its next one only (Free Play)
 void mpu_vm_drivers_course(s32 track, s32 in) { sTrackNext = track; sTrackInNext = in; }
+static s32 ends_early(void);
 static s32 sLongRules, sLongNext; // the speedrun's, for the next one only
 // Challenges' Driver's Ed (1) and Hot Rope Jump (2), for the next one only; what they came to is told (ultimate_challenge.inl).
 static s32 sChallenge, sChallengeNext;
@@ -770,9 +771,34 @@ static void boo_window(void) {
         VM32(0x800F8ACC) = 0x24060000 | (k > 6 ? k : 6);
     }
 }
+// The speedrun's person has the part that is theirs, whatever the dice or the page of rules gave: MP1's Running of the Bulb the one
+// with the bulb, Deep Sea Divers the one in the water, MP2's Sky Pilots the one who steers; in Day at the Races the first pick.
+static s32 run_person(void) { // (-1: none, or it isn't the speedrun)
+    s32 k, who = -1;
+    for (k = 0; k < 4 && (sLongRules & 4); k++) if (!(GwPlayer[k].stat & PLAYER_IS_CPU)) who = who < 0 ? k : 4;
+    return who < 4 ? who : -1;
+}
+static void run_seat(void) {
+    const s32 me = run_person(), which = (sMp2 ? 200 : 100) + sMiniGame;
+    s32 k, want;
+    if (me < 0) return;
+    // (Bulb: 0 has it. Of a team's two the first is in the boat, and in the plane's front seat, which steers; the second dives, and flaps.)
+    if (which == 211 && VM32(0x80108500) == 0x1040000E && VM32(0x80108544) == 0x02002021) { // (each one's rank: the highest picks first)
+        VM32(0x80108500) = 0x1000000E; // (b: never by dice alone)
+        VM32(0x80108540) = 0x3A020000 | me; // xori v0, s0, me
+        VM32(0x80108544) = 0x2C420001; // sltiu v0, v0, 1
+    }
+    if (which != 146 && which != 150 && which != 231) return;
+    want = which == 146 ? 0 : (GwPlayer[me].group & 2) | (which == 150);
+    for (k = 0; k < 4; k++) if (GwPlayer[k].group == want) break;
+    if (k == 4 || k == me) return;
+    GwPlayer[k].group = GwPlayer[me].group;
+    GwPlayer[me].group = want;
+}
 static void item_sets(void) {
     s32 i, k;
     duel_rules();
+    run_seat();
     // MP1's Bumper Ball Mazes, only ever the first player's there: the scene loads the ball's puffs for nobody else, and
     // copied what wasn't there (a crash). (sltiu s4, v0, 1 -> li s4, 1)
     if (!sMp2 && (sMiniGame == 28 || sMiniGame == 37 || sMiniGame == 54) && VM32(0x800F6F04) == 0x2C540001) VM32(0x800F6F04) = 0x24140001;
@@ -925,6 +951,12 @@ static void practice_run(u16 sprite, s32 frame) {
     }
 }
 static void band_watch(void);
+// Hot Bob-omb in the speedrun: the person blown up, there is no next round.
+static void bomb_watch(void) {
+    s32 me;
+    if (!sMiniOn || !sMp2 || sMiniGame != 14 || !ends_early() || VM32(0x80106EE8) != 8 || (me = run_person()) < 0) return;
+    if (VM16(0x80106F80 + me * 2) != 0 && VM32(0x80106E80) < 2) VM32(0x80106E80) = 2; // (its place, 3 to 1, given as it is blown up; the rounds so far)
+}
 // Driver's Ed in the speedrun: as its shorter time is over without the finish crossed, its own minute is over too.
 static void drivers_watch(void) {
     s32 lab[20];
@@ -1101,6 +1133,7 @@ static void mini_messages(void) {
         if (practice) practice_run(label, frame);
         band_watch();
         drivers_watch();
+        bomb_watch();
         rope_watch();
         tongue_end();
         tongue_ground();
@@ -2010,6 +2043,12 @@ static void last_five_told(void) {
 // starts the turn (MBStart). 0 when there is none.
 static s32 mp2_board(s32 event);
 void MBMoveMasuSet(s16 playerNo, s16 link, s16 idx);
+// Yoshi's Tropical Island: a Thwomp's toll is paid and the bridge crossed (or a party saved with that word still up).
+void mpu_vm_toll_over(void) {
+    if (mpu_board != 9 || !mpu_vm_on() || VM16(0x800ED15A) == 0) return;
+    mpu_vm_log(41, VM16(0x800ED158), 0);
+    VM16(0x800ED15A) = 0;
+}
 s32 mpu_vm_board(s32 event) {
     s32 fresh = sFresh, k;
     s8 at[4][4];
@@ -2046,6 +2085,7 @@ s32 mpu_vm_board(s32 event) {
         mpu_vm_log(40, GwPlayer[0].clink, GwPlayer[0].cidx);
         if (!mpu_boo_own) mpu_vm_call(0x800597DC, 0xF, 0, 0); // no Boo of its own: MP3's stands there (ultimate_boards.c)
         mpu_load_board_made();
+        mpu_vm_toll_over();
     }
     mpu_event_test_word(0); // (tests: who stands on Rainbow's tower)
     last_five_told();

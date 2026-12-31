@@ -12,7 +12,7 @@ static const MpuGoal sMpuGoals[] = {
     { 1, 21, GOAL_COINS, 10, "Get 10 coins" },                // Coin Block Blitz
     { 1, 22, GOAL_COINS, 10, "Get 10 coins" },                // Coin Block Bash
     { 1, 24, GOAL_COINS, 10, "Get 10 coins" },                // Box Mountain Mayhem
-    { 1, 29, GOAL_COINS, 15, "Get 15 coins" },                // Grab Bag
+    { 1, 29, GOAL_LEFT, 15, "Have 15 coins" },                // Grab Bag (as its own counter has it, which starts at ten)
     { 1, 39, GOAL_NO_MISTAKE, 0, "Make no mistakes" },        // Mario Bandstand
     { 1, 44, GOAL_COINS, 30, "Get 30 coins" },                // Cast Aways
     { 1, 47, GOAL_JUMPS, 40, "Make 40 jumps" },               // Hot Rope Jump
@@ -39,6 +39,7 @@ static int mpu_ends_early(int game, int id) {
         case 123: case 125: case 127: case 131: case 135: case 141: // Skateboard Scamper, Platform Peril, Mushroom Mix-Up, Bumper Balls, Bombs Away, Shy Guy Says
         case 138: case 146: case 156: // Slot Car Derby, Running of the Bulb, Hammer Drop
         case 237: case 243: case 244: case 246: case 248: // Lava Tile Isle, Abandon Ship, Platform Peril, Bumper Balls, Bombs Away
+        case 214: // Hot Bob-omb (its next rounds: bomb_watch)
         case 251: case 252: case 254: // Hexagon Heat, Skateboard Scamper, Shy Guy Says
         case 253: case 255: case 271: // Slot Car Derby, Sneak 'n' Snore, Quicksand Cache
         // Coin Block Blitz, whose coins count half elsewhere, and Box Mountain Mayhem, which has half the boxes with coins (nobody is

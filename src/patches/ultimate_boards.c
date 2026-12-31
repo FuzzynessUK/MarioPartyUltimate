@@ -4223,6 +4223,7 @@ void mpu_places_mend(void) {
 }
 
 static s32 masu_event_call(s16 arg0, s16 arg1);
+void mpu_vm_toll_over(void); // ultimate_vm.c
 // Who sells there is met as the star's seller is (MB1Ev_StarMasu), to the last word but one.
 extern s16 mbDlgWinId, mbCameraBtnF, mbItemBtnF;
 s32 func_800DBEC0_shared_board(s32);
@@ -4567,6 +4568,7 @@ RECOMP_PATCH s32 MBMasuEventCall(s16 arg0, s16 arg1) {
     }
     if (board() > 0 && arg0 == -5 && arg1 == 7 && GwSystem.current_player_index < 4) { // a turn starts, for one under a curse too
         mpu_lamp_song_end(0);
+        mpu_vm_toll_over();
         ret = masu_event_call(arg0, arg1);
         MB1Ev_NKinokoTurnStart();
         MB1Ev_RKinokoTurnStart();
@@ -4591,6 +4593,10 @@ RECOMP_PATCH s32 MBMasuEventCall(s16 arg0, s16 arg1) {
             onward(p);
             mpu_board_log(31, path_at(p->clink, p->cidx), TOWER_TOP);
         } else if ((p->rev & 1) && path_at(p->nlink, p->nidx) < 0) back_next();
+        else if (!(p->rev & 1) && path_at(p->nlink, p->nidx) < 0 && path_at(p->clink, p->cidx) >= 0) { // (past a path's end: never on into what lies behind it)
+            onward(p);
+            mpu_board_log(60, path_at(p->clink, p->cidx), path_at(p->nlink, p->nidx));
+        }
         return ret;
     }
     if (!(p->rev & 1)) return masu_event_call(arg0, arg1);
@@ -4691,6 +4697,9 @@ static s32 masu_event_call(s16 arg0, s16 arg1) {
             if (arg1 == 1 && is_mp1() && D_80105664_shared_board >= 0) MBPlayerMotionSet(-1, -1, 2);
         }
         star_own = own && arg1 == 1 && board() > 0;
+        // Yoshi's Tropical Island: the first space over each bridge ends the Thwomp's toll (the word that it is paid, which puts
+        // whose turn it is in the middle of the bridge whenever the board is made anew). An added bank or shop there is beside it.
+        if (own && arg1 == 1 && board() == MP1_YOSHI && (arg0 == 37 || arg0 == 50)) mpu_vm_event(arg0, arg1, 1);
     }
     if (entry != NULL) {
         while (entry->activation_type != 0) {
