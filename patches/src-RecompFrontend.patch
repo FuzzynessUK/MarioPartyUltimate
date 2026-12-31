@@ -2432,10 +2432,40 @@ index d8a5e1e..fa2ac69 100644
          Style* get_focus_style() { return &focus_style; }
          Style* get_disabled_style() { return &disabled_style; }
 diff --git a/recompui/src/elements/ui_document.cpp b/recompui/src/elements/ui_document.cpp
-index a60c585..534883c 100644
+index a60c585..7e2351f 100644
 --- a/recompui/src/elements/ui_document.cpp
 +++ b/recompui/src/elements/ui_document.cpp
-@@ -198,7 +198,15 @@ namespace recompui {
+@@ -36,6 +36,17 @@ namespace recompui {
+             }
+         }
+     
++        // Mario Party Ultimate: how far apart two elements' centres are along one axis. get_distance_axis measures
++        // between the nearest edges and so counts an element straight below as a whole width away, farther than the
++        // ones beside it: in a grid, down went diagonally.
++        float get_center_distance_axis(const RmlPosSize& other, bool horizontal) const {
++            if (horizontal) {
++                return std::abs((position.x + bottom_right.x) - (other.position.x + other.bottom_right.x)) * 0.5f;
++            } else {
++                return std::abs((position.y + bottom_right.y) - (other.position.y + other.bottom_right.y)) * 0.5f;
++            }
++        }
++
+         float get_distance(const RmlPosSize& other) const {
+             return std::min(get_distance_axis(other, true), get_distance_axis(other, false));
+         }
+@@ -168,9 +179,9 @@ namespace recompui {
+                 if (distance < closest_distance) {
+                     closest_distance = distance;
+                     closest = element;
+-                    closest_distance_other_axis = this_pos_size.get_distance_axis(element_pos_size, nav_dir_type != NavigationType::Horizontal);
++                    closest_distance_other_axis = this_pos_size.get_center_distance_axis(element_pos_size, nav_dir_type != NavigationType::Horizontal);
+                 } else if (distance == closest_distance) {
+-                    float other_axis_distance = this_pos_size.get_distance_axis(element_pos_size, nav_dir_type != NavigationType::Horizontal);
++                    float other_axis_distance = this_pos_size.get_center_distance_axis(element_pos_size, nav_dir_type != NavigationType::Horizontal);
+                     if (other_axis_distance < closest_distance_other_axis) {
+                         closest_distance_other_axis = other_axis_distance;
+                         closest_distance = distance;
+@@ -198,7 +209,15 @@ namespace recompui {
  
              int cur_element_index = get_element_index(this_element, nav_parent->nav_children);
              if (cur_element_index == -1) {
@@ -2452,7 +2482,7 @@ index a60c585..534883c 100644
              }
  
              // Process grid navigation if retained_grid_index is valid and grid navs are different.
-@@ -214,7 +222,7 @@ namespace recompui {
+@@ -214,7 +233,7 @@ namespace recompui {
                  // we don't have any disabled/unavailable elements within the nav parent > nav children tree.
                  // This could be added.
                  Element *next_el = try_get_element_at_index(cur_element_index + nav_dir_value, nav_parent->nav_children);
@@ -2461,7 +2491,7 @@ index a60c585..534883c 100644
                      int safe_index = std::clamp(retained_grid_index, 0, static_cast<int>(next_el->nav_children.size()) - 1);
                      return next_el->nav_children[safe_index];
                  }
-@@ -308,7 +316,8 @@ namespace recompui {
+@@ -308,7 +327,8 @@ namespace recompui {
                      }
                  }
  
