@@ -2312,7 +2312,7 @@ index e99229a..3ea2051 100644
  
      // Remove any loose resources.
 diff --git a/recompui/src/elements/ui_button.cpp b/recompui/src/elements/ui_button.cpp
-index cf2a311..1612e96 100644
+index cf2a311..3db0d3d 100644
 --- a/recompui/src/elements/ui_button.cpp
 +++ b/recompui/src/elements/ui_button.cpp
 @@ -11,6 +11,7 @@ namespace recompui {
@@ -2377,15 +2377,18 @@ index cf2a311..1612e96 100644
              break;
          case EventType::Enable:
              {
-@@ -112,6 +127,7 @@ namespace recompui {
+@@ -112,6 +127,10 @@ namespace recompui {
              break;
          case EventType::Focus:
              set_style_enabled(focus_state, std::get<EventFocus>(e.variant).active);
++            // Mario Party Ultimate: a button the d-pad moves to in a list that scrolls (Free Play's minigames) comes into
++            // view; one already in view stays where it is (scroll_into_view is Nearest).
++            if (std::get<EventFocus>(e.variant).active) scroll_into_view();
 +            if (looked_at_callback) looked_at_callback(std::get<EventFocus>(e.variant).active);
              break;
          case EventType::Update:
              break;
-@@ -127,6 +143,11 @@ namespace recompui {
+@@ -127,6 +146,11 @@ namespace recompui {
  
      void Button::apply_button_style(ButtonStyle new_style) {
          style = new_style;
