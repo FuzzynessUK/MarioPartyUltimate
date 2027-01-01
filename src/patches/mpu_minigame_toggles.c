@@ -10,7 +10,7 @@
 // The games' buttons are Minigames From (WHEEL: every game, one, or two, D11); the list is the Custom Minigames list
 // (CUSTOM_OUT, D12), changing it making Minigames From Custom, and "Apply to Normal Play" is Minigames From Custom. The
 // list has the Custom list's 1-player minigames too, and its rows are the list's minigames by their index in
-// sMpuMinigames. The minigames' descriptions (picture and rules) are not here yet (D13). The party always goes on as
+// sMpuMinigames. A minigame's book has MP3's preview and rules for its own minigames, the rules alone for MP1's and MP2's (D13). The party always goes on as
 // Normal Play for MP3 (the side is Board Changes' to say): EASY chosen makes Minigames From Custom.
 
 #include "patches.h"
@@ -40,6 +40,7 @@ void mpu_mg_set_wheel(s32 v);
 s32 mpu_mg_games(void);                       // the games (bits) the ALL side shows on
 void mpu_mg_set_games(s32 bits);              // Minigames From of those games
 s32 mpu_mg_game_here(s32 game);               // the list has any of the game's
+s32 mpu_mg_rules(s32 i, s32 beside, char* text); // an MP1 or MP2 minigame's rules, lines of MP3's text (D13)
 // The Item Pool's Custom list (Fase 3: the same list, of items, from Board Changes' Items tab, mpu_option_page.c).
 s32 mpu_item_count(void);
 s32 mpu_item_info(s32 i);                     // the games that have it: 1 MP2, 2 MP3
@@ -685,8 +686,7 @@ static void menu_show(s32 member, s32 shown) {
 
 // Whether the row is a minigame's: it has a description, and so a name to choose apart from its switch.
 static s32 row_told(s32 at) {
-    (void)at;
-    return FALSE; // (no descriptions yet, D13)
+    return !list_items && at != ON_NORMAL && rows[at].id >= 0; // (an item has no book)
 }
 
 static s32 row_stick(const Row* row) {
@@ -776,26 +776,150 @@ static void rows_names(s32 top) {
     rows_sticks(top);
 }
 
-// The description of a minigame (its picture and rules, Trinity's book): not here yet (D13). A minigame's row has its switch
-// alone, so A turns it on or off.
+// The description of a minigame, as the Mini-Game Room shows it (minigame_room.c's book_show): its picture and "EASY
+// SET", its name and its rules, or the last two alone where there is no picture of it yet.
 static s16 book = -1;
-static s32 book_jumped;
+static s32 book_jumped; // the renderer was told so of its sprites
+static void* book_buffers[BOOK_BUFFERS]; // the pictures', in turn: the one on the screen stays whole
+static s32 book_next;
+static void* book_own; // the picture's own pixels, to be freed with it
+static char book_text[512] __attribute__((aligned(8)));
+
+static void** picture_pixels(void) {
+    return &func_80055194_main(menu_anims[AT_PICTURE])->unk00->unk00;
+}
+
 static void book_make(void) {
-    menu_anims[AT_PICTURE] = menu_anims[AT_MARKER] = -1;
+    s32 i;
+
+    book = -1;
+    book_next = 0;
+    book_jumped = FALSE;
+    menu_anims[AT_PICTURE] = func_8000B838_main(BOOK_PICTURE_FILE);
+    menu_anims[AT_MARKER] = func_8000B838_main(BOOK_MARKER_FILE);
+    book_own = *picture_pixels();
+    for (i = 0; i < BOOK_BUFFERS; i++) {
+        book_buffers[i] = HuMemMemoryAllocPerm(BOOK_PICTURE_BYTES);
+    }
 }
+
 static void book_free(void) {
+    s32 i;
+
+    *picture_pixels() = book_own;
+    for (i = 0; i < BOOK_BUFFERS; i++) {
+        if (book_buffers[i] != NULL) {
+            HuMemMemoryFreePerm(book_buffers[i]);
+        }
+    }
 }
-static void book_place(s32 y) {
-    (void)y;
+
+// MP3's message of a minigame's rules, by its index: the room's list (D_80119200_mgmode, not in memory at the setup),
+// which is the messages' order but for these.
+static s32 book_rules(s32 index) {
+    if (index == 0x19) {
+        return 0x4429;
+    }
+    if (index == 0x2B) {
+        return 0x4428;
+    }
+    return index + (index >= 0x1A && index <= 0x27 ? 0x4400 : index >= 0x28 && index <= 0x2A ? 0x4402 : 0x4401);
 }
+
+static s32 preview_read(s32 preview, void* buffer) {
+    void* image = DataRead(PREVIEWS | preview);
+    void* tables = DataRead(PREVIEWS | (preview + 1));
+    void* work = HuMemMemoryAllocPerm(0xC00);
+    s32 read = image != NULL && tables != NULL && work != NULL;
+
+    if (read) {
+        hvqMpsInit1(0xFF);
+        hvqMpsDecodeStart1(tables);
+        hvqMpsDecode1(image, buffer, 0x80, work);
+    }
+    if (work != NULL) {
+        HuMemMemoryFreePerm(work);
+    }
+    if (image != NULL) {
+        DataClose(image);
+    }
+    if (tables != NULL) {
+        DataClose(tables);
+    }
+    return read;
+}
+
 static void book_fill(const Row* row) {
-    (void)row;
+    void* buffer = book_buffers[book_next];
+    s32 easy = row->easy;
+    s32 seen;
+
+    if (page_game == GAME_MP3) {
+        s32 index = sMpuMinigames[row->id].id - 1; // (the row's id is the list's; MP3's own number from 1)
+        s32 preview = *(u16*)((u8*)&D_800A6D44_main[index] + 2);
+
+        seen = buffer != NULL && preview_read(preview & 0x7FF, buffer);
+        easy = preview & PREVIEW_EASY;
+        func_8005B6BC_main(book, row->name, 0);
+        func_8005B43C_main(book, book_rules(index), -1, -1);
+    } else {
+        const char* name = (const char*)(u32)row->name;
+        char* at;
+
+        seen = FALSE; // (no picture of MP1's and MP2's minigames yet: Trinity takes them as they are played)
+        at = text_add(book_text, "\x0B\x05\x0F");
+        at = text_add(at, name[0] == 0x0B ? name + 1 : name);
+        at = text_add(at, "\x16\x19");
+        mpu_mg_rules(row->id, seen, at);
+        func_8005B43C_main(book, (s32)(u32)book_text, -1, -1);
+    }
+    if (seen) {
+        *picture_pixels() = buffer;
+        book_next = (book_next + 1) % BOOK_BUFFERS;
+    }
+    menu_show(AT_PICTURE, seen);
+    menu_show(AT_MARKER, seen && easy);
 }
+
+// By the row whose middle is at y. It jumps there: the renderer is not to draw it on the way.
+static void book_place(s32 y) {
+    s32 top = y - BOOK_GAP - BOOK_H >= BOOK_TOP ? y - BOOK_GAP - BOOK_H : y + BOOK_GAP;
+    s16 group = D_800CC69C_main[book].unk_6C;
+    s32 i;
+
+    func_8005BA90_main(book, PAGE_X, top + BOOK_H / 2);
+    func_80054904_main(menu_group, AT_PICTURE, BOOK_LEFT + BOOK_PICTURE_X, top + BOOK_PICTURE_Y);
+    func_80054904_main(menu_group, AT_MARKER, BOOK_LEFT + BOOK_PICTURE_X, top + BOOK_MARKER_Y);
+    for (i = 0; i < WINDOW_SPRITES; i++) {
+        if (HuSprGrpData[group]->members[i] != NULL) {
+            recomp_hud_sprite_nudge(HuSprGrpData[group]->members[i], 0, TRUE);
+        }
+    }
+    recomp_hud_sprite_nudge(HuSprGrpData[menu_group]->members[AT_PICTURE], 0, TRUE);
+    recomp_hud_sprite_nudge(HuSprGrpData[menu_group]->members[AT_MARKER], 0, TRUE);
+    book_jumped = TRUE;
+}
+
 static void book_open(const Row* row, s32 y) {
-    (void)row;
-    (void)y;
+    book = func_80061188_main(-1, BOOK_LEFT, BOOK_TOP, BOOK_W, BOOK_H, 0);
+    if (book == -1) {
+        return;
+    }
+    func_8005BEE0_main(book, 0xFF); // the list is not to show through
+    func_8005BE30_main(book, BOOK_PRIORITY);
+    book_place(y);
+    book_fill(row);
+    func_80061388_main(book);
 }
+
 static void book_close(void) {
+    if (book != -1) {
+        menu_show(AT_PICTURE, FALSE);
+        menu_show(AT_MARKER, FALSE);
+        func_80061A5C_main(book, 0);
+        text_close(book);
+        book = -1;
+    }
 }
 
 // The page of a game from its top, the row at chosen: its logo, rows and marks. The logo is large, so only this one's

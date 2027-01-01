@@ -3818,3 +3818,57 @@ extern "C" void mpu_item_set(uint8_t* rdram, recomp_context* ctx) {
     item_off[kPoolItems[i].bit] = (int32_t)ctx->r5 == 0;
     party_pool = 3;
 }
+
+// ---- Fase 3, D13: a guest minigame's book in the minigames' list (patches/mpu_minigame_toggles.c), as Trinity's
+// combined_room_rules: up to four lines of its rules, each after a new line's code, beside the picture (beside 1, past
+// ten indents) or across the window (0), the sentences past the fourth line left out. MP3's own are its messages.
+std::string mpu_guest_rules(int game, int id); // ultimate_roms.cpp
+extern "C" void mpu_mg_rules(uint8_t* rdram, recomp_context* ctx) {
+    constexpr char SPACE = '\x10', INDENT = '\x1A';
+    constexpr int INDENTS = 10, BESIDE = 160, WHOLE = 240, LINES = 4;
+    const gpr widths = (gpr)(int32_t)0x800A2194; // MP3's font: a byte a character
+    const int i = (int32_t)ctx->r4;
+    const bool beside = (int32_t)ctx->r5 != 0;
+    const gpr text = ctx->r6;
+    const std::string words = i >= 0 && i < custom_count ? mpu_guest_rules(mpu_data::sMpuMinigames[i].game, mpu_data::sMpuMinigames[i].id) : std::string();
+    auto width_of = [&](const std::string& s) { int w = 0; for (char c : s) w += MEM_BU((uint8_t)c, widths); return w; };
+    auto wrap = [&](const std::string& w, int most) {
+        std::vector<std::string> lines(1);
+        size_t at = 0;
+        while (at < w.size()) {
+            const size_t end = std::min(w.find(SPACE, at), w.size());
+            const std::string word = w.substr(at, end - at);
+            at = end + 1;
+            const std::string with = lines.back().empty() ? word : lines.back() + SPACE + word;
+            if (!lines.back().empty() && width_of(with) > most) lines.push_back(word);
+            else lines.back() = with;
+        }
+        return lines;
+    };
+    std::vector<size_t> ends; // where each sentence ends
+    auto stop = [](char c) { return c == '\x85' || c == '\xC2' || c == '\xC3'; };
+    for (size_t k = 0; k < words.size(); k++) {
+        if (!stop(words[k]) || (k + 1 < words.size() && stop(words[k + 1]))) continue;
+        size_t next = k + 1;
+        while (next < words.size() && (uint8_t)words[next] < 0x20) next++;
+        if (next == words.size() || (words[next] >= 'A' && words[next] <= 'Z') || std::string("!\"'(&+").find(words[next]) != std::string::npos) ends.push_back(k + 1);
+    }
+    if (ends.empty() || ends.back() < words.size()) ends.push_back(words.size());
+    std::vector<std::string> lines;
+    for (size_t k = ends.size(); k > 0; k--) {
+        lines = wrap(words.substr(0, ends[k - 1]), beside ? BESIDE : WHOLE);
+        if (lines.size() <= (size_t)LINES) break;
+    }
+    if (lines.size() > (size_t)LINES) lines.resize(LINES);
+    std::string out;
+    for (const std::string& line : lines) {
+        if (line.empty()) continue;
+        out += '\x0A';
+        if (beside) out += std::string(INDENTS, INDENT);
+        out += line;
+    }
+    if (out.size() > 383) out.resize(383);
+    for (size_t k = 0; k < out.size(); k++) MEM_B(k, text) = (int8_t)out[k];
+    MEM_B(out.size(), text) = 0;
+    ctx->r2 = (gpr)out.size();
+}

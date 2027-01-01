@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Fase 3 — livro dos minijogos, Fast-Forward, Rewind e personagens extras</title>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<style>
+  :root { --bg:#f7f6f3; --panel:#fff; --ink:#1d1d1f; --muted:#5f6368; --line:#e3e1dc; --accent:#c8102e; --accent-soft:#fbe9ec;
+    --blue:#1f5fbf; --blue-soft:#e8f0fc; --green:#1e7d45; --green-soft:#e6f4ec; --amber:#9a6200; --amber-soft:#fdf3e1; --grey-soft:#efeeea; --code:#f2f1ed; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 system-ui,"Segoe UI",Roboto,sans-serif; }
+  main { padding:36px 48px 80px; max-width:1080px; margin:auto; }
+  h1 { font-size:28px; margin:0 0 6px; } h2 { font-size:20px; margin:34px 0 10px; padding-top:6px; border-top:1px solid var(--line); }
+  h3 { font-size:16px; margin:22px 0 6px; } .lead { color:var(--muted); font-size:16px; }
+  code { background:var(--code); padding:1px 5px; border-radius:4px; font-size:13px; font-family:ui-monospace,Consolas,monospace; }
+  table { border-collapse:collapse; width:100%; background:var(--panel); border:1px solid var(--line); font-size:13.5px; margin:10px 0; }
+  th,td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; } th { background:var(--grey-soft); }
+  .tag { display:inline-block; font-size:11.5px; font-weight:700; padding:2px 8px; border-radius:99px; }
+  .feito { background:var(--green-soft); color:var(--green); } .aberto { background:var(--amber-soft); color:var(--amber); }
+  .dec { background:var(--accent-soft); color:var(--accent); } .sup { background:var(--blue-soft); color:var(--blue); }
+  .callout { border-left:4px solid var(--amber); background:var(--amber-soft); padding:12px 16px; border-radius:0 10px 10px 0; margin:14px 0; }
+  .callout.blue { border-color:var(--blue); background:var(--blue-soft); }
+  .mermaid { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; margin:14px 0; text-align:center; }
+</style>
+</head>
+<body><main>
+<h1>Fase 3 — “Todos juntos”</h1>
+<p class="lead">Três frentes, na ordem do menor para o maior: (1) o livro de cada minijogo na lista (D13), (2) Fast-Forward, Rewind e save states (3b), (3) personagens experimentais e a barra do Start. Cada uma segue o código do Trinity.</p>
+
+<div class="callout blue"><b>Legenda.</b> <span class="tag dec">Decisão sua</span> você já escolheu. <span class="tag sup">Suposição minha</span> é o que eu adotei sem você decidir; fica fácil de mudar. <span class="tag aberto">Aberto</span> falta decidir.</div>
+
+<h2>1. D13 — livro do minijogo na lista <span class="tag feito">código pronto, falta compilar</span></h2>
+<p>Igual ao Trinity (<code>mp3-patches/minigame_toggles.c</code>): ao parar o cursor numa linha, a janela de baixo mostra o nome, a figura e as regras.</p>
+<table>
+<tr><th>Jogo</th><th>Figura</th><th>Regras</th><th>De onde vem</th></tr>
+<tr><td>MP3</td><td>sim (prévia <code>0x170000</code>, HVQ)</td><td>sim</td><td>as próprias mensagens do MP3, como no Trinity</td></tr>
+<tr><td>MP2</td><td>não <span class="tag sup">Suposição minha</span></td><td>sim, até 4 linhas</td><td>ROM do MP2: tela de explicação (<code>0x3BC8B0</code>) e janelas dos Duelos</td></tr>
+<tr><td>MP1</td><td>não <span class="tag sup">Suposição minha</span></td><td>sim, até 4 linhas</td><td>ROM do MP1: banco de mensagens <code>0x2E8 + id</code></td></tr>
+</table>
+<p>Por que sem figura no MP1 e no MP2: o Trinity tira essas figuras de arquivos que monta no tempo de jogo (<code>combined_room_picture</code>). Portar isso é um trabalho à parte.</p>
+<h3>Arquivos</h3>
+<table>
+<tr><th>Arquivo</th><th>O que mudou</th></tr>
+<tr><td><code>src/src/game/ultimate_roms.cpp</code></td><td><code>mpu_guest_rules(game, id)</code>: lê as regras na ROM do jogo, como o <code>rules()</code> do <code>room_books.cpp</code> do Trinity.</td></tr>
+<tr><td><code>src/src/game/ultimate_ui.cpp</code></td><td>Nativo <code>mpu_mg_rules(i, beside, text)</code>: quebra as linhas pela largura da fonte do MP3 (<code>0x800A2194</code>), corta em frases até caber em 4 linhas.</td></tr>
+<tr><td><code>src/patches/syms.ld</code></td><td><code>mpu_mg_rules = 0x8F000600</code>. Próximo livre: <code>0x8F000604</code>.</td></tr>
+<tr><td><code>src/patches/mpu_minigame_toggles.c</code></td><td>O livro do Trinity (<code>book_make/free/place/fill/open/close</code>). No MP3 usa <code>sMpuMinigames[row->id].id - 1</code>. <code>row_told</code> vale só para minijogos (a lista de itens não tem livro).</td></tr>
+</table>
+
+<h2>2. Fast-Forward, Rewind e save states <span class="tag aberto">Fast-Forward: código pronto, falta recompilar · Rewind: depois</span></h2>
+<div class="callout blue"><b>Feito (01/01/2027):</b> passos 1–3 só para o Fast-Forward. Botão <code>FAST_FORWARD</code> em <code>input_types.h</code> (depois dos outros; o arquivo de controles acha os botões pelo nome), <code>profiles::is_input_held</code>, padrões RB no controle e Tab no teclado. O RB deixou de ser um segundo C Down; o analógico direito continua com o C Down. <code>fast_forward.cpp/.h</code> copiados da engine do Trinity, usando <code>mp_netplay::playing()</code> no lugar de <code>match_on_now()</code>. Chamadas no <code>config.cpp</code>, <code>main.cpp</code> (<code>vi_callback</code> e <code>scale_sound</code>), <code>CMakeLists.txt</code>, e os dois ganchos de som no <code>us.toml</code>. Pede <code>recompile-jogo.cmd</code>.<br>
+<b>Limite conhecido:</b> os ganchos de som são do MP3. Se o som dos minijogos do MP1 e do MP2 sair de outro thread, ele pode acelerar junto. Verificar no jogo.<br>
+<b>Controles salvos:</b> quem já tem o arquivo de controles mantém o RB também como C Down até usar “Reset to defaults”, igual ao Trinity.</div>
+<h3>O que o Trinity faz</h3>
+<p><code>fast_forward.cpp</code> (engine do Trinity): enquanto o botão está apertado, cada retrace do VI chega mais cedo (<code>ultramodern::delay_vis</code>). O jogo faz todos os quadros, só mais rápido. O som continua na velocidade normal (um gancho no <code>us.toml</code> pula os retraces do som que chegam antes da hora). Opções na aba General: velocidade 2x–5x (padrão 3x), Hold ou Toggle, volume. Desligado no online e com o menu aberto.</p>
+<div class="mermaid">
+flowchart LR
+  VI[VI thread: cada retrace] --> R[mp_fast_forward::retrace]
+  R -->|botão apertado?| S{velocidade}
+  S -->|1x| N[nada muda]
+  S -->|3x| D[delay_vis: próximo retrace chega 2/3 mais cedo]
+  R --> RU[update_rumble a cada N retraces]
+  SND[thread de som do jogo] -->|gancho us.toml| DUE[mp_fast_forward_sound_due]
+  DUE -->|fora da hora| SKIP[pula esse retrace do som]
+</div>
+<h3>O que o Ultimate já tem e o que falta</h3>
+<table>
+<tr><th>Peça</th><th>Ultimate</th></tr>
+<tr><td><code>ultramodern::delay_vis</code></td><td>tem (<code>ULTRAMODERN_DELAY_VIS</code>)</td></tr>
+<tr><td>Botões novos na aba Controls (<code>FAST_FORWARD</code>, <code>REWIND</code>, <code>SAVE_STATE</code>, <code>LOAD_STATE</code>)</td><td><b>não tem</b>. O RecompFrontend do Ultimate e o que o clone do Trinity fixa são o mesmo commit (<code>b2c5c18</code>) e nenhum tem esses botões. O Trinity lançado (v0.2.37) usa um RecompFrontend com eles, que não está no clone. Preciso adicioná-los à mão: entrada no <code>input_types.h</code>, <code>is_input_held</code> em <code>profiles</code>, linha na aba Controls e padrões (RB/Tab).</td></tr>
+<tr><td><code>recompui::renderer::set_game_speed</code></td><td>não tem. Sem ele o RT64 interpola como se fosse 30 quadros por segundo; o jogo acelera igual, só a suavização fica pior. <span class="tag sup">Suposição minha</span> deixar de fora na primeira versão.</td></tr>
+<tr><td>Ganchos de som no <code>us.toml</code></td><td>faltam; pedem <code>recompile-jogo.cmd</code>. Os endereços do MP3 são os mesmos do Trinity.</td></tr>
+</table>
+<h3>Ordem</h3>
+<ol>
+<li>Botões novos no RecompFrontend e padrões.</li>
+<li><code>fast_forward.cpp/.h</code> na engine do Ultimate; <code>add(general)</code> no <code>config.cpp</code>; <code>vi_callback = mp_fast_forward::retrace</code> e <code>scale_sound</code> no <code>main.cpp</code>.</li>
+<li>Ganchos de som no <code>us.toml</code> e recompilar.</li>
+<li>Rewind e save states (<code>rewind.cpp</code>, <code>process_rewind.cpp</code>, <code>rewind_keep.h</code>), que dependem dos botões do passo 1.</li>
+</ol>
+<p><span class="tag aberto">Aberto</span> Com três jogos numa só memória, o Rewind do Trinity guarda a RAM inteira e o estado dos processos. Confirmo se serve para o Ultimate quando chegar nesse passo.</p>
+
+<h2>3. Personagens experimentais e barra do Start <span class="tag aberto">depois</span></h2>
+<p>Toad, Baby Bowser e Belltop (<code>extra_characters.cpp</code>, <code>retarget.cpp</code>, <code>extra_guests.cpp</code>, vozes). É o maior dos três e vem por último.</p>
+</main>
+<script>mermaid.initialize({ startOnLoad: true, theme: "neutral" });</script>
+</body></html>

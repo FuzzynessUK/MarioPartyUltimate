@@ -1606,6 +1606,45 @@ std::vector<uint8_t> mpu_fs_file(uint32_t fs, uint32_t dir, uint32_t file) { ret
 bool mpu_guest_present(int game) { return game >= 1 && game <= 2 && present[game]; }
 
 // A board's text on MP3's board select, in MP3's window codes (from 0x0B); empty without its game's ROM.
+// A guest minigame's rules as its game has them, in MP3's codes, on one line (Fase 3, D13: the minigames' list's books,
+// patches/mpu_minigame_toggles.c). From Mario Party Trinity's src/room_books.cpp rules(): MP2's explanation screen's
+// messages (four u16s a minigame from 1, the first its rules) and its Duels' own windows; MP1's by its message bank's
+// order (Ultimate numbers MP1's minigames one past the bank's). Empty without the game.
+std::string mpu_guest_rules(int game, int id) {
+    constexpr uint32_t MP2_RULES = 0x3BC8B0;
+    constexpr int MP2_DUEL = 0x3B;
+    constexpr uint16_t MP2_DUEL_RULES[] = { 0x219, 0x21A, 0x224, 0x21B, 0x21D, 0x220 };
+    constexpr int MP1_RULES = 0x2E8;
+    constexpr char SPACE = '\x10', INDENT = '\x1A';
+    const auto rom = recomp::get_rom();
+    if ((game == 2 && !present[2]) || (game == 1 && !present[1]) || (game != 1 && game != 2)) return {};
+    const bool duel = game == 2 && id >= MP2_DUEL && id < MP2_DUEL + (int)std::size(MP2_DUEL_RULES);
+    std::string text;
+    if (duel) text = mp2_message(rom, MP2_DUEL_RULES[id - MP2_DUEL]);
+    else if (game == 2) text = mp2_message(rom, rom16(rom, Mp2Offset + MP2_RULES + (uint32_t)(id - 1) * 8));
+    else text = raw_message(rom, Mp1Offset + Mp1Messages, MP1_RULES + id - 1);
+    std::vector<std::string> lines(1);
+    for (const char c : text) {
+        if (c == '\x0A') lines.emplace_back();
+        else if (c == ' ' || c == INDENT) lines.back() += SPACE;
+        else if ((uint8_t)c >= 0x20 || c == SPACE) lines.back() += c; // (a game's colours and other codes left out)
+    }
+    auto empty = [](const std::string& l) { return l.find_first_not_of(SPACE) == std::string::npos; };
+    size_t first = 0, last = lines.size();
+    if (duel) {
+        while (first < last && !empty(lines[first])) first++;
+        while (last > first && !empty(lines[last - 1])) last--;
+    }
+    std::string out;
+    for (size_t i = first; i < last; i++) {
+        if (lines[i].find('\xFE') != std::string::npos) continue; // (MP2's Item minigames' button for the items)
+        for (const char c : lines[i] + SPACE) if (c != SPACE || (!out.empty() && out.back() != SPACE)) out += c;
+    }
+    while (!out.empty() && out.back() == SPACE) out.pop_back();
+    for (char& c : out) c = c == '?' ? '\xC3' : c == '.' ? '\x85' : c; // (an ASCII ? or . crashes MP3's text)
+    return out;
+}
+
 std::string mpu_board_text(int choice) {
     const auto rom = recomp::get_rom();
     if (choice >= 1 && choice <= 6 && present[2]) return mp2_text(rom, Mp2Message[choice - 1]);

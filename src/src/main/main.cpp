@@ -68,6 +68,7 @@ bool mpu_online_rumble(); // ultimate_online.cpp
 #include "../../lib/mario-party-engine/src/launcher_background.h"
 #include "../../lib/mario-party-engine/src/launcher_rom.h"
 #include "../../lib/mario-party-engine/src/crash_report.h"
+#include "../../lib/mario-party-engine/src/fast_forward.h"
 #include "../../lib/mario-party-engine/src/netplay/menu.h"
 #include "../game/ultimate_gamecube.h"
 #include "../game/ultimate_switch2.h"
@@ -275,6 +276,9 @@ void queue_samples(int16_t* audio_data, size_t sample_count) {
         swap_buffer[i + 0 + duplicated_input_frames * input_channels] = audio_data[i + 0] * (1.0f / 32768.0f) * cur_main_volume;
         swap_buffer[i + 1 + duplicated_input_frames * input_channels] = audio_data[i + 1] * (1.0f / 32768.0f) * cur_main_volume;
     }
+    // And Fast-Forward Volume, while the game is faster.
+    mp_fast_forward::scale_sound(swap_buffer.data() + duplicated_input_frames * input_channels,
+        sample_count / input_channels, input_channels);
 
     assert(sample_count > duplicated_input_frames * input_channels);
     for (size_t i = 0; i < duplicated_input_frames * input_channels; i++) {
@@ -772,7 +776,7 @@ int main(int argc, char** argv) {
     };
 
     ultramodern::events::callbacks_t thread_callbacks{
-        .vi_callback = recompinput::update_rumble,
+        .vi_callback = mp_fast_forward::retrace, // and the rumble (Fase 3b)
         .gfx_init_callback = nullptr,
     };
 

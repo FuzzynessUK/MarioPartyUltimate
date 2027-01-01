@@ -16,6 +16,7 @@
 #include "../../lib/mario-party-engine/src/character_models.h"
 #include "../../lib/mario-party-engine/src/console_grain.h"
 #include "../../lib/mario-party-engine/src/input_lag.h"
+#include "../../lib/mario-party-engine/src/fast_forward.h"
 #include "../../lib/mario-party-engine/src/texture_filter.h"
 #include "../../lib/mario-party-engine/src/window_text.h"
 #include "marioparty3.h"
@@ -83,6 +84,7 @@ void marioparty::init_config() {
     // (Board Movement and Map Scrolling are among the title screen's Game Options: ultimate_ui.cpp's speeds)
     mp_character_models::add(general);
     mp_window_text::add(general);
+    mp_fast_forward::add(general); // Fase 3b: Fast-Forward, as in Mario Party Trinity
     recompui::config::create_controls_tab();
     recomp::config::Config& graphics = recompui::config::create_graphics_tab();
     mp_texture_filter::default_nearest(graphics);
