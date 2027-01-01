@@ -41,7 +41,7 @@ void mpu_items_list_run(void);      // mpu_minigame_toggles.c: that list
 #define GREEN_TITLE "\x0B\x05\x0F" "Board Changes\x16\x19"
 
 #define MODE_BONUS 7
-#define TABS_MOST 6
+#define TABS_MOST 16    // a group with more rows than the page is several tabs (mpu_option_pages.cpp)
 #define TAB_SLOTS 3     // the tabs shown at once, the open one among them (D7: Trinity's three)
 #define ROWS_MOST 16    // a tab's
 #define ROWS 6          // on the page at once; more scroll

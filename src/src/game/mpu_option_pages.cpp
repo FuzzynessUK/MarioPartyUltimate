@@ -7,6 +7,7 @@
 #include "recomp.h"
 #include "librecomp/helpers.hpp"
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -14,6 +15,7 @@
 #include "mpu_options.h"
 
 bool mpu_setup_active(); // ultimate_ui.cpp: MP3's setup opened by the title's Party (in game)
+int mpu_setup_board_game(); // ultimate_ui.cpp: the game of the board picked there, 1 to 3
 
 namespace {
     using mpu_opts::Group;
@@ -44,6 +46,15 @@ namespace {
     }
 
     int mp3_text(uint8_t* rdram, gpr out, int size, const std::string& text);
+
+    // A tab is a part of a group's rows, as many as the page shows at once (patches/mpu_option_page.c's ROWS): a group
+    // with more is several tabs, "MP2 Boards (1)", "MP2 Boards (2)", so that no row waits below the page unseen (the
+    // project's author's feedback, 01/01/2027). The tab's id to the page: the group, and the part above it.
+    constexpr int kRowsPerTab = 6;
+    constexpr int kPartShift = 8;
+    Group tab_group(int tab) { return Group(tab & ((1 << kPartShift) - 1)); }
+    int tab_part(int tab) { return tab >> kPartShift; }
+    int parts_of(Group g) { return std::max<int>(1, ((int)rows(g).size() + kRowsPerTab - 1) / kRowsPerTab); }
 
     // What a row does, for the line at the bottom: its text's first sentence (the whole text is the mouse menu's).
     std::string first_sentence(const char* about) {
@@ -113,22 +124,35 @@ extern "C" void mpu_page_tabs(uint8_t* rdram, recomp_context* ctx) {
     const gpr out = ctx->r4;
     const int most = (int32_t)ctx->r5;
     int n = 0;
-    for (Group g : kTabs) if (n < most) MEM_W(4 * n++, out) = (int32_t)g;
+    // Only the boards' tab of the picked board's game (the author's feedback, 01/01/2027): the other two would be rows
+    // that do nothing in this party.
+    const int game = mpu_setup_board_game();
+    for (Group g : kTabs) {
+        if ((g == Group::MP1_BOARDS && game != 1) || (g == Group::MP2_BOARDS && game != 2) || (g == Group::MP3_BOARDS && game != 3)) continue;
+        for (int part = 0; part < parts_of(g); part++) {
+            if (n < most) MEM_W(4 * n++, out) = (int32_t)g | (part << kPartShift);
+        }
+    }
     ctx->r2 = n;
 }
 
 // mpu_page_tab_name(s32 group, char* out, s32 size): the tab's name, in MP3's text.
 extern "C" void mpu_page_tab_name(uint8_t* rdram, recomp_context* ctx) {
-    ctx->r2 = mp3_text(rdram, ctx->r5, (int32_t)ctx->r6, tab_name(Group((int32_t)ctx->r4)));
+    const int tab = (int32_t)ctx->r4;
+    std::string name = tab_name(tab_group(tab));
+    if (parts_of(tab_group(tab)) > 1) name += " (" + std::to_string(tab_part(tab) + 1) + ")";
+    ctx->r2 = mp3_text(rdram, ctx->r5, (int32_t)ctx->r6, name);
 }
 
 // mpu_page_rows(s32 group, s32* out, s32 most): the rows' options, how many.
 extern "C" void mpu_page_rows(uint8_t* rdram, recomp_context* ctx) {
-    const std::vector<Id> r = rows(Group((int32_t)ctx->r4));
+    const int tab = (int32_t)ctx->r4;
+    const std::vector<Id> r = rows(tab_group(tab));
     const gpr out = ctx->r5;
     const int most = (int32_t)ctx->r6;
     int n = 0;
-    for (Id id : r) if (n < most) MEM_W(4 * n++, out) = (int32_t)id;
+    const size_t first = (size_t)tab_part(tab) * kRowsPerTab;
+    for (size_t i = first; i < r.size() && i < first + kRowsPerTab; i++) if (n < most) MEM_W(4 * n++, out) = (int32_t)r[i];
     ctx->r2 = n;
 }
 

@@ -79,6 +79,46 @@ flowchart LR
 </ol>
 <p><span class="tag aberto">Aberto</span> Com três jogos numa só memória, o Rewind do Trinity guarda a RAM inteira e o estado dos processos. Confirmo se serve para o Ultimate quando chegar nesse passo.</p>
 
+<h2>2b. Opções do Ultimate no menu das estrelas do MP3 <span class="tag aberto">plano</span></h2>
+<p>Pedido (01/01/2027): ter as opções do menu do Ultimate (Load Game, Game Options, Options, Mods, Online, Exit) dentro do menu das estrelas do MP3, o mode select (overlay <code>0x77</code>, <code>modesel</code>).</p>
+<table>
+<tr><th>Ponto</th><th>Escolha</th></tr>
+<tr><td>Formato</td><td><span class="tag dec">Decisão sua</span> uma estrela nova que abre uma lista no estilo MP3.</td></tr>
+<tr><td>Abertura do jogo</td><td><span class="tag dec">Decisão sua</span> o menu do Ultimate continua na abertura.</td></tr>
+<tr><td>Load Game</td><td><span class="tag dec">Decisão sua</span> abre o Load Game do Ultimate.</td></tr>
+<tr><td>Online</td><td>Já existe: a estrela roxa do <code>patches/online_lift.c</code>. Fica como está.</td></tr>
+<tr><td>Como chegar ao mode select</td><td><span class="tag aberto">Aberto</span> hoje nenhum botão do menu do Ultimate leva a ele: o “Party (in game)” vai direto para o setup (<code>msetup</code>). Proposta: o “Party (in game)” passa a abrir o mode select; a estrela azul continua levando ao setup.</td></tr>
+<tr><td>Exit</td><td><span class="tag sup">Suposição minha</span> fecha o jogo, como o “Exit Game” do Ultimate. Alternativa: voltar ao menu do Ultimate.</td></tr>
+<tr><td>Cor da estrela</td><td><span class="tag sup">Suposição minha</span> verde, pelo mesmo método da roxa (o modelo azul com a paleta trocada).</td></tr>
+</table>
+<h3>Como funciona</h3>
+<div class="mermaid">
+flowchart TD
+  T[Menu do Ultimate] -->|Party in game| M[Mode select do MP3]
+  M -->|azul| S[Setup da partida]
+  M -->|amarela| R[Mini-Game Room]
+  M -->|vermelha| D[Duel]
+  M -->|roxa| O[Online]
+  M -->|verde, nova| L[Lista do Ultimate]
+  L --> LG[Load Game: página 7 do Ultimate sobre o jogo]
+  L --> GO[Game Options: página 6 do Ultimate sobre o jogo]
+  L --> OP[Options: menu de configurações]
+  L --> MO[Mods: aba de mods]
+  L --> EX[Exit]
+  LG -->|escolheu um save| P[Carrega a partida, como o 5000 do ultimate_menu.c]
+  GO -->|fechou| M
+  OP -->|fechou| M
+  MO -->|fechou| M
+</div>
+<ul>
+<li><b>A estrela:</b> uma sexta estrela no gramado (lugar 12, depois do 11 da roxa), pelos mesmos ganchos do <code>online_lift.c</code>: carregar o modelo, mover para ela, luva, câmera, mensagem, A.</li>
+<li><b>A lista:</b> uma janela de texto do MP3 com as cinco escolhas, no estilo da página Board Changes.</li>
+<li><b>Game Options e Load Game:</b> as páginas 6 e 7 do menu do Ultimate (<code>ultimate_ui.cpp</code>) abertas sozinhas por cima do mode select; o “voltar” delas fecha e devolve ao mode select em vez de ir à página inicial.</li>
+<li><b>Options e Mods:</b> o menu de configurações do RecompFrontend, que já abre por cima do jogo.</li>
+<li><b>Load Game:</b> ao escolher um save, o jogo segue o mesmo caminho do 5000 do <code>ultimate_menu.c</code> (<code>load_party</code>).</li>
+</ul>
+<p><span class="tag aberto">Risco</span> o mode select sempre veio depois da escolha de arquivo do MP3. Abrir ele direto do menu do Ultimate pode pedir dados que essa tela deixava prontos; só dá para saber testando.</p>
+
 <h2>3. Personagens experimentais e barra do Start <span class="tag aberto">depois</span></h2>
 <p>Toad, Baby Bowser e Belltop (<code>extra_characters.cpp</code>, <code>retarget.cpp</code>, <code>extra_guests.cpp</code>, vozes). É o maior dos três e vem por último.</p>
 </main>

@@ -3872,3 +3872,11 @@ extern "C" void mpu_mg_rules(uint8_t* rdram, recomp_context* ctx) {
     MEM_B(out.size(), text) = 0;
     ctx->r2 = (gpr)out.size();
 }
+
+// The game of the board picked in the in-game setup (MP3's board select, or an MP1 or MP2 board from its pages): 1, 2 or
+// 3. For the Board Changes page (mpu_option_pages.cpp), which shows only that game's boards' tab, as the project's
+// author asked (01/01/2027): an MP1 board needs no MP2 Boards or MP3 Boards tab.
+int mpu_setup_board_game() {
+    const int board = setup_board.load();
+    return board >= 7 ? 1 : board >= 1 ? 2 : 3;
+}

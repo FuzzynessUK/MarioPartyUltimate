@@ -21,6 +21,8 @@
 #include "../../lib/mario-party-engine/src/window_text.h"
 #include "marioparty3.h"
 #include "recompui/renderer.h"
+#include "recompinput/input_mapping.h"
+#include "recompinput/input_types.h"
 
 void mpu_settings_menu(); // ultimate_places.inl: the settings in Ultimate's look, in the place of RecompFrontend's
 
@@ -85,6 +87,21 @@ void marioparty::init_config() {
     mp_character_models::add(general);
     mp_window_text::add(general);
     mp_fast_forward::add(general); // Fase 3b: Fast-Forward, as in Mario Party Trinity
+#ifdef RECOMPINPUT_FAST_FORWARD
+    {
+        // Fast-Forward's buttons, Mario Party Trinity's (its engine's default_controls.cpp): the pad's right shoulder
+        // button, which was a second C Down (the right stick has it), and the keyboard's Tab. Ultimate's other defaults
+        // stay its own.
+        using recompinput::GameInput;
+        using recompinput::InputField;
+        recompinput::set_default_mapping_for_controller(GameInput::C_DOWN, { InputField::controller_analog(SDL_CONTROLLER_AXIS_RIGHTY, true) });
+        recompinput::set_default_mapping_for_controller(GameInput::FAST_FORWARD, { InputField::controller_digital(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) });
+        recompinput::set_default_mapping_for_keyboard(GameInput::FAST_FORWARD, { InputField::keyboard(SDL_SCANCODE_TAB) });
+        recompinput::set_game_input_description(GameInput::FAST_FORWARD,
+            "Plays the game faster; its music and sounds keep their speed. How fast, and whether to hold it or press it once, "
+            "are on the General tab. It does nothing in online play.");
+    }
+#endif
     recompui::config::create_controls_tab();
     recomp::config::Config& graphics = recompui::config::create_graphics_tab();
     mp_texture_filter::default_nearest(graphics);

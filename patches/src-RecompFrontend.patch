@@ -1,5 +1,5 @@
 diff --git a/recompinput/CMakeLists.txt b/recompinput/CMakeLists.txt
-index 899372b..7976ba9 100644
+index 899372b..67b7e20 100644
 --- a/recompinput/CMakeLists.txt
 +++ b/recompinput/CMakeLists.txt
 @@ -44,6 +44,10 @@ if (WIN32)
@@ -13,7 +13,7 @@ index 899372b..7976ba9 100644
  endif()
  
  target_compile_options(recompinput PRIVATE
-@@ -55,3 +59,32 @@ if (WIN32)
+@@ -55,3 +59,51 @@ if (WIN32)
  endif()
  
  target_link_libraries(recompinput PUBLIC)
@@ -45,6 +45,25 @@ index 899372b..7976ba9 100644
 +option(RECOMPINPUT_RECONNECT_PLAYERS "A controller plugged in again goes back to the player who had it (always on with Emscripten and RECOMPINPUT_PADS_IN_ORDER)" OFF)
 +if (RECOMPINPUT_RECONNECT_PLAYERS OR RECOMPINPUT_PADS_IN_ORDER OR EMSCRIPTEN)
 +    target_compile_definitions(recompinput PRIVATE RECOMPINPUT_RECONNECT_PLAYERS=1)
++endif()
++
++# A Fast-Forward input to hold, listed after the N64's on the controls page and saved with them. It starts unbound: a
++# game gives it its defaults (set_default_mapping_for_controller and _keyboard) before the profiles load, reads it with
++# profiles::is_input_held, and runs itself faster while it is held. A file saved before the input existed gives it the
++# defaults. PUBLIC, because it adds to the GameInput enum the headers declare, and recompui's too, which includes those
++# headers without linking this library: without it the controls page didn't list the input.
++option(RECOMPINPUT_FAST_FORWARD "A Fast-Forward input the player binds and the game reads (profiles::is_input_held)" OFF)
++if (RECOMPINPUT_FAST_FORWARD)
++    target_compile_definitions(recompinput PUBLIC RECOMPINPUT_FAST_FORWARD=1)
++    target_compile_definitions(recompui PUBLIC RECOMPINPUT_FAST_FORWARD=1)
++endif()
++
++# Rewind, Save State and Load State inputs, for a game that can go back to where it was. As RECOMPINPUT_FAST_FORWARD's:
++# after the N64's, unbound until the game gives them defaults, read with profiles::is_input_held, and PUBLIC.
++option(RECOMPINPUT_REWIND "Rewind, Save State and Load State inputs the player binds and the game reads (profiles::is_input_held)" OFF)
++if (RECOMPINPUT_REWIND)
++    target_compile_definitions(recompinput PUBLIC RECOMPINPUT_REWIND=1)
++    target_compile_definitions(recompui PUBLIC RECOMPINPUT_REWIND=1)
 +endif()
 diff --git a/recompinput/include/recompinput/input_state.h b/recompinput/include/recompinput/input_state.h
 index 1961e29..225752f 100644
@@ -83,6 +102,44 @@ index 1961e29..225752f 100644
      void add_rotation_deltas(SDL_JoystickID joystick_id, float rot_x, float rot_y);
      void add_mouse_deltas(float delta_x, float delta_y);
      void add_mouse_wheel_delta(int32_t delta);
+diff --git a/recompinput/include/recompinput/input_types.h b/recompinput/include/recompinput/input_types.h
+index f5ed6c0..d005457 100644
+--- a/recompinput/include/recompinput/input_types.h
++++ b/recompinput/include/recompinput/input_types.h
+@@ -6,6 +6,24 @@
+ #include "json/json.hpp"
+ #include "SDL.h"
+ 
++// RECOMPINPUT_FAST_FORWARD's input, after all the others so that no other's value moves. No button of the N64's: a game
++// reads it with profiles::is_input_held. Not in DEFINE_ALL_INPUTS, whose lines games' own patches add their inputs to.
++#ifdef RECOMPINPUT_FAST_FORWARD
++#define DEFINE_FAST_FORWARD_INPUT() DEFINE_INPUT(FAST_FORWARD, 0, "Fast-Forward")
++#else
++#define DEFINE_FAST_FORWARD_INPUT()
++#endif
++
++// RECOMPINPUT_REWIND's inputs, after that one for the same reason, and read the same way.
++#ifdef RECOMPINPUT_REWIND
++#define DEFINE_REWIND_INPUTS() \
++    DEFINE_INPUT(REWIND, 0, "Rewind") \
++    DEFINE_INPUT(SAVE_STATE, 0, "Save State") \
++    DEFINE_INPUT(LOAD_STATE, 0, "Load State")
++#else
++#define DEFINE_REWIND_INPUTS()
++#endif
++
+ namespace recompinput {
+     #define DEFINE_N64_BUTTON_INPUTS() \
+         DEFINE_INPUT(A, 0x8000, "A") \
+@@ -48,6 +66,8 @@ namespace recompinput {
+     // - This represents what any controller/keyboard can bind to.
+     enum class GameInput {
+         DEFINE_ALL_INPUTS()
++        DEFINE_FAST_FORWARD_INPUT()
++        DEFINE_REWIND_INPUTS()
+ 
+         COUNT,
+         N64_BUTTON_START = A,
 diff --git a/recompinput/include/recompinput/players.h b/recompinput/include/recompinput/players.h
 index 6c59b61..e169475 100644
 --- a/recompinput/include/recompinput/players.h
@@ -110,7 +167,7 @@ index 6c59b61..e169475 100644
          bool has_enough_players_assigned();
          InputDevice get_player_input_device(int player_index, bool temp_player = false);
 diff --git a/recompinput/include/recompinput/profiles.h b/recompinput/include/recompinput/profiles.h
-index 45bedd1..fc2801b 100644
+index 45bedd1..b583be1 100644
 --- a/recompinput/include/recompinput/profiles.h
 +++ b/recompinput/include/recompinput/profiles.h
 @@ -34,6 +34,7 @@ namespace recompinput {
@@ -121,7 +178,17 @@ index 45bedd1..fc2801b 100644
          void clear_input_binding(int profile_index, GameInput input);
          void reset_input_binding(int profile_index, InputDevice device, GameInput input);
          void reset_profile_bindings(int profile_index, InputDevice device);
-@@ -56,8 +57,14 @@ namespace recompinput {
+@@ -44,6 +45,9 @@ namespace recompinput {
+         InputDevice get_input_profile_device(int profile_index);
+         bool is_input_profile_custom(int profile_index);
+         int get_input_profile_count();
++        // Whether any player holds the input, each on the profiles get_n64_input reads for them, and like it never while
++        // the game's input is off (a menu is open). For an input that is no button of the N64's (GameInput::FAST_FORWARD).
++        bool is_input_held(GameInput input);
+         const std::vector<int> get_indices_for_custom_profiles(InputDevice device);
+         void set_input_profile_for_player(int player_index, int profile_index, InputDevice device);
+         int get_input_profile_for_player(int player_index, InputDevice device);
+@@ -56,8 +60,14 @@ namespace recompinput {
          int get_controller_profile_index_from_sdl_controller(SDL_GameController *game_controller);
          std::string get_mp_keyboard_profile_key(int player_index);
          std::string get_mp_keyboard_profile_name(int player_index);
@@ -802,6 +869,28 @@ index 03ed871..2c7c178 100644
  }
  
  void recompinput::add_mouse_deltas(float delta_x, float delta_y) {
+diff --git a/recompinput/src/input_types.cpp b/recompinput/src/input_types.cpp
+index c6786e6..5b247fa 100644
+--- a/recompinput/src/input_types.cpp
++++ b/recompinput/src/input_types.cpp
+@@ -9,6 +9,8 @@ namespace recompinput {
+ #define DEFINE_INPUT(name, value, readable) readable,
+ static std::array<std::string, num_game_inputs> game_input_names = {
+     DEFINE_ALL_INPUTS()
++    DEFINE_FAST_FORWARD_INPUT()
++    DEFINE_REWIND_INPUTS()
+ };
+ #undef DEFINE_INPUT
+ 
+@@ -32,6 +34,8 @@ static std::array<std::string, num_game_inputs> game_input_descriptions = get_de
+ #define DEFINE_INPUT(name, value, readable) #name,
+ static const std::array<std::string, num_game_inputs> game_input_enum_names = {
+     DEFINE_ALL_INPUTS()
++    DEFINE_FAST_FORWARD_INPUT()
++    DEFINE_REWIND_INPUTS()
+ };
+ #undef DEFINE_INPUT
+ 
 diff --git a/recompinput/src/players.cpp b/recompinput/src/players.cpp
 index 08cb3f3..7cc459b 100644
 --- a/recompinput/src/players.cpp
@@ -898,7 +987,7 @@ index 08cb3f3..7cc459b 100644
  
  void playerassignment::add_keyboard_player() {
 diff --git a/recompinput/src/profiles.cpp b/recompinput/src/profiles.cpp
-index c89956e..e5656af 100644
+index c89956e..1207648 100644
 --- a/recompinput/src/profiles.cpp
 +++ b/recompinput/src/profiles.cpp
 @@ -42,6 +42,8 @@ static const std::string controller_sp_profile_name = "Controller (SP)";
@@ -1041,7 +1130,7 @@ index c89956e..e5656af 100644
      void profiles::initialize_input_bindings() {
          keyboard_sp_profile_index = profiles::add_input_profile(keyboard_sp_profile_key, keyboard_sp_profile_name, recompinput::InputDevice::Keyboard, false);
          controller_sp_profile_index = profiles::add_input_profile(controller_sp_profile_key, controller_sp_profile_name, recompinput::InputDevice::Controller, false);
-@@ -371,6 +461,88 @@ namespace recompinput {
+@@ -371,6 +461,113 @@ namespace recompinput {
          return "SERIAL_" + guid.serial + "_VID_" + std::to_string(guid.vendor) + "_PID_" + std::to_string(guid.product) +"_VERSION_" + std::to_string(guid.version) +"_CRC16_" + std::to_string(guid.crc16);
      }
  
@@ -1077,6 +1166,31 @@ index c89956e..e5656af 100644
 +        return true;
 +    }
 +#endif
++
++    bool profiles::is_input_held(GameInput input) {
++        if (recompinput::game_input_disabled()) {
++            return false;
++        }
++        auto held = [&](int player_index, int profile_index) {
++            if (profile_index < 0) {
++                return false;
++            }
++#ifdef RECOMPINPUT_SINGLE_PLAYER_UNTIL_ASSIGNED
++            if (!player_reads_profile(player_index, profile_index)) {
++                return false;
++            }
++#endif
++            return recompinput::get_input_digital(player_index, input_profiles[profile_index].mappings[(size_t)input]);
++        };
++        const bool single_player = players::is_single_player_mode();
++        for (int player_index = 0; player_index < (int)players::get_max_number_of_players(); player_index++) {
++            if (held(player_index, single_player ? get_sp_controller_profile_index() : players_input_profile_indices[player_index].first)
++                || held(player_index, single_player ? get_sp_keyboard_profile_index() : players_input_profile_indices[player_index].second)) {
++                return true;
++            }
++        }
++        return false;
++    }
 +
 +    // A key belongs to one player: the first who has it, of those who read the keyboard.
 +    static bool key_of_earlier_player(int player_index, const InputField& field) {
@@ -1130,7 +1244,7 @@ index c89956e..e5656af 100644
      bool profiles::get_n64_input(int player_index, uint16_t* buttons_out, float* x_out, float* y_out) {
          uint16_t cur_buttons = 0;
          float cur_x = 0.0f;
-@@ -380,10 +552,15 @@ namespace recompinput {
+@@ -380,10 +577,15 @@ namespace recompinput {
                  if (profile_index < 0) {
                      return;
                  }
@@ -1147,7 +1261,7 @@ index c89956e..e5656af 100644
                  }
              };
  
-@@ -391,14 +568,19 @@ namespace recompinput {
+@@ -391,14 +593,19 @@ namespace recompinput {
                  if (profile_index < 0) {
                      return;
                  }
@@ -1171,7 +1285,7 @@ index c89956e..e5656af 100644
              check_buttons(profile_index_cont);
              check_buttons(profile_index_kb);
  
-@@ -415,6 +597,21 @@ namespace recompinput {
+@@ -415,6 +622,21 @@ namespace recompinput {
      }
  
      static void add_input_bindings(json& out, int profile_index, GameInput input) {
@@ -1193,7 +1307,7 @@ index c89956e..e5656af 100644
          const std::string& input_name = recompinput::get_game_input_enum_name(input);
          json& out_array = out[input_name];
          out_array = json::array();
-@@ -439,6 +636,9 @@ namespace recompinput {
+@@ -439,6 +661,9 @@ namespace recompinput {
              profile["device"] = profiles::get_input_profile_device(i);
              profile["custom"] = profiles::is_input_profile_custom(i);
              profile["mappings"] = json();
@@ -1203,7 +1317,7 @@ index c89956e..e5656af 100644
              
              for (int j = 0; j < (int)(GameInput::COUNT); j++) {
                  add_input_bindings(profile["mappings"], i, static_cast<GameInput>(j));
-@@ -515,7 +715,26 @@ namespace recompinput {
+@@ -515,7 +740,26 @@ namespace recompinput {
          return true;
      }
  
@@ -1353,13 +1467,14 @@ index 30c463b..f64c33a 100644
      namespace menu_action_mapping {
          struct key_map {
 diff --git a/recompui/include/recompui/renderer.h b/recompui/include/recompui/renderer.h
-index 33f79ab..1abe405 100644
+index 33f79ab..7d846eb 100644
 --- a/recompui/include/recompui/renderer.h
 +++ b/recompui/include/recompui/renderer.h
-@@ -29,6 +29,10 @@ namespace recompui {
+@@ -29,6 +29,11 @@ namespace recompui {
              void send_dl(const OSTask *task) override;
              void send_dummy_workload(uint32_t fb_address) override;
              void update_screen() override;
++            void rdram_put_back(const uint32_t (&shown)[2]) override;
 +#ifdef __EMSCRIPTEN__
 +            // RT64 builds what the game's boot draws with before the game starts (RT64::Application::prepareForGame()).
 +            void prepare_for_game() override;
@@ -1367,7 +1482,7 @@ index 33f79ab..1abe405 100644
              void shutdown() override;
              uint32_t get_display_framerate() const override;
              float get_resolution_scale() const override;
-@@ -45,6 +49,55 @@ namespace recompui {
+@@ -45,6 +50,61 @@ namespace recompui {
  
          std::unique_ptr<ultramodern::renderer::RendererContext> create_render_context(uint8_t *rdram, ultramodern::renderer::WindowHandle window_handle, ultramodern::renderer::PresentationMode presentation_mode, bool developer_mode);
  
@@ -1394,6 +1509,12 @@ index 33f79ab..1abe405 100644
 +        // next refresh, not one later. For a game's lower input lag option; desktop builds only (a page keeps its
 +        // presents). A render context takes a change before its next display list.
 +        void set_newest_frame_first(bool newest_first);
++
++        // How many times as fast as its console the game runs from here on (1 until set): a game's fast-forward, whose
++        // frames RT64 then interpolates and presents at the rate they come (its presentation.gameSpeed), not at the
++        // console's. A render context takes a change before its next display list.
++#define RECOMPUI_GAME_SPEED 1
++        void set_game_speed(uint32_t speed);
 +
 +        // How strong the console's grain is on draws that ask for noise dithering (RT64's ditherNoise.consoleStrength):
 +        // 0, the default, draws the noise as upstream RT64 does; above it, every such draw, 3D too, gets grain a
@@ -1516,7 +1637,7 @@ index eb8833e..cdac768 100644
  
          std::vector<GameOption *> &get_options() { return options; }
 diff --git a/recompui/src/base/ui_state.cpp b/recompui/src/base/ui_state.cpp
-index 277a421..fffd27e 100644
+index 277a421..bafd8e9 100644
 --- a/recompui/src/base/ui_state.cpp
 +++ b/recompui/src/base/ui_state.cpp
 @@ -1,3 +1,4 @@
@@ -1604,16 +1725,61 @@ index 277a421..fffd27e 100644
  
  // TODO make this not be global
  extern SDL_Window* window;
-@@ -581,7 +604,7 @@ bool check_menu_button_pressed(int profile_index, recompinput::GameInput input,
+@@ -571,6 +594,9 @@ Rml::Input::KeyIdentifier convert_sdl_to_rml(int sdl_key) {
  }
  
+ bool check_menu_button_pressed(int profile_index, recompinput::GameInput input, int32_t event_button) {
++    if (profile_index < 0) {  // a controller with no profile
++        return false;
++    }
+     auto menuBinding0 = recompinput::profiles::get_input_binding(profile_index, input, 0);
+     auto menuBinding1 = recompinput::profiles::get_input_binding(profile_index, input, 1);
+     if ((menuBinding0.input_type != recompinput::InputType::None && event_button == menuBinding0.input_id) ||
+@@ -580,12 +606,41 @@ bool check_menu_button_pressed(int profile_index, recompinput::GameInput input,
+     return false;
+ }
+ 
++// The player holding a controller, -1 if nobody does.
++static int get_player_index_from_joystick_id(SDL_JoystickID joystick_id) {
++    SDL_GameController* controller = recompinput::get_controller_from_joystick_id(joystick_id);
++    for (int i = 0; controller != nullptr && i < (int)recompinput::players::get_number_of_assigned_players(); i++) {
++        if (recompinput::players::get_player(i).controller == controller) {
++            return i;
++        }
++    }
++    return -1;
++}
++
++// The profile whose menu buttons a controller goes by in the menu, the one that opens it (draw_hook): the one its
++// player has picked and edits on the controls page. A controller nobody holds goes by its own, or by player 1's if it
++// has none.
++static int get_menu_profile_index(SDL_JoystickID joystick_id) {
++    if (recompinput::players::is_single_player_mode()) {
++        return recompinput::profiles::get_sp_controller_profile_index();
++    }
++    int player_index = get_player_index_from_joystick_id(joystick_id);
++    if (player_index < 0) {
++        int profile_index = recompinput::profiles::get_controller_profile_index_from_sdl_controller(recompinput::get_controller_from_joystick_id(joystick_id));
++        if (profile_index >= 0) {
++            return profile_index;
++        }
++        player_index = 0;
++    }
++    return recompinput::profiles::get_input_profile_for_player(player_index, recompinput::InputDevice::Controller);
++}
++
  int cont_button_to_key(SDL_ControllerButtonEvent& button) {
 -    int player1_profile = recompinput::profiles::get_input_profile_for_player(0, recompinput::InputDevice::Controller);
-+    int player1_profile = recompinput::profiles::get_menu_profile_index(button.which); // (its own player's)
++    int profile_index = recompinput::profiles::get_menu_profile_index(button.which); // (its own player's: Ultimate)
  
      for (const auto& mapping_pair : recompui::menu_action_mapping::rml_key_to_action) {
          const auto& mapping = mapping_pair.second;
-@@ -646,8 +669,17 @@ void recompui::activate_mouse() {
+-        if (check_menu_button_pressed(player1_profile, mapping.input, button.button)) {
++        if (check_menu_button_pressed(profile_index, mapping.input, button.button)) {
+             return mapping.sdl;
+         }
+     }
+@@ -646,8 +701,17 @@ void recompui::activate_mouse() {
      ui_state->update_focus(true, false);
  }
  
@@ -1631,7 +1797,7 @@ index 277a421..fffd27e 100644
      apply_background_input_mode();
  
      // Return early if the ui context has been destroyed already.
-@@ -670,7 +702,7 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+@@ -670,7 +734,7 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
      bool cont_interacted = false;
      bool kb_interacted = false;
  
@@ -1640,7 +1806,11 @@ index 277a421..fffd27e 100644
  
      using clock = std::chrono::system_clock;
  
-@@ -682,6 +714,100 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+@@ -679,9 +743,104 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+     constexpr clock::duration repeat_rate = std::chrono::milliseconds{50};
+     static clock::time_point next_repeat_time = {};
+     static int latest_controller_key_pressed = SDLK_UNKNOWN;
++    static int latest_controller_axis_pressed = SDL_CONTROLLER_AXIS_INVALID;
  
      bool all_input_is_disabled = recompinput::all_input_disabled();
  
@@ -1741,7 +1911,46 @@ index 277a421..fffd27e 100644
      while (recompui::try_deque_event(cur_event)) {
          bool context_capturing_input = recompui::is_context_capturing_input();
          bool context_capturing_mouse = recompui::is_context_capturing_mouse();
-@@ -798,6 +924,12 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+@@ -689,7 +848,7 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+         // Handle up button events even when input is disabled to avoid missing them during binding.
+         if (cur_event.type == SDL_EventType::SDL_CONTROLLERBUTTONUP) {
+             int sdl_key = cont_button_to_key(cur_event.cbutton);
+-            if (sdl_key == latest_controller_key_pressed) {
++            if (latest_controller_axis_pressed == SDL_CONTROLLER_AXIS_INVALID && sdl_key == latest_controller_key_pressed) {
+                 latest_controller_key_pressed = SDLK_UNKNOWN;
+             }
+         }
+@@ -733,6 +892,7 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+                 if (context_capturing_input && sdl_key) {
+                     ui_state->context->ProcessKeyDown(convert_sdl_to_rml(sdl_key), 0);
+                     latest_controller_key_pressed = sdl_key;
++                    latest_controller_axis_pressed = SDL_CONTROLLER_AXIS_INVALID;
+                     next_repeat_time = clock::now() + start_repeat_delay;
+                 }
+                 non_mouse_interacted = true;
+@@ -778,6 +938,7 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+                         if (context_capturing_input && sdl_key) {
+                             ui_state->context->ProcessKeyDown(convert_sdl_to_rml(sdl_key), 0);
+                             latest_controller_key_pressed = sdl_key;
++                            latest_controller_axis_pressed = axis_event->axis;
+                             next_repeat_time = clock::now() + start_repeat_delay;
+                         }
+                     }
+@@ -786,10 +947,10 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+                 }
+                 else if (*await_stick_return && fabsf(axis_value) < 0.15f) {
+                     *await_stick_return = false;
+-                    // Stop pressing the current key if the axis that was released was the one triggering key presses.
+-                    int sdl_key = cont_axis_to_key(cur_event.caxis, axis_value);
+-                    if (sdl_key == latest_controller_key_pressed) {
++                    // Stop repeating when the stick axis that started it returns to the centre.
++                    if (axis_event->axis == latest_controller_axis_pressed) {
+                         latest_controller_key_pressed = SDLK_UNKNOWN;
++                        latest_controller_axis_pressed = SDL_CONTROLLER_AXIS_INVALID;
+                     }
+                 }
+                 break;
+@@ -798,6 +959,12 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
              // Send the event to RmlUi if this type of event is being captured.
              if (is_mouse_input) {
                  if (context_capturing_mouse) {
@@ -1754,7 +1963,7 @@ index 277a421..fffd27e 100644
                      RmlSDL::InputEventHandler(ui_state->context, cur_event);
                  }
              }
-@@ -821,14 +953,7 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+@@ -821,14 +988,7 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
              case SDL_EventType::SDL_CONTROLLERBUTTONDOWN: {
                  SDL_ControllerButtonEvent* button_event = &cur_event.cbutton;
                  SDL_JoystickID joystick_id = button_event->which;
@@ -1770,7 +1979,7 @@ index 277a421..fffd27e 100644
  
                  if (check_menu_button_pressed(profile_index, recompinput::GameInput::TOGGLE_MENU, cur_event.cbutton.button)) {
                      open_config = true;
-@@ -856,6 +981,20 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+@@ -856,6 +1016,20 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
          recompui::set_cont_active(cont_interacted);
      }
  
@@ -1791,7 +2000,7 @@ index 277a421..fffd27e 100644
      ui_state->update_primary_input(mouse_moved, non_mouse_interacted);
      ui_state->update_focus(mouse_moved, non_mouse_interacted);
  
-@@ -899,8 +1038,19 @@ void deinit_hook() {
+@@ -899,8 +1073,19 @@ void deinit_hook() {
      ui_state.reset();
  }
  
@@ -1811,7 +2020,7 @@ index 277a421..fffd27e 100644
  }
  
  void recompui::message_box(const char* msg) {
-@@ -1015,7 +1165,10 @@ void recompui::release_image(const std::string &src) {
+@@ -1015,7 +1200,10 @@ void recompui::release_image(const std::string &src) {
  }
  
  void recompui::drop_files(const std::list<std::filesystem::path> &file_list) {
@@ -1824,7 +2033,7 @@ index 277a421..fffd27e 100644
          return;
      }
 diff --git a/recompui/src/composites/ui_mod_installer.cpp b/recompui/src/composites/ui_mod_installer.cpp
-index 1f98b3c..5b9ee59 100644
+index 1f98b3c..597ab91 100644
 --- a/recompui/src/composites/ui_mod_installer.cpp
 +++ b/recompui/src/composites/ui_mod_installer.cpp
 @@ -15,6 +15,9 @@ namespace recompui {
@@ -1837,6 +2046,117 @@ index 1f98b3c..5b9ee59 100644
  #else
          static_assert(false, "Unimplemented for this platform.");
  #endif
+@@ -27,6 +30,23 @@ namespace recompui {
+         return stream.bad() ? 0 : count;
+     }
+ 
++    // What to tell the player about a mod made for a game this program doesn't have, or nothing for one it can load. The
++    // runtime leaves such a mod out of the mod list with a line only in the program's output.
++    static std::string wrong_game_message(const recomp::mods::ModManifest &manifest, const std::string &display_name) {
++        for (const std::string &mod_game_id : manifest.mod_game_ids) {
++            bool known = false;
++            for (const recomp::GameEntry &game : supported_games) {
++                known = known || game.mod_game_id == mod_game_id;
++            }
++
++            if (!known) {
++                return display_name + " is made for another game (" + mod_game_id + ") and can't be installed here.";
++            }
++        }
++
++        return {};
++    }
++
+     void start_single_mod_installation(const std::filesystem::path &file_path, recomp::mods::ZipModFileHandle &file_handle, std::function<void(std::filesystem::path, size_t, size_t)> progress_callback, ModInstaller::Result &result) {
+         // Check for the existence of the manifest file.
+         std::filesystem::path mods_directory = recomp::mods::get_mods_directory();
+@@ -47,6 +67,12 @@ namespace recompui {
+                 installation.display_name = manifest.display_name;
+                 installation.mod_version = manifest.version;
+                 installation.mod_file = target_path;
++
++                std::string wrong_game = wrong_game_message(manifest, installation.display_name);
++                if (!wrong_game.empty()) {
++                    result.error_messages.emplace_back(std::move(wrong_game));
++                    return;
++                }
+             }
+         }
+         else if (file_path.extension() == ".rtz") {
+@@ -108,6 +134,10 @@ namespace recompui {
+         std::list<std::filesystem::path> dynamic_lib_files;
+         std::list<ModInstaller::Installation>::iterator first_nrm_iterator = result.pending_installations.end();
+         bool found_mod = false;
++        // The mods in the package made for another game. One package can hold a mod's builds for several games, so these
++        // are only reported if none of its mods is for this one.
++        std::list<std::string> wrong_game_messages;
++        bool found_mod_for_this_game = false;
+         for (mz_uint i = 0; i < num_files; i++) {
+             mz_uint filename_length = mz_zip_reader_get_filename(zip_archive, i, filename, sizeof(filename));
+             if (filename_length == 0) {
+@@ -151,6 +181,7 @@ namespace recompui {
+ 
+                 // Check for the existence of the manifest file.
+                 bool exists = false;
++                std::string wrong_game;
+                 std::vector<char> manifest_bytes = extracted_file_handle->read_file(ManifestFilename, exists);
+                 if (exists) {
+                     // Parse the manifest file to check for its validity.
+@@ -164,6 +195,7 @@ namespace recompui {
+                         installation.display_name = manifest.display_name;
+                         installation.mod_version = manifest.version;
+                         installation.mod_file = target_path;
++                        wrong_game = wrong_game_message(manifest, installation.display_name);
+                     }
+                 }
+                 else if (target_path.extension() == ".rtz") {
+@@ -178,6 +210,13 @@ namespace recompui {
+                     }
+                 }
+ 
++                if (!wrong_game.empty()) {
++                    wrong_game_messages.emplace_back(std::move(wrong_game));
++                    extracted_file_handle.reset();
++                    std::filesystem::remove(target_write_path, ec);
++                    continue;
++                }
++
+                 bool skip_mod = false;
+                 if (recomp::mods::is_mod_deprecated(installation.mod_id, installation.mod_version)) {
+                     recomp::mods::DeprecationStatus deprecation_status = recomp::mods::get_mod_deprecation_status(installation.mod_id);
+@@ -212,6 +251,7 @@ namespace recompui {
+                 }
+ 
+                 result.pending_installations.emplace_back(installation);
++                found_mod_for_this_game = true;
+ 
+                 // Store the first nrm found for any dynamic libraries that might be found.
+                 if ((first_nrm_iterator == result.pending_installations.end()) && (target_path.extension() == ".nrm")) {
+@@ -266,6 +306,10 @@ namespace recompui {
+             }
+         }
+ 
++        if (!found_mod_for_this_game) {
++            result.error_messages.splice(result.error_messages.end(), wrong_game_messages);
++        }
++
+         if (!found_mod) {
+             result.error_messages.emplace_back("No mods found in " + path.filename().string() + ".");
+         }
+diff --git a/recompui/src/composites/ui_mod_installer.h b/recompui/src/composites/ui_mod_installer.h
+index ea463b9..284672f 100644
+--- a/recompui/src/composites/ui_mod_installer.h
++++ b/recompui/src/composites/ui_mod_installer.h
+@@ -8,6 +8,9 @@
+ #include <string>
+ #include <list>
+ 
++// The games this program has, which are those the runtime takes mods for. Defined by the recomp.
++extern std::vector<recomp::GameEntry> supported_games;
++
+ namespace recompui {
+     struct ModInstaller {
+         struct Installation {
 diff --git a/recompui/src/composites/ui_mod_menu.cpp b/recompui/src/composites/ui_mod_menu.cpp
 index 02455fd..4683572 100644
 --- a/recompui/src/composites/ui_mod_menu.cpp
@@ -2519,14 +2839,20 @@ index 83048a8..65d4552 100644
  
      Label::Label(ResourceId rid, Element *parent, const std::string &text, LabelStyle label_style) : Label(rid, parent, label_style) {
 diff --git a/recompui/src/renderer/rt64_render_context.cpp b/recompui/src/renderer/rt64_render_context.cpp
-index a7954c7..e3e8a92 100644
+index a7954c7..eb929de 100644
 --- a/recompui/src/renderer/rt64_render_context.cpp
 +++ b/recompui/src/renderer/rt64_render_context.cpp
-@@ -14,12 +14,22 @@
+@@ -13,13 +13,30 @@
+ #include "renderer.h"
  #include "recompui/recompui.h"
  #include "recompui/config.h"
++#include "util/file.h"
  #include "concurrentqueue.h"
 +#include <atomic>
++#include <unordered_map>
++#include <unordered_set>
++#include <vector>
++#include "xxHash/xxh3.h"
  
  using namespace recompui;
  
@@ -2538,6 +2864,8 @@ index a7954c7..e3e8a92 100644
 +static bool render_to_ram_late_depth_only = false;
 +// Set by a game's option on the UI's thread, read before each display list on the renderer's.
 +static std::atomic<bool> newest_frame_first = false;
++// Set by a game's fast-forward on the VI's thread, read before each display list on the renderer's.
++static std::atomic<uint32_t> game_speed = 1;
 +static std::atomic<float> console_grain = 0.0f;
 +// Set by the Graphics tab on the UI's thread, read before each display list on the renderer's.
 +static std::atomic<bool> texture_lod_scale = true;
@@ -2545,7 +2873,7 @@ index a7954c7..e3e8a92 100644
  
  static uint8_t DMEM[0x1000];
  static uint8_t IMEM[0x1000];
-@@ -60,6 +70,20 @@ unsigned int DPC_TMEM_REG = 0;
+@@ -60,6 +77,20 @@ unsigned int DPC_TMEM_REG = 0;
  
  void dummy_check_interrupts() {}
  
@@ -2566,7 +2894,7 @@ index a7954c7..e3e8a92 100644
  RT64::UserConfiguration::Antialiasing compute_max_supported_aa(plume::RenderSampleCounts bits) {
      if (bits & plume::RenderSampleCount::Bits::COUNT_2) {
          if (bits & plume::RenderSampleCount::Bits::COUNT_4) {
-@@ -227,12 +251,18 @@ renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Window
+@@ -227,12 +258,18 @@ renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Window
      appCore.window = window_handle.window;
  #elif defined(__linux__) || defined(__ANDROID__)
      appCore.window = window_handle;
@@ -2585,8 +2913,17 @@ index a7954c7..e3e8a92 100644
  
      appCore.HEADER = dummy_rom_header;
      appCore.RDRAM = rdram;
-@@ -272,6 +302,9 @@ renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Window
+@@ -270,8 +307,18 @@ renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Window
+     RT64::ApplicationConfiguration appConfig;
+     appConfig.useConfigurationFile = false;
  
++    // RT64 keeps its log and its inspector's layout in a per-user folder of its own, or in the launcher's when one
++    // started the game (file::get_launcher_data_path).
++    if (std::filesystem::path launcher_data = recompui::file::get_launcher_data_path(); !launcher_data.empty()) {
++        appConfig.dataPath = launcher_data;
++        appConfig.detectDataPath = false;
++    }
++
      // Create the RT64 application.
      app = std::make_unique<RT64::Application>(appCore, appConfig);
 +    app->emulatorConfig.framebuffer.renderToRAM = render_to_ram;
@@ -2595,7 +2932,7 @@ index a7954c7..e3e8a92 100644
  
      // Set initial user config settings based on the current settings.
      auto& cur_config = ultramodern::renderer::get_graphics_config();
-@@ -279,10 +312,16 @@ renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Window
+@@ -279,10 +326,16 @@ renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Window
      app->userConfig.developerMode = debug;
      // Force gbi depth branches to prevent LODs from kicking in.
      app->enhancementConfig.f3dex.forceBranch = true;
@@ -2614,7 +2951,7 @@ index a7954c7..e3e8a92 100644
      // Pick an API if the user has set an override.
      switch (cur_config.api_option) {
          case ultramodern::renderer::GraphicsApi::D3D12:
-@@ -313,6 +352,10 @@ renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Window
+@@ -313,6 +366,10 @@ renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Window
          return;
      }
  
@@ -2625,14 +2962,94 @@ index a7954c7..e3e8a92 100644
      // Set the application's fullscreen state.
      app->setFullScreen(cur_config.wm_option == ultramodern::renderer::WindowMode::Fullscreen);
  
-@@ -339,9 +382,30 @@ renderer::RT64Context::~RT64Context() = default;
+@@ -337,11 +394,111 @@ renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Window
  
+ renderer::RT64Context::~RT64Context() = default;
+ 
++// What RDRAM held as a copy of the game's state was last put back, a save state or a step of a rewind (rdram_put_back()),
++// and what of it each framebuffer drawn since was found to hold: its bytes and their hash. Empty until the first.
++struct FramebufferRecord {
++    uint32_t bytes;
++    uint64_t hash;
++};
++constexpr size_t rdram_size = 8 * 1024 * 1024;
++static std::vector<uint8_t> replaced_rdram;
++static std::unordered_map<uint32_t, FramebufferRecord> framebuffer_records;
++
++// Where in RDRAM the screen has been shown from.
++static std::unordered_set<uint32_t> shown_origins;
++
++// Screen updates since RDRAM was last put back, counted up to frames_alone_updates, and how many more have the game's
++// frames shown alone, with none drawn between them.
++constexpr uint32_t frames_alone_updates = 8;
++static uint32_t updates_since_put_back = frames_alone_updates;
++static uint32_t frames_alone_left = 0;
++// A rate above any display's, which RT64 draws no frames between for.
++constexpr uint32_t frames_alone_speed = 1000;
++
++// Whether the screen is yet to show a frame drawn since RDRAM was last put back, RT64's count of writes to framebuffers
++// as it was, and how many screen updates have been left out waiting for one.
++static bool frame_awaited = false;
++static uint64_t writes_at_put_back = 0;
++static uint32_t updates_left_out = 0;
++
++// After each display list.
++static void keep_framebuffer_records(RT64::State &state) {
++    if (replaced_rdram.empty()) {
++        return;
++    }
++
++    for (auto &[address, framebuffer] : state.framebufferManager.framebuffers) {
++        const size_t end = size_t(framebuffer.addressStart) + framebuffer.RAMBytes;
++        if ((framebuffer.RAMBytes == 0) || (end > replaced_rdram.size())) {
++            continue;
++        }
++
++        // One made since has no hash, and one drawn further down than before has the hash of fewer bytes.
++        const auto it = framebuffer_records.find(address);
++        const bool grown = (it != framebuffer_records.end()) && (framebuffer.RAMHash == it->second.hash) && (framebuffer.RAMBytes != it->second.bytes);
++        if ((framebuffer.RAMHash == 0) || grown) {
++            framebuffer.RAMHash = XXH3_64bits(replaced_rdram.data() + framebuffer.addressStart, framebuffer.RAMBytes);
++            framebuffer_records[address] = { framebuffer.RAMBytes, framebuffer.RAMHash };
++        }
++    }
++}
++
++// Whether to leave a screen update out, for what the game shows was drawn before it was put back: a frame of another
++// moment, or none. The screen keeps what it has until the game shows one drawn since, but for a game that draws none.
++static bool leave_update_out(RT64::Application &app, const RT64::VI &vi) {
++    if (!frame_awaited) {
++        return false;
++    }
++
++    RT64::State &state = *app.state;
++    const RT64::Framebuffer *shown = state.framebufferManager.find(state.framebufferManager.shownAddress(vi));
++    if ((shown != nullptr) && (shown->lastWriteTimestamp > writes_at_put_back)) {
++        // Held, a rewind has the game draw one frame after each step back, and where its copies are an even number of
++        // frames apart, each is drawn into the same one of its two framebuffers. RT64 presents the screen again where its
++        // registers differ from the last update's, so it presented hardly any of them: the screen stood still until the
++        // rewind was let go.
++        app.presentNextScreen();
++        frame_awaited = false;
++        updates_left_out = 0;
++        return false;
++    }
++
++    if (updates_left_out >= frames_alone_updates) {
++        return false;
++    }
++    updates_left_out++;
++    return true;
++}
++
  void renderer::RT64Context::send_dl(const OSTask* task) {
      check_texture_pack_actions();
 +    if (app->enhancementConfig.presentation.newestFrameFirst != newest_frame_first) {
 +        app->enhancementConfig.presentation.newestFrameFirst = newest_frame_first;
 +        app->updateEnhancementConfig();
 +    }
++    // Read where the display list's frame gets its rate, on this thread.
++    app->enhancementConfig.presentation.gameSpeed = (frames_alone_left > 0) ? frames_alone_speed : game_speed.load();
 +    if (app->enhancementConfig.ditherNoise.consoleStrength != console_grain) {
 +        app->enhancementConfig.ditherNoise.consoleStrength = console_grain;
 +        app->updateEnhancementConfig();
@@ -2652,11 +3069,12 @@ index a7954c7..e3e8a92 100644
 +#if defined(__EMSCRIPTEN__)
 +    sending_game_dl = false;
 +#endif
++    keep_framebuffer_records(*app->state);
 +    ultramodern::displaylist_read();
  }
  
  void renderer::RT64Context::send_dummy_workload(uint32_t fb_address) {
-@@ -351,15 +415,29 @@ void renderer::RT64Context::send_dummy_workload(uint32_t fb_address) {
+@@ -351,14 +508,87 @@ void renderer::RT64Context::send_dummy_workload(uint32_t fb_address) {
      // G_AC_NONE | G_ZS_PIXEL | G_RM_NOOP | G_RM_NOOP2
      app->state->rdp->setOtherMode(0x382C30, 0);
      app->state->rdp->fillRect(0, 0, 320 << 2, 240 << 2);
@@ -2674,19 +3092,78 @@ index a7954c7..e3e8a92 100644
 +
  void renderer::RT64Context::update_screen() {
      check_refresh_rate_changes();
-     app->updateScreen();
- }
- 
+-    app->updateScreen();
++    // A black screen shows nothing: its origin may be anything.
++    if (*app->core.VI_H_START_REG != 0) {
++        shown_origins.insert(*app->core.VI_ORIGIN_REG & 0x1FFFFFFF);
++    }
++    updates_since_put_back = std::min(updates_since_put_back + 1, frames_alone_updates);
++    frames_alone_left -= (frames_alone_left > 0) ? 1 : 0;
++    if (!leave_update_out(*app, app->core.decodeVI())) {
++        app->updateScreen();
++    }
++}
++
++void renderer::RT64Context::rdram_put_back(const uint32_t (&shown)[2]) {
++    // What RDRAM held of the framebuffers is put back too, and RT64 takes a change there for the CPU's writes and shows
++    // it over the first frame drawn after. So a framebuffer the screen is shown from keeps its picture until the game
++    // draws it again, and any other whose RDRAM changed is dropped, as the memory may be something else where the game
++    // went back to. What RDRAM holds now is no write, nor for one made anew (keep_framebuffer_records()). All the game
++    // has shown are kept, not only the two shown now and next: held, a rewind goes back again after each frame, and a
++    // game with three showed one dropped a step earlier, black.
++    RT64::State &state = *app->state;
++    const uint8_t *rdram = app->core.RDRAM;
++    replaced_rdram.assign(rdram, rdram + rdram_size);
++    framebuffer_records.clear();
++    std::vector<uint32_t> dropped;
++    shown_origins.insert(std::begin(shown), std::end(shown));
++    for (auto &[address, framebuffer] : state.framebufferManager.framebuffers) {
++        if (framebuffer.RAMBytes == 0) {
++            continue;
++        }
++
++        const uint8_t *now = rdram + framebuffer.addressStart;
++        const uint64_t hash = XXH3_64bits(now, framebuffer.RAMBytes);
++        const uint32_t start = framebuffer.addressStart, end = start + framebuffer.RAMBytes;
++        const bool is_shown = std::any_of(shown_origins.begin(), shown_origins.end(), [&](uint32_t at) { return at >= start && at < end; });
++        const std::vector<uint8_t> &drawn = framebuffer.drawnRAM;
++        const bool changed = drawn.empty() ? (hash != framebuffer.RAMHash) : !std::equal(drawn.begin(), drawn.end(), now);
++        if (changed && !is_shown) {
++            dropped.push_back(address);
++            continue;
++        }
++
++        framebuffer.RAMHash = hash;
++        framebuffer_records[address] = { framebuffer.RAMBytes, hash };
++        framebuffer.RAMHashCopied = false;
++        if (!drawn.empty()) {
++            framebuffer.drawnRAM.assign(now, now + drawn.size());
++            framebuffer.cpuChangedBytes = 0;
++        }
++    }
++
++    app->memoryPutBack(dropped);
++
++    // The frame drawn last isn't the one before the next: matched against it, the first frame between was drawn through a
++    // camera halfway from one scene's to the other's, once, after a load. So the first frames after are shown alone. Not
++    // again while a rewind is held, whose steps are a frame apart.
++    if (updates_since_put_back >= frames_alone_updates) {
++        frames_alone_left = frames_alone_updates;
++    }
++    updates_since_put_back = 0;
++    frame_awaited = true;
++    writes_at_put_back = state.framebufferManager.writeTimestamp;
++}
++
 +#ifdef __EMSCRIPTEN__
 +void renderer::RT64Context::prepare_for_game() {
 +    app->prepareForGame();
-+}
+ }
 +#endif
-+
+ 
  void renderer::RT64Context::shutdown() {
      if (app != nullptr) {
-         app->end();
-@@ -498,6 +576,37 @@ std::unique_ptr<ultramodern::renderer::RendererContext> renderer::create_render_
+@@ -498,6 +728,41 @@ std::unique_ptr<ultramodern::renderer::RendererContext> renderer::create_render_
      return std::make_unique<renderer::RT64Context>(rdram, window_handle, presentation_mode, developer_mode);
  }
  
@@ -2704,6 +3181,10 @@ index a7954c7..e3e8a92 100644
 +
 +void renderer::set_newest_frame_first(bool newest_first) {
 +    newest_frame_first = newest_first;
++}
++
++void renderer::set_game_speed(uint32_t speed) {
++    game_speed = speed;
 +}
 +
 +void renderer::set_console_grain(float strength) {
@@ -3126,7 +3607,7 @@ index 99912a3..869bfb2 100644
          
          void start(plume::RenderCommandList* list, int image_width, int image_height);
 diff --git a/recompui/src/util/file.cpp b/recompui/src/util/file.cpp
-index 7ee84ed..098d3d1 100644
+index 7ee84ed..07d1c31 100644
 --- a/recompui/src/util/file.cpp
 +++ b/recompui/src/util/file.cpp
 @@ -1,7 +1,9 @@
@@ -3257,15 +3738,34 @@ index 7ee84ed..098d3d1 100644
      static void perform_file_dialog_operation(const std::function<void(bool, const std::filesystem::path&)>& callback) {
          nfdnchar_t* native_path = nullptr;
          nfdresult_t result = NFD_OpenDialogN(&native_path, nullptr, 0, nullptr);
-@@ -57,6 +167,7 @@ namespace recompui {
+@@ -57,8 +167,26 @@ namespace recompui {
  
          callback(success, paths);
      }
 +#endif
++
++    // RecompLauncher and Quiver Launcher keep everything a game writes in a folder of its own inside the game's, so it
++    // moves and is backed up with the game. They make the folder and name it in RECOMPLAUNCHER_DATA. On Windows the
++    // name is read wide: getenv has it in the ANSI code page, which can't hold every path.
++    std::filesystem::path file::get_launcher_data_path() {
++#if defined(_WIN32)
++        const wchar_t* data = _wgetenv(L"RECOMPLAUNCHER_DATA");
++#else
++        const char* data = getenv("RECOMPLAUNCHER_DATA");
++#endif
++        return data != nullptr ? std::filesystem::path{data} : std::filesystem::path{};
++    }
  
      std::filesystem::path file::get_app_folder_path() {
++        // A launcher's folder wins over portable.txt: it is where the launcher looks for the settings and saves.
++        if (std::filesystem::path launcher_data = get_launcher_data_path(); !launcher_data.empty()) {
++            return launcher_data;
++        }
++
          // directly check for portable.txt (windows and native linux binary)
-@@ -83,7 +194,8 @@ namespace recompui {
+         if (std::filesystem::exists("portable.txt")) {
+             return std::filesystem::current_path();
+@@ -83,7 +211,8 @@ namespace recompui {
          }
  
          CoTaskMemFree(known_path);
@@ -3275,6 +3775,19 @@ index 7ee84ed..098d3d1 100644
          // check for APP_FOLDER_PATH env var
          if (getenv("APP_FOLDER_PATH") != nullptr) {
              return std::filesystem::path{getenv("APP_FOLDER_PATH")};
+diff --git a/recompui/src/util/file.h b/recompui/src/util/file.h
+index 2f224aa..fb385ee 100644
+--- a/recompui/src/util/file.h
++++ b/recompui/src/util/file.h
+@@ -12,6 +12,8 @@ namespace recompui {
+         std::filesystem::path get_app_folder_path();
+         std::filesystem::path get_program_path();
+         std::filesystem::path get_asset_path(const char* asset);
++        // The folder a launcher that started the game wants everything written to, empty without one.
++        std::filesystem::path get_launcher_data_path();
+         void open_file_dialog(std::function<void(bool success, const std::filesystem::path& path)> callback);
+         void open_file_dialog_multiple(std::function<void(bool success, const std::list<std::filesystem::path>& paths)> callback);
+         void show_error_message_box(const char *title, const char *message);
 diff --git a/recompui/src/util/window_size.cpp b/recompui/src/util/window_size.cpp
 new file mode 100644
 index 0000000..8d9f138
