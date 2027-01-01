@@ -165,6 +165,12 @@ const Field kFields[] = {
     sent(Word::Speeds, 0, 1, WALK_FASTEST),
     sent(Word::Speeds, 1, 2, MAP_SPEED),
     sent(Word::Speeds, 3, 1, BONUS_HELPER),
+    // MP1's dice blocks a roll may be, by the game of the board picked (Fase 2g)
+    by_game(Word::Speeds, 4, 1, DICE_PLUS1, DICE_PLUS2, DICE_PLUS3),
+    by_game(Word::Speeds, 5, 1, DICE_MINUS1, DICE_MINUS2, DICE_MINUS3),
+    by_game(Word::Speeds, 6, 1, DICE_SPEED1, DICE_SPEED2, DICE_SPEED3),
+    by_game(Word::Speeds, 7, 1, DICE_SLOW1, DICE_SLOW2, DICE_SLOW3),
+    by_game(Word::Speeds, 8, 1, DICE_WARP1, DICE_WARP2, DICE_WARP3),
 };
 
 uint32_t encode(Enc enc, int value, int k) {

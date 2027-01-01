@@ -89,7 +89,7 @@ int new_extras(bool drawn, uint32_t n) {
     c.skip_rules = old_impl::skip_rules.load();
     return mpu_opts::pack_word(Word::Extras, c);
 }
-int new_speeds() { return mpu_opts::pack_word(Word::Speeds, {}); }
+int new_speeds() { return mpu_opts::pack_word(Word::Speeds, {}) & 0xF; } // (bits 4-8, MP1's dice blocks, are new in Fase 2g: the old code had none)
 
 void set(Id id, int v) {
     mpu_opts::ref(id) = v;

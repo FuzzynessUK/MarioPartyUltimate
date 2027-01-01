@@ -55,6 +55,9 @@ const std::vector<LineDef>& lines() {
         { Line::PARTY, "party", Kind::Special,
           { CHR_1, CHR_2, CHR_3, CHR_4, COM_1, COM_2, COM_3, COM_4, LEVEL_1, LEVEL_2, LEVEL_3, LEVEL_4, COSTUME_1, COSTUME_2, COSTUME_3, COSTUME_4 } },
         { Line::SHOWTURNS, "showturns", Kind::AnyBool, { TURN_COUNTER } },
+        { Line::DICE, "dice", Kind::Values, // MP1's dice blocks, by the board's game (Fase 2g)
+          { DICE_PLUS1, DICE_MINUS1, DICE_SPEED1, DICE_SLOW1, DICE_WARP1, DICE_PLUS2, DICE_MINUS2, DICE_SPEED2, DICE_SLOW2, DICE_WARP2,
+            DICE_PLUS3, DICE_MINUS3, DICE_SPEED3, DICE_SLOW3, DICE_WARP3 } },
     };
     return all;
 }

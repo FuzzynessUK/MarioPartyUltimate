@@ -1037,9 +1037,12 @@ namespace {
     std::atomic<int>& walk_fastest = mpu_opts::ref(mpu_opts::WALK_FASTEST); // Movement Speed's last step, past the game's own Fast
     std::atomic<int>& map_speed = mpu_opts::ref(mpu_opts::MAP_SPEED); // the map view's: 0 the game's, 1 half as fast again, 2 twice
     std::atomic<int>& bonus_helper = mpu_opts::ref(mpu_opts::BONUS_HELPER); // the Bonus Star helper by the boards' panels (in a match the host's word)
+    int game_picked(); // (below)
     int speeds_word() {
         static const std::optional<int32_t> test = mpu_test::word_override(mpu_test::Override::Speeds); // tests: the word itself (1 Fastest walking + 2 or 4 the map's)
-        return test ? *test : mpu_opts::pack_word(mpu_opts::Word::Speeds, {});
+        mpu_opts::PackContext context;
+        context.game = game_picked(); // (MP1's dice blocks are the board's game's: Fase 2g)
+        return test ? *test : mpu_opts::pack_word(mpu_opts::Word::Speeds, context);
     }
     std::atomic<int>& party_bonus_off = mpu_opts::ref(mpu_opts::BONUS_OFF); // Bonus Stars: Off
     std::atomic<int>& party_guys = mpu_opts::ref(mpu_opts::GUYS); std::atomic<int>& party_guys2 = mpu_opts::ref(mpu_opts::GUYS2); // Game Guy spaces added to MP1's boards, and to MP2's: 0 to 2 (0 is 3 in the word, where 0 is a party from before)
@@ -1388,6 +1391,7 @@ namespace {
         for (auto& v : mg_levels) o << ' ' << v.load();
         o << "\nskiprules " << skip_rules.load() << "\nshowfps " << stats_line::on.load();
         mpu_file::write_line(o, Line::SHOWTURNS);
+        mpu_file::write_line(o, Line::DICE);
         o << "\nonline " << online_streamer() << ' ' << online_name() << "\n" << tour::kept() << run::kept() << challenge_kept();
         return o.str();
     }
@@ -2124,16 +2128,31 @@ namespace {
         line(mpu_opts::GUYS); // Add Game Guy Spaces
         line(mpu_opts::ITEMS); // Add Item Spaces
         line(mpu_opts::SHOPS); // Add Shops
+        line(mpu_opts::DICE_PLUS1); // MP1 Plus Block
+        line(mpu_opts::DICE_MINUS1); // MP1 Minus Block
+        line(mpu_opts::DICE_SPEED1); // MP1 Speed Block
+        line(mpu_opts::DICE_SLOW1); // MP1 Slow Block
+        line(mpu_opts::DICE_WARP1); // MP1 Warp Block
         tab(4);
         group();
         line(mpu_opts::GUYS2); // Add Game Guy Spaces
         line(mpu_opts::NEW_MUSHROOMS); // Add MP1 Mushroom Spaces
         line(mpu_opts::NEW_MINIS); // Add MP1 Minigame Spaces
+        line(mpu_opts::DICE_PLUS2); // MP1 Plus Block
+        line(mpu_opts::DICE_MINUS2); // MP1 Minus Block
+        line(mpu_opts::DICE_SPEED2); // MP1 Speed Block
+        line(mpu_opts::DICE_SLOW2); // MP1 Slow Block
+        line(mpu_opts::DICE_WARP2); // MP1 Warp Block
         tab(5);
         group();
         line(mpu_opts::DARK); // Add Black Star Space
         line(mpu_opts::NEW_MUSHROOMS3); // Add MP1 Mushroom Spaces
         line(mpu_opts::NEW_MINIS3); // Add MP1 Minigame Spaces
+        line(mpu_opts::DICE_PLUS3); // MP1 Plus Block
+        line(mpu_opts::DICE_MINUS3); // MP1 Minus Block
+        line(mpu_opts::DICE_SPEED3); // MP1 Speed Block
+        line(mpu_opts::DICE_SLOW3); // MP1 Slow Block
+        line(mpu_opts::DICE_WARP3); // MP1 Warp Block
         show_changes_of(0);
         refresh_changes();
         Button* b = title_ctx.create_element<Button>(changes_page, "Back", ButtonStyle::Tertiary);
@@ -3436,6 +3455,9 @@ extern "C" void mpu_walk_fastest(uint8_t* rdram, recomp_context* ctx) {
 extern "C" void mpu_bonus_on(uint8_t* rdram, recomp_context* ctx) { // the Bonus Star helper is shown
     _return<int32_t>(ctx, speeds_now() >> 3 & 1);
 }
+// mpu_dice_blocks(): MP1's dice blocks a roll may be on this party's board (Fase 2g; patches/ultimate_dice.c), a bit
+// each: 1 Plus, 2 Minus, 4 Speed, 8 Slow, 16 Warp. In a match, the host's.
+extern "C" void mpu_dice_blocks(uint8_t* rdram, recomp_context* ctx) { (void)rdram; ctx->r2 = speeds_now() >> 4 & 31; }
 extern "C" int mpu_walk_fastest_now(void) { return speeds_now() & 1; } // (us.toml: the duel boards' walk)
 // us.toml's hooks where the map's view sets the camera's speed.
 extern "C" float mpu_map_speed(void) {

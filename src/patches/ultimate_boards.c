@@ -4444,10 +4444,13 @@ void MB1Ev_RKinokoTurnStart(void);
 void mpu_lamp_song_end(s32 over); // ultimate_title.c
 void mpu_lamp_song_declined(void);
 #define LAMP_ASKS (*(s8*)0x800A12D0) // (the Magic Lamp's star: MB1Ev_ItemMajinLampStar)
+void mpu_dice_turn_start(void); // ultimate_dice.c: MP1's dice blocks (Fase 2g)
+s16 mpu_dice_after(void);
 RECOMP_PATCH s32 MBMasuEventCall(s16 arg0, s16 arg1) {
     GW_PLAYER* p;
     s8 link, idx;
     s32 ret;
+    if (arg0 == -5 && arg1 == 7 && GwSystem.current_player_index < 4) mpu_dice_turn_start(); // a turn starts: its roll may be an MP1 block
     if (arg1 == 1 && LAMP_ASKS == 1) {
         s32 lab[20];
         if (mpu_lab_get(lab) && (lab[17] >> 29 & 1)) GwPlayer[GwSystem.current_player_index].coin = 5; // (tests: too few for the star)
@@ -4727,6 +4730,10 @@ static s32 masu_event_call(s16 arg0, s16 arg1) {
             }
             entry++;
         }
+    }
+    if (arg1 == 9) { // the walk begins: an MP1 block rolled does its part (ultimate_dice.c); a Warp put the player elsewhere
+        s16 warped = mpu_dice_after();
+        if (warped >= 0) prevSpace = warped;
     }
 
     MBMasuCurSet(prevSpace);

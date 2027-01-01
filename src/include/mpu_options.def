@@ -59,16 +59,31 @@ MPU_OPT(CHANCES,           party_chances,         0,  0,  2,  MP1_BOARDS,   IN_G
 MPU_OPT(GUYS,              party_guys,            1,  0,  2,  MP1_BOARDS,   IN_GAME) // Game Guy spaces added to MP1's boards
 MPU_OPT(ITEMS,             party_items,           0,  0,  2,  MP1_BOARDS,   IN_GAME)
 MPU_OPT(SHOPS,             party_shops,           1,  0,  1,  MP1_BOARDS,   IN_GAME)
+MPU_OPT(DICE_PLUS1,        party_dice_plus1,         1,  0,  1,  MP1_BOARDS,   IN_GAME) // MP1's Plus Block: a roll may be it (Fase 2g, D14-D16)
+MPU_OPT(DICE_MINUS1,       party_dice_minus1,        1,  0,  1,  MP1_BOARDS,   IN_GAME) // MP1's Minus Block: a roll may be it (Fase 2g, D14-D16)
+MPU_OPT(DICE_SPEED1,       party_dice_speed1,        1,  0,  1,  MP1_BOARDS,   IN_GAME) // MP1's Speed Block: a roll may be it (Fase 2g, D14-D16)
+MPU_OPT(DICE_SLOW1,        party_dice_slow1,         1,  0,  1,  MP1_BOARDS,   IN_GAME) // MP1's Slow Block: a roll may be it (Fase 2g, D14-D16)
+MPU_OPT(DICE_WARP1,        party_dice_warp1,         1,  0,  1,  MP1_BOARDS,   IN_GAME) // MP1's Warp Block: a roll may be it (Fase 2g, D14-D16)
 
 // Board Changes: MP2 Boards
 MPU_OPT(GUYS2,             party_guys2,           1,  0,  2,  MP2_BOARDS,   IN_GAME) // Game Guy spaces added to MP2's (and MP3's) boards
 MPU_OPT(NEW_MUSHROOMS,     party_new_mushrooms,   0,  0,  2,  MP2_BOARDS,   IN_GAME) // MP1's mushroom spaces added to MP2's boards
 MPU_OPT(NEW_MINIS,         party_new_minis,       0,  0,  2,  MP2_BOARDS,   IN_GAME) // MP1's Mini-Game spaces added to MP2's boards
+MPU_OPT(DICE_PLUS2,        party_dice_plus2,         0,  0,  1,  MP2_BOARDS,   IN_GAME) // MP1's Plus Block: a roll may be it (Fase 2g, D14-D16)
+MPU_OPT(DICE_MINUS2,       party_dice_minus2,        0,  0,  1,  MP2_BOARDS,   IN_GAME) // MP1's Minus Block: a roll may be it (Fase 2g, D14-D16)
+MPU_OPT(DICE_SPEED2,       party_dice_speed2,        0,  0,  1,  MP2_BOARDS,   IN_GAME) // MP1's Speed Block: a roll may be it (Fase 2g, D14-D16)
+MPU_OPT(DICE_SLOW2,        party_dice_slow2,         0,  0,  1,  MP2_BOARDS,   IN_GAME) // MP1's Slow Block: a roll may be it (Fase 2g, D14-D16)
+MPU_OPT(DICE_WARP2,        party_dice_warp2,         0,  0,  1,  MP2_BOARDS,   IN_GAME) // MP1's Warp Block: a roll may be it (Fase 2g, D14-D16)
 
 // Board Changes: MP3 Boards
 MPU_OPT(DARK,              party_dark,            0,  0,  1,  MP3_BOARDS,   IN_GAME) // Baby Bowser's black star space
 MPU_OPT(NEW_MUSHROOMS3,    party_new_mushrooms3,  0,  0,  2,  MP3_BOARDS,   IN_GAME)
 MPU_OPT(NEW_MINIS3,        party_new_minis3,      0,  0,  2,  MP3_BOARDS,   IN_GAME)
+MPU_OPT(DICE_PLUS3,        party_dice_plus3,         0,  0,  1,  MP3_BOARDS,   IN_GAME) // MP1's Plus Block: a roll may be it (Fase 2g, D14-D16)
+MPU_OPT(DICE_MINUS3,       party_dice_minus3,        0,  0,  1,  MP3_BOARDS,   IN_GAME) // MP1's Minus Block: a roll may be it (Fase 2g, D14-D16)
+MPU_OPT(DICE_SPEED3,       party_dice_speed3,        0,  0,  1,  MP3_BOARDS,   IN_GAME) // MP1's Speed Block: a roll may be it (Fase 2g, D14-D16)
+MPU_OPT(DICE_SLOW3,        party_dice_slow3,         0,  0,  1,  MP3_BOARDS,   IN_GAME) // MP1's Slow Block: a roll may be it (Fase 2g, D14-D16)
+MPU_OPT(DICE_WARP3,        party_dice_warp3,         0,  0,  1,  MP3_BOARDS,   IN_GAME) // MP1's Warp Block: a roll may be it (Fase 2g, D14-D16)
 
 // The party page: turns, players and the handicap
 MPU_OPT(TURNS,             party_turns,           20, 10, 50, PLAYERS,      IN_GAME)

@@ -152,3 +152,4 @@ mpu_mg_games = 0x8F0005D4;
 mpu_mg_set_games = 0x8F0005D8;
 mpu_mg_game_here = 0x8F0005DC;
 mpu_skin_restart = 0x8F0005E0;
+mpu_dice_blocks = 0x8F0005E4;
