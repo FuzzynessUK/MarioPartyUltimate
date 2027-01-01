@@ -3791,3 +3791,30 @@ extern "C" void mpu_mg_game_here(uint8_t* rdram, recomp_context* ctx) {
     for (int i = 0; i < custom_count && !here; i++) here = mg_toggles::kind_of(i) >= 0 && mpu_data::sMpuMinigames[i].game == game;
     ctx->r2 = here;
 }
+
+// ---- Fase 3: the Item Pool's Custom list inside MP3's party setup (patches/mpu_minigame_toggles.c's list, of items, opened
+// from Board Changes' Items tab by mpu_option_page.c): kPoolItems' order, the same list the mouse menu's Item Pool has.
+extern "C" void mpu_item_count(uint8_t* rdram, recomp_context* ctx) { (void)rdram; ctx->r2 = item_count; }
+// mpu_item_info(s32 i): the games that have item i, a bit each: 1 MP2, 2 MP3.
+extern "C" void mpu_item_info(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    const int i = (int32_t)ctx->r4;
+    ctx->r2 = i >= 0 && i < item_count ? (kPoolItems[i].two ? 1 : 0) | (kPoolItems[i].three ? 2 : 0) : 0;
+}
+extern "C" void mpu_item_name(uint8_t* rdram, recomp_context* ctx) {
+    const int i = (int32_t)ctx->r4;
+    ctx->r2 = mpu_mp3_text(rdram, ctx->r5, (int32_t)ctx->r6, i >= 0 && i < item_count ? kPoolItems[i].name : "");
+}
+extern "C" void mpu_item_on(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    const int i = (int32_t)ctx->r4;
+    ctx->r2 = i >= 0 && i < item_count && !item_off[kPoolItems[i].bit].load() ? 1 : 0;
+}
+// mpu_item_set(s32 i, s32 on): in the Custom list or out of it; a list changed is a list to play by, as on the mouse menu.
+extern "C" void mpu_item_set(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    const int i = (int32_t)ctx->r4;
+    if (i < 0 || i >= item_count) return;
+    item_off[kPoolItems[i].bit] = (int32_t)ctx->r5 == 0;
+    party_pool = 3;
+}

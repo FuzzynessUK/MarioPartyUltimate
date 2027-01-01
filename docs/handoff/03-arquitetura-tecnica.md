@@ -14,7 +14,7 @@
   }
   ```
   Do lado do patch, declare o protótipo normal em C (`s32 mpu_algo(s32 a);`).
-  **Próximo endereço livre no `syms.ld`: 0x8F0005E8** (o último usado é `mpu_dice_blocks = 0x8F0005E4`).
+  **Próximo endereço livre no `syms.ld`: 0x8F000600** (o último usado é `mpu_page_has_list = 0x8F0005FC`).
 - **Ganchos** no `src/us.toml` (`[[patches.hook]]` com `func`, `before_vram` e `text`) injetam código C++ no meio de
   uma função recompilada. Só valem depois do `recompile-jogo.cmd`.
 - Memória do N64 no C++: macros `MEM_W`, `MEM_B`, `MEM_BU` etc. com endereço `(gpr)(int32_t)0x800Cxxxx`.

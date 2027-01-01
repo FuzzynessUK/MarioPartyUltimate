@@ -40,6 +40,12 @@ void mpu_mg_set_wheel(s32 v);
 s32 mpu_mg_games(void);                       // the games (bits) the ALL side shows on
 void mpu_mg_set_games(s32 bits);              // Minigames From of those games
 s32 mpu_mg_game_here(s32 game);               // the list has any of the game's
+// The Item Pool's Custom list (Fase 3: the same list, of items, from Board Changes' Items tab, mpu_option_page.c).
+s32 mpu_item_count(void);
+s32 mpu_item_info(s32 i);                     // the games that have it: 1 MP2, 2 MP3
+s32 mpu_item_name(s32 i, char* out, s32 size);
+s32 mpu_item_on(s32 i);
+void mpu_item_set(s32 i, s32 on);             // (the Item Pool is Custom then)
 s32 mpu_logo(s32 game, void* dst, s32 max_w, s32 max_h);       // mpu_logos.cpp
 s32 mpu_toggle_picture(s32 kind, void* dst, s32 look, s32 detail); // mpu_logos.cpp: Trinity's pictures, its kinds
 
@@ -88,10 +94,31 @@ static struct {
     s32 normal;
 } choices;
 
+static s32 list_items; // the list is the Item Pool's (mpu_items_list_run), not the minigames'
+
 static void list_read(void) {
     s32 n = mpu_mg_count();
     s32 i;
 
+    if (list_items) { // a page for MP2's items and one for MP3's, one line of all of them each
+        for (i = 0; i < GAMES * KINDS; i++) {
+            kind_counts[0][i] = 0;
+        }
+        here_games = 0;
+        n = mpu_item_count();
+        for (i = 0; i < n; i++) {
+            s32 info = mpu_item_info(i);
+            s32 game;
+
+            for (game = 2; game <= 3; game++) {
+                if ((info >> (game - 2) & 1) && kind_counts[game - 1][0] < MG_PER_KIND) {
+                    kind_ids[game - 1][0][kind_counts[game - 1][0]++] = i;
+                    here_games |= 1 << (game - 1);
+                }
+            }
+        }
+        return;
+    }
     for (i = 0; i < GAMES * KINDS; i++) {
         kind_counts[0][i] = 0;
     }
@@ -130,7 +157,7 @@ static s32 minigame_at(s32 game, s32 kind, s32 i, s32* id, s32* name, s32* easy)
 
 static s32 list_has(s32 game, s32 id) {
     (void)game;
-    return mpu_mg_on(id);
+    return list_items ? mpu_item_on(id) : mpu_mg_on(id);
 }
 
 static void choices_read(void) {
@@ -144,6 +171,9 @@ static void choices_read(void) {
 
 // Normal Play's choice into Board Changes: the list (Custom), or the games' buttons (those games), where it was Custom.
 static void choices_keep(void) {
+    if (list_items) { // (the items' list sets the Item Pool itself)
+        return;
+    }
     if (choices.normal) {
         mpu_mg_set_wheel(WHEEL_CUSTOM);
         choices.games = mpu_mg_games() & games_here(); // the buttons as the list has the games: it is what is played
@@ -564,14 +594,18 @@ static void rows_make(void) {
     s32 easy;
 
     row_count = 0;
-    row_add(ALL_KINDS, -1, (s32)(u32) "\x0B\x05\x0F" "All Mini\x3DGames\x16\x19", FALSE);
+    row_add(ALL_KINDS, -1, list_items ? (s32)(u32) "\x0B\x05\x0F" "All Items\x16\x19" : (s32)(u32) "\x0B\x05\x0F" "All Mini\x3DGames\x16\x19", FALSE);
     for (kind = 0; kind < KINDS; kind++) {
         for (i = 0; minigame_at(page_game, kind, i, &id, &name, &easy); i++) {
-            if (i == 0) {
+            if (i == 0 && !list_items) {
                 row_add(kind, -1, (s32)(u32)kind_lines[kind], FALSE);
             }
             if (row_count < ROWS_MAX) {
-                mpu_mg_name(id, row_names[row_count], NAME_SIZE);
+                if (list_items) {
+                    mpu_item_name(id, row_names[row_count], NAME_SIZE);
+                } else {
+                    mpu_mg_name(id, row_names[row_count], NAME_SIZE);
+                }
                 name = (s32)(u32)row_names[row_count];
             }
             row_add(kind, id, name, easy);
@@ -621,7 +655,11 @@ static s32 row_press(const Row* row) {
     for (i = 0; i < row_count; i++) {
         if (rows[i].id >= 0 && (row->id >= 0 ? rows[i].id == row->id
                                              : row->kind == ALL_KINDS || rows[i].kind == row->kind)) {
-            mpu_mg_set(rows[i].id, on);
+            if (list_items) {
+                mpu_item_set(rows[i].id, on);
+            } else {
+                mpu_mg_set(rows[i].id, on);
+            }
         }
     }
     choices.normal = mpu_mg_wheel() == WHEEL_CUSTOM;
@@ -710,7 +748,7 @@ static void rows_marks(s32 top, s32 at) {
         }
     }
     for (j = 0; j < 4; j++) {
-        menu_show(AT_NORMAL + j, j == (choices.normal ? 1 : 0) + (at == ON_NORMAL ? 2 : 0));
+        menu_show(AT_NORMAL + j, !list_items && j == (choices.normal ? 1 : 0) + (at == ON_NORMAL ? 2 : 0));
     }
     if (menu_anims[AT_BAR] != -1) {
         if (at != ON_NORMAL) {
@@ -880,12 +918,13 @@ static void menu_run(void) {
         menu_marks_hide();
         box_move(menu_group, &menu_anims[AT_BOX], 0, BOX_FRAMES);
         menu_title = text_make(PAGE_X, TITLE_Y, TITLE_W, 0x14, 1.0f, LIST_TEXT_PRIORITY);
-        text_set(menu_title, (s32)(u32) "\x0B\x05\x0F" "Enable\x5F" "Disable Mini\x3DGames\x16\x19");
+        text_set(menu_title, list_items ? (s32)(u32) "\x0B\x05\x0F" "Enable\x5F" "Disable Items\x16\x19"
+                                        : (s32)(u32) "\x0B\x05\x0F" "Enable\x5F" "Disable Mini\x3DGames\x16\x19");
         menu_normal = text_make(NORMAL_TEXT_X, NORMAL_TEXT_Y, NORMAL_TEXT_W, 0x14, 0.6f, LIST_TEXT_PRIORITY);
         if (menu_normal != -1) {
             func_8005BA90_main(menu_normal, NORMAL_TEXT_X, NORMAL_TEXT_Y); // a new window is kept left of 296
         }
-        text_set(menu_normal, (s32)(u32) "\x0B" "Apply to Normal Play");
+        text_set(menu_normal, list_items ? (s32)(u32) "\x0B" : (s32)(u32) "\x0B" "Apply to Normal Play");
         for (i = 0; i < ROWS; i++) {
             menu_names[i] = text_make(TEXT_LEFT + TEXT_W / 2, row_y(i), TEXT_W, 0x14, 1.0f, LIST_TEXT_PRIORITY);
         }
@@ -966,6 +1005,9 @@ static void menu_run(void) {
             to = at + step;
             if (to < ON_NORMAL || to >= row_count) { // around the ends, but not while held
                 to = frames > REPEAT_AFTER ? at : to < ON_NORMAL ? row_count - 1 : ON_NORMAL;
+            }
+            if (list_items && to == ON_NORMAL) { // (no switch at the top: the items' list has no Normal Play)
+                to = frames > REPEAT_AFTER ? at : step < 0 ? row_count - 1 : 0;
             }
         }
         if (to != at) {
@@ -1182,6 +1224,14 @@ static s32 option_star(UnkStarLift* arg0, s32 file, s32* texts) {
     func_8001ACDC_main(star);
     func_8001ACDC_main(icon);
     return 0;
+}
+
+// The Item Pool's Custom list, from Board Changes' Items tab (mpu_option_page.c): the minigames' list, of items.
+void mpu_items_list_run(void) {
+    list_items = TRUE;
+    list_read();
+    menu_run();
+    list_items = FALSE;
 }
 
 RECOMP_PATCH s16 func_80113E88_msetup(UnkStarLift* arg0) {

@@ -162,6 +162,12 @@ extern "C" void mpu_page_step(uint8_t* rdram, recomp_context* ctx) {
     ctx->r2 = value.load();
 }
 
+// mpu_page_has_list(s32 id): 1 where A on the row opens a list (the Item Pool's Custom items, Fase 3), else 0.
+extern "C" void mpu_page_has_list(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    ctx->r2 = (int32_t)ctx->r4 == (int32_t)mpu_opts::POOL ? 1 : 0;
+}
+
 // mpu_page_toggle(s32 id): whether the row is turned on or off alone (its choices "Off" and "On", shown as Trinity's ON
 // and OFF switch, D7): 1 on, 0 off; -1 for a row of other choices (shown as its choice's text between arrows).
 extern "C" void mpu_page_toggle(uint8_t* rdram, recomp_context* ctx) {

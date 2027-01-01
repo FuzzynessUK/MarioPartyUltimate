@@ -30,6 +30,8 @@ s32 mpu_page_rows(s32 group, s32* out, s32 most);
 s32 mpu_page_text(s32 id, s32 what, char* out, s32 size);
 s32 mpu_page_step(s32 id, s32 step);
 s32 mpu_page_toggle(s32 id); // 1 on, 0 off, -1 not a row turned on or off alone
+s32 mpu_page_has_list(s32 id); // 1: A opens a list (the Item Pool's Custom items)
+void mpu_items_list_run(void);      // mpu_minigame_toggles.c: that list
 #define TEXT_NAME 0
 #define TEXT_VALUE 1
 #define TEXT_DOES 2
@@ -427,6 +429,35 @@ static void texts_close(void) {
     text_close(does_text);
 }
 
+// A row's list (the Item Pool's Custom items) over the page: the page goes back into Tumble's caption, the list grows
+// out of it as it does from the Mini-Game option's star, and the page comes back as it was when the list is left.
+static void list_from_page(void) {
+    s32 i;
+
+    marks_show(FALSE);
+    texts_close();
+    box_move(page_group, page_anims, BOX_FRAMES, 0);
+    for (i = 0; i < BOX_PIECES; i++) {
+        if (page_anims[i] != -1) {
+            sprite_show(page_group, i, FALSE);
+        }
+    }
+    pictures_behind(FALSE);
+    caption_show(TRUE);
+    mpu_items_list_run();
+    caption_show(FALSE);
+    pictures_behind(TRUE);
+    for (i = 0; i < BOX_PIECES; i++) {
+        if (page_anims[i] != -1) {
+            sprite_show(page_group, i, TRUE);
+        }
+    }
+    box_move(page_group, page_anims, 0, BOX_FRAMES);
+    texts_make();
+    marks_show(TRUE);
+    tab_open(tab);
+}
+
 // The page until it is left: 0 on OK or Start, -1 on B. Not opened (0) for MP3's own setup, or with no tab.
 static s32 page_run(void) {
     s32 answer = 0;
@@ -476,6 +507,13 @@ static s32 page_run(void) {
         frames = held & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT) ? frames + 1 : 0;
         if (frames > REPEAT_AFTER && (frames - REPEAT_AFTER) % REPEAT_EVERY == 0) {
             pad |= held & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT);
+        }
+        if ((pad & PAD_A) && row != ROW_OK && mpu_page_has_list(row_ids[top + row])) { // its list (Fase 3: the items')
+            HuAudFXPlay(SOUND_PRESS);
+            list_from_page();
+            rows_show(row);
+            func_8010D684_msetup(D_8011A948_msetup, &held);
+            continue;
         }
         if ((pad & (PAD_A | PAD_LEFT | PAD_RIGHT)) && row != ROW_OK) { // the row's choice, the one before or after
             HuAudFXPlay(SOUND_MOVE);
