@@ -1,0 +1,9 @@
+flowchart TD
+  subgraph A["Caminho A (sugerido): um só início"]
+    A1["msetup do MP3 termina"] --> A2["mpu_setup_commit():<br/>personagens, COM, níveis, tabuleiro,<br/>turnos, Bonus, Game Options → store"]
+    A2 --> A3["start_party() lê o store<br/>(mpu_ui_party, como hoje)"]
+  end
+  subgraph B["Caminho B: o MP3 começa a partida"]
+    B1["msetup do MP3 termina"] --> B2["o MP3 chama o tabuleiro sozinho"]
+    B2 --> B3["patch copia os extras do Ultimate<br/>(roleta, casas, itens...) num segundo lugar"]
+  end

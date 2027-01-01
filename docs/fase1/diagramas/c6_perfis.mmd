@@ -1,0 +1,7 @@
+flowchart LR
+  ENV["variáveis MPU_*<br/>do script de teste"] --> TP["TestProfiles<br/>uma tabela: variável, opção, regra"]
+  TP --> S["OptionStore"]
+  TP --> W["word_override<br/>MPU_LAB_SPEEDS, ITEMS_OUT, SPACES"]
+  S --> C["Codec"]
+  W --> C
+  C --> P["v[61] da partida de teste"]

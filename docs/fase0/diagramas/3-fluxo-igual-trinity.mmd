@@ -1,0 +1,19 @@
+sequenceDiagram
+  actor J as Jogador
+  participant T as Título do Ultimate
+  participant M as Configuração da partida do MP3
+  participant P as Páginas novas (estilo Trinity)
+  participant S as Lugar único das opções
+  participant G as A partida
+  J->>T: aperta "Party"
+  T->>M: abre o Party Mode do MP3
+  J->>M: escolhe personagens e COM (tela do MP3)
+  J->>M: escolhe o tabuleiro (seleção do Trinity, 20 tabuleiros)
+  J->>M: escolhe turnos e Bonus (telas do MP3)
+  M->>P: depois do Bonus, abre as abas novas
+  J->>P: L/R troca de aba, A ou ◀▶ muda o valor
+  P->>S: guarda cada escolha
+  J->>P: OK
+  P->>M: "Are these settings OK?"
+  M->>S: tira uma cópia congelada das regras
+  S->>G: a partida lê só a cópia

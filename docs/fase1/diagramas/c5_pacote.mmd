@@ -1,0 +1,13 @@
+sequenceDiagram
+  participant UI as mpu_online_party
+  participant C as Codec
+  participant S as OptionStore
+  participant J as Patches do jogo
+  participant V as Convidado no online
+  UI->>C: pack_word(16/17/59/60, contexto)
+  C->>S: lê as opções de cada campo
+  C-->>UI: palavra montada pela tabela
+  UI->>J: v[61]
+  UI->>V: v[61] (as palavras do anfitrião)
+  V->>C: unpack(looked, opção)
+  C-->>V: valor do anfitrião, para a tela mostrar

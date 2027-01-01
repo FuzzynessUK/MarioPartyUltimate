@@ -459,8 +459,14 @@ static void widen(u8* data, s32 file) {
 // The model of data file `file`, widened as it loads for a picture wider than 4:3: the shape the game plays by
 // (mp_play_aspect_ratio), as the model's vertices are game memory, the same on every copy in a match.
 void* mpu_vm_own_data(u32 id); // ultimate_vm.c: a file made for Waluigi or Daisy in MP1's and MP2's scenes, else NULL
+// src/game/mpu_logos.cpp's (from Mario Party Trinity): the setup screens' backdrop in a game's colour (1 MP1, 2 MP2, 3
+// MP3), told of the backdrop's model file (form) before it is made, its palettes read (Fase 2, D6).
+void mpu_menu_colour(s32 game, void* form);
+#define MENU_BACKDROP 0x140004 // the party setup's backdrop (Trinity's mp3-patches/boards.c)
+
 static u16 backdrops_model(s32 file, s32 flags) {
     void* data = mpu_vm_own_data(file);
+    u16 model;
 
     if (data != NULL) {
         return Hu3DModelCreate(data, flags);
@@ -469,7 +475,13 @@ static u16 backdrops_model(s32 file, s32 flags) {
     if (mp_play_aspect_ratio() > 4.0f / 3.0f + 0.01f) {
         widen(data, file);
     }
-    return Hu3DModelCreate(data, flags);
+    if (file != MENU_BACKDROP) {
+        return Hu3DModelCreate(data, flags);
+    }
+    mpu_menu_colour(0, data); // its palettes read before the loader makes them its own
+    model = Hu3DModelCreate(data, flags);
+    mpu_menu_colour(3, NULL); // MP3's own colours until a page says otherwise
+    return model;
 }
 
 RECOMP_PATCH u16 func_8000B0A0_main(s32 arg0, s32 arg1) {

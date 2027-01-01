@@ -134,7 +134,7 @@ namespace online {
         v[0] = all_boards()[party_board_index.load()].choice;
         v[1] = party_turns.load();
         for (int i = 0; i < 12; i++) v[2 + i] = party_players[i].load();
-        v[15] = party_duels.load(); v[16] = wheel_word(); v[17] = mushrooms_word(); v[18] = party_onep.load();
+        v[15] = mpu_opts::pack_word(mpu_opts::Word::Duels, {}); v[16] = wheel_word(); v[17] = mushrooms_word(); v[18] = mpu_opts::pack_word(mpu_opts::Word::OneP, {});
         for (int i = 0; i < 4; i++) v[19 + i] = stars_given(i);
         for (int i = 0; i < 5; i++) v[23 + i] = game_opts[i].load();
         for (int i = 0; i < 4; i++) v[28 + i] = worn(party_players[i].load(), party_costumes[i].load());

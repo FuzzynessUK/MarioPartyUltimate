@@ -1,0 +1,17 @@
+flowchart TD
+  BOOT([Boot]) --> T0["0 · Título (RmlUi)"]
+  T0 --> P1["1 · Partida<br/>tabuleiro, turnos, jogadores, handicap"]
+  P1 --> P4["4 · Tabuleiros"]
+  P1 --> P15["15 · Board Changes<br/>6 abas"]
+  P15 --> P16["16 · Custom Minigames"]
+  P15 --> P17["17 · Custom Items"]
+  P1 --> P6["6 · Game Options<br/>velocidades, salvar"]
+  T0 --> P11["11 · Modos: Free Play / Torneio"] --> P12["12 · Pool do torneio"]
+  T0 --> P7["7 · Carregar partida"]
+  T0 --> P8["8 · Sala online"]
+  T0 --> P20["20 · Desafios"]
+  T0 --> P5["5 · Música / 14 · ROMs"]
+  T0 --> P2["2 · Debug"]
+  T0 -- "3002" --> MP3M["Menus do próprio MP3"]
+  P1 -- "Start! → 4000" --> GO["MP3 inicia a partida<br/>lendo v[61]"]
+  P8 --> GO

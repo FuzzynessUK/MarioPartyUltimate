@@ -54,10 +54,16 @@ RECOMP_PATCH void func_8005BBC0_main(s16 winId, f32 sx, f32 sy) {
     window_text_scaled(winId, group, sy);
 }
 
+s32 mpu_setup_text_is_small(s16 group); // patches/mpu_setup_box.c
+
 RECOMP_PATCH void HuSprAttrReset(s16 group, s16 member, s32 attr) {
     HuSprite* sprite_ptr = HuSprGrpData[group]->members[member];
 
-    attr = window_text_showing(group, member, attr);
+    // A text the party setup's pages draw smaller than its window (mpu_setup_box.c's text_scale) would never show under
+    // the rule, which waits for a window's full height: it is shown as the game shows it.
+    if (!(member == 1 && mpu_setup_text_is_small(group))) {
+        attr = window_text_showing(group, member, attr);
+    }
 
     if ((sprite_ptr->unk_5C & 0x8000) && (attr & 0x8000)) {
         D_800A1EA0_main = 1;

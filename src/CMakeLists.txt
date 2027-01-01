@@ -327,6 +327,13 @@ target_sources(MarioParty3Recompiled PRIVATE
     ${CMAKE_SOURCE_DIR}/src/game/ultimate_update.cpp
     ${CMAKE_SOURCE_DIR}/src/game/ultimate_times.cpp
     ${CMAKE_SOURCE_DIR}/src/game/ultimate_ui.cpp
+    ${CMAKE_SOURCE_DIR}/src/game/mpu_options.cpp
+    ${CMAKE_SOURCE_DIR}/src/game/mpu_option_file.cpp
+    ${CMAKE_SOURCE_DIR}/src/game/mpu_test_profiles.cpp
+    ${CMAKE_SOURCE_DIR}/src/game/mpu_option_catalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/game/mpu_option_pages.cpp
+    ${CMAKE_SOURCE_DIR}/src/game/mpu_pictures.cpp
+    ${CMAKE_SOURCE_DIR}/src/game/mpu_logos.cpp
     ${CMAKE_SOURCE_DIR}/src/game/ultimate_online.cpp
     ${CMAKE_SOURCE_DIR}/src/game/mpu_whose.cpp
     ${CMAKE_SOURCE_DIR}/src/game/ultimate_gamecube.cpp

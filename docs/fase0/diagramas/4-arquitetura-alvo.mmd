@@ -1,0 +1,14 @@
+flowchart TB
+  DEF["mpu_options.def<br/>ESQUEMA (C puro, X-macro)<br/>id · grupo · onde · online · padrão<br/>escolhas · texto · depende de"]
+  DEF --> STORE["OptionStore (C++)<br/>valores atuais"]
+  DEF --> PERS["Persistência<br/>arquivo por nome + leitor v1"]
+  DEF --> MOUSE["Menu com mouse (RmlUi)<br/>só ONDE=MOUSE"]
+  DEF --> INGAME["Páginas in-game (kit Trinity)<br/>só ONDE=JOGO, por grupo"]
+  STORE <--> MOUSE
+  STORE <--> INGAME
+  STORE <--> PERS
+  STORE --> SNAP["PartyRules<br/>cópia congelada no início da partida"]
+  SNAP --> WIRE["Transporte<br/>gera as 61 palavras (compatível)<br/>depois: formato versionado"]
+  SNAP --> BRIDGE["Ponte nativa<br/>mpu_option_get(id)"]
+  BRIDGE --> PATCH["Patches do jogo"]
+  WIRE --> NET["Online / partidas salvas"]

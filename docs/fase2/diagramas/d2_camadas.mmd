@@ -1,0 +1,25 @@
+flowchart LR
+  subgraph MIPS["Patches do jogo (C → MIPS, rodam na thread do MP3)"]
+    SB["mpu_setup_box.c<br/>caixa, textos, sprites"]
+    SEL["mpu_selector.c<br/>◀ valor ▶"]
+    OP["mpu_option_page.c<br/>página genérica por grupo"]
+    BS["mpu_board_select.c<br/>20 tabuleiros"]
+    FL["mpu_setup_flow.c<br/>Bonus → página → ponte"]
+  end
+  subgraph NAT["Nativo (C++, syms.ld 0x8F000…)"]
+    CAT["mpu_option_catalog<br/>nomes, escolhas, textos"]
+    ST["OptionStore<br/>(Fase 1)"]
+    PIC["mpu_pictures<br/>gerador de imagens (do Trinity)"]
+    BRD["all_boards() e imagens<br/>dos tabuleiros"]
+    UI["ultimate_ui.cpp<br/>menu com mouse"]
+  end
+  OP --> SEL --> SB
+  FL --> OP
+  BS --> SB
+  OP -->|"mpu_page_*"| CAT
+  OP -->|"mpu_opt_get/set"| ST
+  SB -->|"mpu_picture"| PIC
+  BS -->|"mpu_board_*"| BRD
+  FL -->|"mpu_setup_commit"| ST
+  UI --> CAT
+  UI --> ST

@@ -1,0 +1,21 @@
+sequenceDiagram
+  participant G as Jogo (início)
+  participant UI as menu_read
+  participant F as OptionFile
+  participant M as Migrations
+  participant S as OptionStore
+  G->>UI: primeira música do menu
+  UI->>UI: abre ultimate_menu.txt
+  loop cada linha "chave v1 v2 ..."
+    UI->>F: read_line(chave, valores)
+    alt linha de opção com formato antigo
+      F->>M: extras (4, 7 ou 8 valores), handicap (4), options com onep = 0
+      M->>S: grava o que o formato antigo significa
+    else linha de opção normal
+      F->>F: todos os valores dentro da faixa?
+      F->>S: grava cada valor na sua opção
+    else não é opção (música, torneio...)
+      F-->>UI: false, o fluxo antigo trata
+    end
+  end
+  Note over UI,S: menu_keep: quando algo muda, menu_text() chama write_line na mesma ordem de sempre

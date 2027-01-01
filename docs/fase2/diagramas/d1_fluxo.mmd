@@ -1,0 +1,11 @@
+flowchart TD
+  T["Título do Ultimate (RmlUi, mouse)"] -->|"Party (D1)"| C["MP3: escolha de personagens<br/>(msetup 0x78, do próprio MP3)"]
+  C --> B["Seleção de tabuleiro com 20 tabuleiros<br/>(mpu_board_select.c, vindo do Trinity)<br/>L/R troca MP1 · MP2 · MP3"]
+  B --> R["MP3: turnos → Mini-Game → Bonus"]
+  R --> P["Página de opções genérica<br/>(mpu_option_page.c)<br/>aba Spaces na Fase 2"]
+  P -->|"B"| R
+  P -->|"OK / Start"| K["MP3: 'Are these settings OK?'"]
+  K -->|"Sim"| S["Ponte: grava no OptionStore<br/>e sai do msetup"]
+  S --> SP["start_party() do Ultimate<br/>(o mesmo de hoje)"]
+  SP --> G["Partida no tabuleiro"]
+  T -->|"Board Changes, roupas,<br/>handicap... (até a Fase 3)"| M["Menu com mouse<br/>lê e grava o mesmo store"]

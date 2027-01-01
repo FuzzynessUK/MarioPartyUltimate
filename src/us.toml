@@ -2683,3 +2683,17 @@ text = "ctx->r5 = MEM_BU(0, (gpr)(int32_t)0x800CD067) & 3;"
 func = "func_80109420_dizzy_dinghies"
 before_vram = 0x80109504
 text = "ctx->r4 = ADD32(ctx->r4, (MEM_BU(0, (gpr)(int32_t)0x800CD067) & 3) * 0x38);"
+
+# The outfits on MP3's character select in Party (in game)'s setup (patches/mpu_skins.c, Fase 2f, docs/fase2), after
+# Mario Party Trinity's: each cursor's pressed buttons (s4, its work in s2) go to skins_buttons first, with how many have
+# picked (s5) and the picks' array (s7), and the buttons it gives are what the game goes on with; the labels go as the
+# screen does (func_80111650_msetup, where Trinity's squares_hide is hooked).
+[[patches.hook]]
+func = "func_80110954_msetup"
+before_vram = 0x80110F98
+text = "{ int mpu_skins_on(void); void skins_buttons(uint8_t*, recomp_context*); if (mpu_skins_on()) { recomp_context skins_ctx = *ctx; skins_ctx.r4 = ctx->r18; skins_ctx.r5 = ctx->r20; skins_ctx.r6 = (gpr)(int32_t)(int16_t)ctx->r21; skins_ctx.r7 = ctx->r23; skins_buttons(rdram, &skins_ctx); ctx->r20 = skins_ctx.r2; } }"
+
+[[patches.hook]]
+func = "func_80111650_msetup"
+before_vram = 0x80112630
+text = "{ int mpu_skins_on(void); void skins_close(uint8_t*, recomp_context*); if (mpu_skins_on()) { recomp_context c = *ctx; skins_close(rdram, &c); } }"

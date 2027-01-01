@@ -11,6 +11,10 @@
 #include "ultimate_online.h"
 #include "ultimate_update.h"
 #include "ultimate_times.h"
+#include "mpu_options.h"   // the options, kept in one place (docs/fase0, Fase 1)
+#include "mpu_option_file.h" // their lines of ultimate_menu.txt
+#include "mpu_test_profiles.h" // the tests' parties (MPU_LAB_*)
+#include "mpu_option_catalog.h" // the options' names and choices (Board Changes, and MP3's pages)
 #include <random>
 #include <algorithm>
 #include <array>
@@ -22,6 +26,7 @@
 #include <sstream>
 #include "recompui/config.h"
 #include <chrono>
+#include <thread>
 #include <mutex>
 #include <cstdio>
 #include <string>
@@ -70,6 +75,7 @@ int mpu_lab_ui_pick();         // ultimate_roms.cpp: --ultimate-lab-ui-pick
 std::vector<char> mpu_face_picture(int chr); // ultimate_roms.cpp
 std::vector<char> mpu_count_picture(int coin, int& w, int& h);
 std::vector<char> mpu_board_logo(int choice, int& w, int& h); // ultimate_roms.cpp
+static void skins_reset(); // the outfits of MP3's character select in Party (in game) (Fase 2f), below
 std::vector<char> mpu_enlarged(const std::vector<char>& pic, int w, int h, int K);
 std::vector<char> mpu_portrait_picture(int chr, int& w, int& h);
 std::string mpu_rom_path(int game);
@@ -161,6 +167,11 @@ namespace {
     // The MP3 board the party mode will play (0..5), -1 none (MP3's own setup chooses; or an MP1/MP2 board, which
     // plays on Chilly Waters', 0).
     std::atomic<int> mp3_board{ -1 };
+    // Fase 2c (docs/fase2): a party set up in Mario Party 3's own setup, from the title's Party (in game). setup_in_game
+    // from the button until that setup ends (mpu_setup_end) or is left (the title again); setup_done once its choices
+    // are in the options' store, until the title starts the party with them as its Start would (mpu_ui_poll's 3005).
+    std::atomic<int> setup_in_game{ 0 }, setup_done{ 0 };
+    std::atomic<int> setup_board{ 0 }; // the board picked on its board select's MP1 or MP2 page (1..14), 0 one of MP3's (Fase 2e)
     ContextId board_ctx = ContextId::null();
     ContextId mg_ctx = ContextId::null(); // the minigame select's (below)
     std::chrono::steady_clock::time_point opened_at;
@@ -1003,14 +1014,14 @@ namespace {
     Element* party_card[4] = {};
     Button* party_cpu[4] = {};
     Button* party_costume_buttons[4] = {};
-    std::atomic<int> party_costumes[4] = { {0}, {0}, {0}, {0} };
+    std::span<std::atomic<int>, 4> party_costumes = mpu_opts::row<4>(mpu_opts::COSTUME_1);
     Button* party_level[4] = {};
     Button* party_turns_button = nullptr;
     std::atomic<int> party_board_index{ 0 };      // into all_boards()
-    std::atomic<int> party_turns{ 20 };
+    std::atomic<int>& party_turns = mpu_opts::ref(mpu_opts::TURNS);
     Button* party_changes_button = nullptr;       // Board Changes: all that Ultimate changes on the boards
-    std::atomic<int> party_wheel{ 0 };            // whose minigames the wheel has: 0 every game's, 1..3, 4 the Custom list's
-    std::atomic<int> game_opts[5] = { 0, 1, 0, 0, 0 }; // Default Game Options, in MP3's numbers: the minigame screen (0 shown), COM minigames (0 on), movement and messages (0 fast, 1 normal, 2 slow), saving (0 every turn, 2 off)
+    std::atomic<int>& party_wheel = mpu_opts::ref(mpu_opts::WHEEL); // whose minigames the wheel has: 0 every game's, 1..3, 4 the Custom list's
+    std::span<std::atomic<int>, 5> game_opts = mpu_opts::row<5>(mpu_opts::GAME_MG_SCREEN); // Default Game Options, in MP3's numbers: the minigame screen (0 shown), COM minigames (0 on), movement and messages (0 fast, 1 normal, 2 slow), saving (0 every turn, 2 off)
     Button* game_opt_buttons[5] = {};
     Element* options_page = nullptr;
     Element* modes_page = nullptr; // Minigames: Free Play or a tournament
@@ -1023,60 +1034,60 @@ namespace {
     Element* load_page = nullptr;
     Element* load_list = nullptr;
     Button* load_back = nullptr;
-    std::atomic<int> walk_fastest{ 0 };           // Movement Speed's last step, past the game's own Fast
-    std::atomic<int> map_speed{ 0 };              // the map view's: 0 the game's, 1 half as fast again, 2 twice
-    std::atomic<int> bonus_helper{ 0 };           // the Bonus Star helper by the boards' panels (in a match the host's word)
+    std::atomic<int>& walk_fastest = mpu_opts::ref(mpu_opts::WALK_FASTEST); // Movement Speed's last step, past the game's own Fast
+    std::atomic<int>& map_speed = mpu_opts::ref(mpu_opts::MAP_SPEED); // the map view's: 0 the game's, 1 half as fast again, 2 twice
+    std::atomic<int>& bonus_helper = mpu_opts::ref(mpu_opts::BONUS_HELPER); // the Bonus Star helper by the boards' panels (in a match the host's word)
     int speeds_word() {
-        static const char* const test = std::getenv("MPU_LAB_SPEEDS"); // tests: the word itself (1 Fastest walking + 2 or 4 the map's)
-        return test != nullptr ? std::atoi(test) : walk_fastest.load() | map_speed.load() << 1 | bonus_helper.load() << 3;
+        static const std::optional<int32_t> test = mpu_test::word_override(mpu_test::Override::Speeds); // tests: the word itself (1 Fastest walking + 2 or 4 the map's)
+        return test ? *test : mpu_opts::pack_word(mpu_opts::Word::Speeds, {});
     }
-    std::atomic<int> party_bonus_off{ 0 };        // Bonus Stars: Off
-    std::atomic<int> party_guys{ 1 }, party_guys2{ 1 }; // Game Guy spaces added to MP1's boards, and to MP2's: 0 to 2 (0 is 3 in the word, where 0 is a party from before)
-    std::atomic<int> party_bowsers{ 0 };          // Bowser spaces added to MP1's boards: 0 to 2
-    std::atomic<int> party_bowser_kind{ 0 };      // whose Bowser spaces, on every board: 0 both, 1 MP2's, 2 MP3's
-    std::atomic<int> party_battles{ 2 };          // battle spaces added to MP1's boards: 0 to 2
-    std::atomic<int> party_new_mushrooms{ 0 }, party_new_minis{ 0 };   // MP1's mushroom and Mini-Game spaces added to MP2's boards: 0 to 2
-    std::atomic<int> party_new_mushrooms3{ 0 }, party_new_minis3{ 0 }; // and to MP3's
+    std::atomic<int>& party_bonus_off = mpu_opts::ref(mpu_opts::BONUS_OFF); // Bonus Stars: Off
+    std::atomic<int>& party_guys = mpu_opts::ref(mpu_opts::GUYS); std::atomic<int>& party_guys2 = mpu_opts::ref(mpu_opts::GUYS2); // Game Guy spaces added to MP1's boards, and to MP2's: 0 to 2 (0 is 3 in the word, where 0 is a party from before)
+    std::atomic<int>& party_bowsers = mpu_opts::ref(mpu_opts::BOWSERS); // Bowser spaces added to MP1's boards: 0 to 2
+    std::atomic<int>& party_bowser_kind = mpu_opts::ref(mpu_opts::BOWSER_KIND); // whose Bowser spaces, on every board: 0 both, 1 MP2's, 2 MP3's
+    std::atomic<int>& party_battles = mpu_opts::ref(mpu_opts::BATTLES); // battle spaces added to MP1's boards: 0 to 2
+    std::atomic<int>& party_new_mushrooms = mpu_opts::ref(mpu_opts::NEW_MUSHROOMS); std::atomic<int>& party_new_minis = mpu_opts::ref(mpu_opts::NEW_MINIS); // MP1's mushroom and Mini-Game spaces added to MP2's boards: 0 to 2
+    std::atomic<int>& party_new_mushrooms3 = mpu_opts::ref(mpu_opts::NEW_MUSHROOMS3); std::atomic<int>& party_new_minis3 = mpu_opts::ref(mpu_opts::NEW_MINIS3); // and to MP3's
     int game_picked();                            // the game of the board that is picked: 0 to 2
-    std::atomic<int> party_item_onep{ 0 };        // MP1's 1-player minigames on the item spaces' wheels too, on every board
-    std::atomic<int> party_mazes{ 0 };            // MP1's Bumper Ball Mazes among its 1-player minigames on the wheels (a Custom list has its own word on them)
-    std::atomic<int> party_shops{ 1 };            // item shops added to MP1's boards: 0 or 1
-    std::atomic<int> party_items{ 0 };            // item spaces added to MP1's boards: 0 to 2
-    std::atomic<int> party_boo{ 0 };              // whose Boo is on every board: 0 MP2's and MP3's, 1 MP1's
-    std::atomic<int> party_hidden{ 0 };           // whose hidden blocks: 0 MP3's, 1 MP1's, 2 both, 3 none
-    std::atomic<int> party_banks{ 0 };            // bank spaces added to MP1's boards (2 at most)
-    std::atomic<int> party_same{ 0 };             // players on one space duel: 0 in the last five turns, 1 always
-    std::atomic<int> party_chaos{ 0 };            // Chaos Mode: 1 every space drawn by lot, 2 anew every turn
-    std::atomic<int> party_reverse{ 0 };          // the duel boards' reverse spaces added to any board: 0 to 2
-    std::atomic<int> party_boss{ 0 };             // the battle against the Millennium Star on item and Mini-Game spaces' wheels
-    std::atomic<int> party_early_lamps{ 0 };      // the shops sell Magic Lamps early on, as MP3's do
-    int wheel_word() { return party_wheel.load() | party_hidden.load() << 8 | party_banks.load() << 10 | party_same.load() << 12 | party_chaos.load() << 13 | party_reverse.load() << 15 | party_early_lamps.load() << 17 | party_boss.load() << 18; }
-    std::atomic<int> party_dark{ 0 };             // Baby Bowser's black star space on MP3's boards, and with it the Bowser Bomb there and his Appearing Act
-    std::atomic<int> party_chance_from{ 0 };      // whose Chance Time comes, on every board: 0 any, else that game's
-    std::atomic<int> party_chances{ 0 };          // Chance Time spaces added there, the same (one at most on Yoshi's Tropical Island: patches/ultimate_boards.c)
+    std::atomic<int>& party_item_onep = mpu_opts::ref(mpu_opts::ITEM_ONEP); // MP1's 1-player minigames on the item spaces' wheels too, on every board
+    std::atomic<int>& party_mazes = mpu_opts::ref(mpu_opts::MAZES); // MP1's Bumper Ball Mazes among its 1-player minigames on the wheels (a Custom list has its own word on them)
+    std::atomic<int>& party_shops = mpu_opts::ref(mpu_opts::SHOPS); // item shops added to MP1's boards: 0 or 1
+    std::atomic<int>& party_items = mpu_opts::ref(mpu_opts::ITEMS); // item spaces added to MP1's boards: 0 to 2
+    std::atomic<int>& party_boo = mpu_opts::ref(mpu_opts::BOO); // whose Boo is on every board: 0 MP2's and MP3's, 1 MP1's
+    std::atomic<int>& party_hidden = mpu_opts::ref(mpu_opts::HIDDEN); // whose hidden blocks: 0 MP3's, 1 MP1's, 2 both, 3 none
+    std::atomic<int>& party_banks = mpu_opts::ref(mpu_opts::BANKS); // bank spaces added to MP1's boards (2 at most)
+    std::atomic<int>& party_same = mpu_opts::ref(mpu_opts::SAME); // players on one space duel: 0 in the last five turns, 1 always
+    std::atomic<int>& party_chaos = mpu_opts::ref(mpu_opts::CHAOS); // Chaos Mode: 1 every space drawn by lot, 2 anew every turn
+    std::atomic<int>& party_reverse = mpu_opts::ref(mpu_opts::REVERSE); // the duel boards' reverse spaces added to any board: 0 to 2
+    std::atomic<int>& party_boss = mpu_opts::ref(mpu_opts::BOSS); // the battle against the Millennium Star on item and Mini-Game spaces' wheels
+    std::atomic<int>& party_early_lamps = mpu_opts::ref(mpu_opts::EARLY_LAMPS); // the shops sell Magic Lamps early on, as MP3's do
+    int wheel_word() { return mpu_opts::pack_word(mpu_opts::Word::Wheel, {}); } // (its layout: mpu_options.cpp's kFields)
+    std::atomic<int>& party_dark = mpu_opts::ref(mpu_opts::DARK); // Baby Bowser's black star space on MP3's boards, and with it the Bowser Bomb there and his Appearing Act
+    std::atomic<int>& party_chance_from = mpu_opts::ref(mpu_opts::CHANCE_FROM); // whose Chance Time comes, on every board: 0 any, else that game's
+    std::atomic<int>& party_chances = mpu_opts::ref(mpu_opts::CHANCES); // Chance Time spaces added there, the same (one at most on Yoshi's Tropical Island: patches/ultimate_boards.c)
     Button* party_bonus_button = nullptr;
     int extras_word(bool drawn) { // kExtrasWord; drawn: with a new number for the places of the spaces a board gets
         const uint32_t n = !drawn ? 0 : std::getenv("MPU_LAB_SPACES") ? uint32_t(std::atoi(std::getenv("MPU_LAB_SPACES"))) : std::random_device{}();
-        const int game = game_picked(), guys = (game == 0 ? party_guys : party_guys2).load();
-        const int mushrooms = (game == 2 ? party_new_mushrooms3 : party_new_mushrooms).load(), minis = (game == 2 ? party_new_minis3 : party_new_minis).load();
-        return party_bonus_off.load() | (guys == 0 ? 3 : guys) << 1 | party_bowsers.load() << 3 | party_bowser_kind.load() << 5 | int(n & 0xFFFF) << 7 |
-            mushrooms << 23 | minis << 25 | (party_battles.load() == 1 ? 1 << 27 : 0) | party_item_onep.load() << 28 | (party_battles.load() == 0 ? 1 << 29 : 0) | (skip_rules.load() ? 1 << 30 : 0) |
-            (party_mazes.load() ? int(1u << 31) : 0);
+        mpu_opts::PackContext context;
+        context.game = game_picked();
+        context.seed = n;
+        context.skip_rules = skip_rules.load();
+        return mpu_opts::pack_word(mpu_opts::Word::Extras, context); // (its layout: mpu_options.cpp's kFields)
     }
-    std::atomic<int> party_stars[4] = {};         // the handicap: the stars each player starts with (0..9)
-    std::atomic<bool> party_stars_open{ false };  // the handicap is on: its row is shown and its stars are given
+    std::span<std::atomic<int>, 4> party_stars = mpu_opts::row<4>(mpu_opts::STARS_1); // the handicap: the stars each player starts with (0..9)
+    std::atomic<int>& party_stars_open = mpu_opts::ref(mpu_opts::HANDICAP_ON); // the handicap is on: its row is shown and its stars are given
     int stars_given(int p) { return party_stars_open.load() ? party_stars[p].load() : 0; }
     Element* party_stars_row = nullptr;
     Button* party_stars_button = nullptr;
     Label* party_stars_labels[4] = {};
     Element* party_stars_cells[4] = {};
-    std::atomic<int> party_onep{ 6 };             // MP1's 1P Mini-Game spaces, on any board: 6 MP1's 1-player minigames, 7 item spaces, 1 any minigame for everyone, 2 MP2's, 3 MP3's, 4 MP1's, 5 the Custom list's (0: as before there were 6 and 7, in saved games)
-    std::atomic<int> party_mushrooms{ 0 };        // MP1's mushroom spaces: 0 item spaces, 1 its own mushrooms, 2 shops, 3 minigame spaces, 4 a mushroom or a poison one as an item
+    std::atomic<int>& party_onep = mpu_opts::ref(mpu_opts::ONEP); // MP1's 1P Mini-Game spaces, on any board: 6 MP1's 1-player minigames, 7 item spaces, 1 any minigame for everyone, 2 MP2's, 3 MP3's, 4 MP1's, 5 the Custom list's (0: as before there were 6 and 7, in saved games)
+    std::atomic<int>& party_mushrooms = mpu_opts::ref(mpu_opts::MUSHROOMS); // MP1's mushroom spaces: 0 item spaces, 1 its own mushrooms, 2 shops, 3 minigame spaces, 4 a mushroom or a poison one as an item
     // The Item Pool: whose items a party has, 0 MP2's and MP3's, 1 MP2's, 2 MP3's, 3 the Custom list's. The word has a bit
     // for each item taken out, as patches/ultimate_items.c takes them: MP3's numbers 0 to 18, then the Bowser Bomb.
-    std::atomic<int> party_pool{ 0 };
+    std::atomic<int>& party_pool = mpu_opts::ref(mpu_opts::POOL);
     constexpr int item_count = 20;
-    std::array<std::atomic<bool>, item_count> item_off{};
+    std::span<std::atomic<bool>> item_off = mpu_opts::list(mpu_opts::ITEMS_OUT, item_count);
     struct PoolItem { int bit; bool two, three; const char* name; };
     const PoolItem kPoolItems[item_count] = {
         { 0, true, true, "Mushroom" }, { 10, true, true, "Golden Mushroom" }, { 1, true, true, "Skeleton Key" }, { 6, true, true, "Plunder Chest" },
@@ -1086,8 +1097,8 @@ namespace {
         { 15, false, true, "Koopa Kard" }, { 16, false, true, "Barter Box" }, { 17, false, true, "Lucky Charm" }, { 18, false, true, "Wacky Watch" },
     };
     int items_word() {
-        static const char* const test = std::getenv("MPU_LAB_ITEMS_OUT"); // tests: the bits themselves
-        if (test != nullptr) return int(std::strtol(test, nullptr, 0)) & 0xFFFFF;
+        static const std::optional<int32_t> test = mpu_test::word_override(mpu_test::Override::ItemsOut); // tests: the bits themselves
+        if (test) return *test;
         int out = 0;
         for (const PoolItem& i : kPoolItems) {
             const int pool = party_pool.load();
@@ -1095,10 +1106,10 @@ namespace {
         }
         return out == 0xFFFFF ? 0 : out; // (none in: every item)
     }
-    int mushrooms_word() { return (party_mushrooms.load() == 4 ? 1 | 1 << 30 : party_mushrooms.load()) | party_chance_from.load() << 2 | (party_shops.load() ? 0 : 16) | party_items.load() << 5 | items_word() << 7 | party_dark.load() << 27 | party_chances.load() << 28 | (party_boo.load() ? int(1u << 31) : 0); } // (what MP1's boards get goes with it, and the items)
-    std::atomic<int> party_duels{ 0 };            // whose duels the duel wheel has, on every board: 0 (and 1, once) all, 2 MP2's, 3 MP3's, 4 the Custom list's
+    int mushrooms_word() { mpu_opts::PackContext context; context.items_out = items_word(); return mpu_opts::pack_word(mpu_opts::Word::Mushrooms, context); } // (what MP1's boards get goes with it, and the items; its layout: mpu_options.cpp's kFields)
+    std::atomic<int>& party_duels = mpu_opts::ref(mpu_opts::DUELS); // whose duels the duel wheel has, on every board: 0 (and 1, once) all, 2 MP2's, 3 MP3's, 4 the Custom list's
     constexpr int custom_count = int(MPU_MINIGAME_COUNT_CPP);
-    std::array<std::atomic<bool>, custom_count> custom_off{}; // Board Changes' Custom list of minigames: these taken out
+    std::span<std::atomic<bool>> custom_off = mpu_opts::list(mpu_opts::CUSTOM_OUT, custom_count); // Board Changes' Custom list of minigames: these taken out
     // Driver's Ed is out of the list until a player puts it in: a long lesson for one is no roulette's prize.
     const int drivers_ed = []() {
         for (int i = 0; i < custom_count; i++) if (mpu_data::sMpuMinigames[i].game == 2 && mpu_data::sMpuMinigames[i].id == 57) { custom_off[i] = true; return i; }
@@ -1108,7 +1119,7 @@ namespace {
         for (int k = 0; k < 6; k++) v[41 + k] = 0;
         for (int i = 0; i < custom_count; i++) if (!custom_off[i]) v[41 + i / 32] |= int32_t(1u << (i % 32));
     }
-    std::atomic<int> party_players[12] = { {0}, {1}, {2}, {3}, {0}, {1}, {1}, {1}, {1}, {1}, {1}, {1} }; // chr, COM, level
+    std::span<std::atomic<int>, 12> party_players = mpu_opts::row<12>(mpu_opts::CHR_1); // chr, COM, level
     const char* kLevels[3] = { "Easy", "Normal", "Hard" };
     const int kTurns[] = { 10, 15, 20, 25, 30, 35, 40, 45, 50 };
 
@@ -1358,37 +1369,25 @@ namespace {
     void challenge_read(const std::vector<int>& v);
     void online_kept(int streamer, const std::string& name);
     std::string menu_text() {
+        using mpu_file::Line;
         std::ostringstream o;
         o << "shuffle " << shuffle::on.load() << "\nshuffleout";
         for (int id : shuffle::out) o << ' ' << id;
-        o << "\nmusic " << menu_song.load() << "\nboard " << all_boards()[party_board_index.load()].choice << "\nturns " << party_turns.load()
-          << "\noptions " << party_wheel.load() << ' ' << party_duels.load() << ' ' << party_mushrooms.load() << ' ' << party_onep.load() << "\ngame";
-        for (auto& v : game_opts) o << ' ' << v.load();
-        o << "\nspeeds " << walk_fastest.load() << ' ' << map_speed.load() << "\nbonushelper " << bonus_helper.load();
-        o << "\nextras " << party_bonus_off.load() << ' ' << party_guys.load() << ' ' << party_bowsers.load() << ' ' << party_bowser_kind.load()
-          << ' ' << party_battles.load() << ' ' << party_new_mushrooms.load() << ' ' << party_new_minis.load() << ' ' << party_item_onep.load();
-        o << "\neachgame " << party_guys2.load() << ' ' << party_new_mushrooms3.load() << ' ' << party_new_minis3.load(); // (after extras, which sets them too: a file from before)
-        o << "\nmazes " << party_mazes.load();
-        o << "\ncustomout"; // (what is taken out, by the list's numbers)
-        for (int i = 0; i < custom_count; i++) if (custom_off[i]) o << ' ' << i;
+        o << "\nmusic " << menu_song.load() << "\nboard " << all_boards()[party_board_index.load()].choice;
+        // The party's options: their lines are mpu_option_file.cpp's (which options, in what order).
+        for (Line l : { Line::TURNS, Line::OPTIONS, Line::GAME, Line::SPEEDS, Line::BONUSHELPER, Line::EXTRAS, Line::EACHGAME, Line::MAZES, Line::CUSTOMOUT }) mpu_file::write_line(o, l);
         if (drivers_ed >= 0) o << "\ndriversed " << (custom_off[drivers_ed] ? 0 : 1); // (in: it starts out)
-        o << "\nitempool " << party_pool.load() << "\nitemsout";
-        for (int i = 0; i < item_count; i++) if (item_off[i]) o << ' ' << i;
-        o << "\nmp1adds " << party_shops.load() << ' ' << party_items.load();
-        o << "\nmp1chance " << party_chances.load() << "\nchancefrom " << party_chance_from.load() << "\nblackstar " << party_dark.load() << "\nboo " << party_boo.load() << "\nhidden " << party_hidden.load() << "\nsamespace " << party_same.load() << "\nchaos " << party_chaos.load() << "\nbanks " << party_banks.load() << "\nreverse " << party_reverse.load() << "\nearlylamps " << party_early_lamps.load() << "\nmp3boss " << party_boss.load();
+        for (Line l : { Line::ITEMPOOL, Line::ITEMSOUT, Line::MP1ADDS, Line::MP1CHANCE, Line::CHANCEFROM, Line::BLACKSTAR, Line::BOO, Line::HIDDEN,
+                        Line::SAMESPACE, Line::CHAOS, Line::BANKS, Line::REVERSE, Line::EARLYLAMPS, Line::MP3BOSS }) mpu_file::write_line(o, l);
         o << "\ndebug " << debug_on.load() << "\nnewcostumes " << new_costumes.load();
-        o << "\nhandicap";
-        for (auto& v : party_stars) o << ' ' << v.load();
-        o << ' ' << party_stars_open.load();
-        o << "\nparty";
-        for (auto& v : party_players) o << ' ' << v.load();
-        for (auto& v : party_costumes) o << ' ' << v.load();
+        for (Line l : { Line::HANDICAP, Line::PARTY }) mpu_file::write_line(o, l);
         o << "\nminigames";
         for (auto& v : players) o << ' ' << v.load();
         for (auto& v : mg_costumes) o << ' ' << v.load();
         o << "\nminigamelevels";
         for (auto& v : mg_levels) o << ' ' << v.load();
-        o << "\nskiprules " << skip_rules.load() << "\nshowfps " << stats_line::on.load() << "\nshowturns " << stats_line::turns_on.load();
+        o << "\nskiprules " << skip_rules.load() << "\nshowfps " << stats_line::on.load();
+        mpu_file::write_line(o, Line::SHOWTURNS);
         o << "\nonline " << online_streamer() << ' ' << online_name() << "\n" << tour::kept() << run::kept() << challenge_kept();
         return o.str();
     }
@@ -1428,64 +1427,23 @@ namespace {
             if (key == "board" && v.size() == 1) {
                 for (size_t i = 0; i < all_boards().size(); i++) if (all_boards()[i].choice == v[0]) party_board_index = int(i);
             }
-            if (key == "turns" && v.size() == 1) for (int t : kTurns) if (t == v[0]) party_turns = t;
-            if (key == "options" && v.size() == 4 && in_range(0, 4) && in_range(1, 4) && in_range(2, 4) && in_range(3, 7)) {
-                party_wheel = v[0]; party_duels = v[1]; party_mushrooms = v[2]; party_onep = v[3] == 0 ? 6 : v[3];
-            }
-            if (key == "game" && v.size() == 5 && in_range(0, 1) && in_range(1, 1) && in_range(2, 2) && in_range(3, 2) && (v[4] == 0 || v[4] == 2)) {
-                for (int i = 0; i < 5; i++) game_opts[i] = v[i];
-            }
+            if (mpu_file::read_line(key, v)) continue; // the party's options (mpu_option_file.cpp, old files' lines too)
             if (key == "tour" || key == "tourout") tour::read(key, v);
             if (key == "speedrun") run::read(v);
             if (key == "challenge") challenge_read(v);
             if (key == "runlevel" && v.size() == 1 && in_range(0, 2)) tour::level = v[0];
-            if (key == "customout") for (int i : v) if (i >= 0 && i < custom_count) custom_off[i] = true;
             if (key == "driversed" && v.size() == 1 && drivers_ed >= 0) custom_off[drivers_ed] = v[0] == 0;
-            if (key == "earlylamps" && v.size() == 1 && in_range(0, 1)) party_early_lamps = v[0];
-            if (key == "mp3boss" && v.size() == 1 && in_range(0, 1)) party_boss = v[0];
-            if (key == "reverse" && v.size() == 1 && in_range(0, 2)) party_reverse = v[0];
-            if (key == "banks" && v.size() == 1 && in_range(0, 2)) party_banks = v[0];
-            if (key == "samespace" && v.size() == 1 && in_range(0, 1)) party_same = v[0];
-            if (key == "chaos" && v.size() == 1 && in_range(0, 2)) party_chaos = v[0];
-            if (key == "hidden" && v.size() == 1 && in_range(0, 3)) party_hidden = v[0];
-            if (key == "boo" && v.size() == 1 && in_range(0, 1)) party_boo = v[0];
-            if (key == "blackstar" && v.size() == 1 && in_range(0, 1)) party_dark = v[0];
-            if (key == "chancefrom" && v.size() == 1 && in_range(0, 3)) party_chance_from = v[0];
-            if (key == "mp1chance" && v.size() == 1 && in_range(0, 2)) party_chances = v[0];
-            if (key == "mp1adds" && v.size() == 2 && in_range(0, 1) && in_range(1, 2)) { party_shops = v[0]; party_items = v[1]; }
-            if (key == "itempool" && v.size() == 1 && in_range(0, 3)) party_pool = v[0];
-            if (key == "itemsout") for (int i : v) if (i >= 0 && i < item_count) item_off[i] = true;
-            if (key == "eachgame" && v.size() == 3 && in_range(0, 2) && in_range(1, 2) && in_range(2, 2)) { party_guys2 = v[0]; party_new_mushrooms3 = v[1]; party_new_minis3 = v[2]; }
-            if (key == "mazes" && v.size() == 1) party_mazes = v[0] != 0;
             if (key == "showfps" && v.size() == 1) stats_line::on = v[0] != 0;
-            if (key == "showturns" && v.size() == 1) stats_line::turns_on = v[0] != 0;
             if (key == "newcostumes" && v.size() == 1) new_costumes = v[0] != 0;
             if (key == "skiprules" && v.size() == 1 && !std::getenv("MPU_LAB_SKIP")) skip_rules = v[0] != 0;
             if (key == "debug" && v.size() == 1) debug_on = v[0] != 0;
             if (key == "minigamelevels" && v.size() == 4) for (int i = 0; i < 4; i++) if (in_range(i, 2)) mg_levels[i] = v[i];
-            if (key == "extras" && v.size() == 8 && in_range(7, 1)) { party_item_onep = v[7]; v.resize(7); }
-            if (key == "extras" && v.size() == 7 && in_range(4, 2) && in_range(5, 2) && in_range(6, 2)) {
-                party_battles = v[4]; party_new_mushrooms = party_new_mushrooms3 = v[5]; party_new_minis = party_new_minis3 = v[6];
-                v.resize(4);
-            }
-            if (key == "extras" && v.size() == 4 && in_range(0, 1) && in_range(1, 2) && in_range(2, 2) && in_range(3, 2)) { party_bonus_off = v[0]; party_guys = party_guys2 = v[1]; party_bowsers = v[2]; party_bowser_kind = v[3]; }
-            if (key == "bonushelper" && v.size() == 1 && in_range(0, 1)) bonus_helper = v[0];
-            if (key == "speeds" && v.size() == 2 && in_range(0, 1) && in_range(1, 2)) { walk_fastest = v[0]; map_speed = v[1]; }
-            if (key == "handicap" && (v.size() == 4 || v.size() == 5) && in_range(0, 9) && in_range(1, 9) && in_range(2, 9) && in_range(3, 9)) {
-                for (int i = 0; i < 4; i++) party_stars[i] = v[i];
-                party_stars_open = v.size() == 5 ? v[4] != 0 : v[0] + v[1] + v[2] + v[3] > 0;
-            }
-            if ((key == "party" && v.size() == 16) || (key == "minigames" && v.size() == 12)) {
-                const bool party = key == "party";
+            if (key == "minigames" && v.size() == 12) { // (the minigame page's players: 4 characters, 4 COM, 4 outfits)
                 bool ok = true;
-                for (size_t i = 0; i < v.size(); i++) ok = ok && in_range(i, i < 4 ? 7 : i < 8 ? 1 : party && i < 12 ? 2 : 5);
-                for (int i = 0; party && i < 4; i++) for (int j = 0; j < i; j++) ok = ok && (v[i] != v[j] || v[12 + i] != v[12 + j]); // (the same character, in another outfit)
+                for (size_t i = 0; i < v.size(); i++) ok = ok && in_range(i, i < 4 ? 7 : i < 8 ? 1 : 5);
                 if (!ok) continue;
-                for (size_t i = 0; i < v.size(); i++) {
-                    if (party) (i < 12 ? party_players[i] : party_costumes[i - 12]) = v[i];
-                    else (i < 8 ? players[i] : mg_costumes[i - 8]) = v[i];
-                }
-                if (!party) menu_kept = true;
+                for (size_t i = 0; i < v.size(); i++) (i < 8 ? players[i] : mg_costumes[i - 8]) = v[i];
+                menu_kept = true;
             }
         }
         if (party_players[4].load() && party_players[5].load() && party_players[6].load() && party_players[7].load()) party_players[4] = 0;
@@ -2034,18 +1992,7 @@ namespace {
     bool item_out(int bit) { return looking ? (looked_items() >> bit & 1) != 0 : item_off[bit].load(); }
     int change_value(const std::atomic<int>* p) {
         if (!looking) return p->load();
-        const int m = looked[17];
-        const uint32_t e = uint32_t(looked[kExtrasWord]);
-        const std::pair<const std::atomic<int>*, int> all[] = {
-            { &party_duels, looked[15] == 1 ? 0 : looked[15] }, { &party_wheel, looked[16] & 0xFF }, { &party_hidden, looked[16] >> 8 & 3 }, { &party_banks, looked[16] >> 10 & 3 }, { &party_same, looked[16] >> 12 & 1 }, { &party_chaos, looked[16] >> 13 & 3 }, { &party_reverse, looked[16] >> 15 & 3 }, { &party_early_lamps, looked[16] >> 17 & 1 }, { &party_boss, looked[16] >> 18 & 1 }, { &party_onep, looked[18] },
-            { &party_mushrooms, m >> 30 & 1 ? 4 : int(m & 3) }, { &party_chance_from, m >> 2 & 3 }, { &party_shops, m & 16 ? 0 : 1 }, { &party_items, m >> 5 & 3 },
-            { &party_boo, m >> 31 & 1 }, { &party_dark, m >> 27 & 1 }, { &party_chances, m >> 28 & 3 }, { &party_guys, (e >> 1 & 3) == 3 ? 0 : int(e >> 1 & 3) },
-            { &party_guys2, (e >> 1 & 3) == 3 ? 0 : int(e >> 1 & 3) }, { &party_new_mushrooms3, int(e >> 23 & 3) }, { &party_new_minis3, int(e >> 25 & 3) },
-            { &party_bowsers, int(e >> 3 & 3) }, { &party_bowser_kind, int(e >> 5 & 3) }, { &party_new_mushrooms, int(e >> 23 & 3) },
-            { &party_new_minis, int(e >> 25 & 3) }, { &party_battles, e >> 27 & 1 ? 1 : e >> 29 & 1 ? 0 : 2 },
-            { &party_item_onep, int(e >> 28 & 1) }, { &party_mazes, int(e >> 31) },
-        };
-        for (const auto& a : all) if (a.first == p) return a.second;
+        if (const auto id = mpu_opts::id_of(p)) if (const auto v = mpu_opts::unpack(looked.data(), *id)) return *v; // (the words' layout: mpu_options.cpp)
         if (p == &party_pool) { // (the word only says which items are out)
             int two = 0, three = 0;
             for (const PoolItem& i : kPoolItems) { if (!i.two) two |= 1 << i.bit; if (!i.three) three |= 1 << i.bit; }
@@ -2113,7 +2060,12 @@ namespace {
             panel->set_class("mpu-panel");
             panel->set_padding(20, Unit::Dp);
         };
-        auto line = [&](const char* name, const char* title, std::atomic<int>& value, Choices all) {
+        auto line = [&](mpu_opts::Id id) { // its name, title and choices: mpu_option_catalog.cpp
+            const mpu_catalog::Entry& e = *mpu_catalog::find(id);
+            const char* const name = e.name;
+            const char* const title = e.title;
+            std::atomic<int>& value = mpu_opts::ref(id);
+            Choices all = e.choices;
             Element* row = flex(panel, FlexDirection::Row, 14, NavigationType::Horizontal);
             row->set_align_items(AlignItems::Center);
             Label* l = title_ctx.create_element<Label>(row, name, LabelStyle::Normal);
@@ -2128,13 +2080,12 @@ namespace {
                 pick_one(c->button, title, c->all, now, [c](int v) { *c->value = v; }, change_about(c->value));
             });
         };
-        const Choices count = { { 0, "Off" }, { 1, "1" }, { 2, "2" } };
         // All of them as tall as the tallest, so nothing moves. Eight lines have room, no more: the ninth is under Back.
         tab(0);
         group();
-        line("Minigames From", "MINIGAMES", party_wheel, { { 0, "All Games" }, { 1, "Mario Party" }, { 2, "Mario Party 2" }, { 3, "Mario Party 3" }, { 4, "Custom" } });
-        line("Duels From", "DUELS", party_duels, { { 0, "All Games" }, { 2, "Mario Party 2" }, { 3, "Mario Party 3" }, { 4, "Custom" } });
-        line("Same Space Duels", "SAME SPACE DUELS", party_same, { { 0, "Last 5 Turns" }, { 1, "Always" } });
+        line(mpu_opts::WHEEL); // Minigames From
+        line(mpu_opts::DUELS); // Duels From
+        line(mpu_opts::SAME); // Same Space Duels
         const auto list = [&](const char* name, void (*open)()) {
             Element* row = flex(panel, FlexDirection::Row, 14, NavigationType::Horizontal);
             row->set_align_items(AlignItems::Center);
@@ -2146,43 +2097,43 @@ namespace {
             return b;
         };
         custom::button = list("Custom Minigames", []() { custom::from_room = false; custom::open(); });
-        line("Item Wheel Includes MP1 1-Player Minigames", "ITEM WHEEL INCLUDES MP1 1-PLAYER MINIGAMES", party_item_onep, { { 0, "Off" }, { 1, "On" } });
-        line("Include MP1 Bumper Ball Mazes", "INCLUDE MP1 BUMPER BALL MAZES", party_mazes, { { 0, "Off" }, { 1, "On" } });
-        line("Include MP3 Boss", "INCLUDE MP3 BOSS", party_boss, { { 0, "Off" }, { 1, "On" } });
-        line("MP1 Minigame Spaces", "MP1 MINIGAME SPACES", party_onep, { { 6, "MP1 1-Player" }, { 7, "Item Space" }, { 4, "Mario Party" }, { 2, "Mario Party 2" }, { 3, "Mario Party 3" }, { 1, "All Games" }, { 5, "Custom" } });
+        line(mpu_opts::ITEM_ONEP); // Item Wheel Includes MP1 1-Player Minigames
+        line(mpu_opts::MAZES); // Include MP1 Bumper Ball Mazes
+        line(mpu_opts::BOSS); // Include MP3 Boss
+        line(mpu_opts::ONEP); // MP1 Minigame Spaces
         tab(1);
         group();
-        line("Item Pool", "ITEM POOL", party_pool, { { 1, "MP2" }, { 2, "MP3" }, { 0, "MP2 + MP3" }, { 3, "Custom" } });
+        line(mpu_opts::POOL); // Item Pool
         itempool::button = list("Custom Items", itempool::open);
-        line("Early Magic Lamps", "EARLY MAGIC LAMPS", party_early_lamps, { { 0, "Off" }, { 1, "On" } });
+        line(mpu_opts::EARLY_LAMPS); // Early Magic Lamps
         tab(2);
         group();
-        line("Boo", "BOO", party_boo, { { 1, "Mario Party" }, { 0, "Mario Party 2 and 3" } });
-        line("Chaos Mode", "CHAOS MODE", party_chaos, { { 0, "Off" }, { 1, "Random Spaces" }, { 2, "New Every Turn" } });
-        line("Hidden Blocks", "HIDDEN BLOCKS", party_hidden, { { 1, "Mario Party" }, { 0, "Mario Party 3" }, { 2, "MP1 + MP3" }, { 3, "Off" } });
-        line("Add Reverse Spaces", "ADD REVERSE SPACES", party_reverse, count);
-        line("Bowser Spaces From", "BOWSER SPACES FROM", party_bowser_kind, { { 0, "MP2 + MP3" }, { 1, "Mario Party 2" }, { 2, "Mario Party 3" } });
-        line("Chance Time From", "CHANCE TIME FROM", party_chance_from, { { 0, "MP1 + MP2 + MP3" }, { 1, "Mario Party" }, { 2, "Mario Party 2" }, { 3, "Mario Party 3" } });
-        line("MP1 Mushroom Spaces", "MP1 MUSHROOM SPACES", party_mushrooms, { { 1, "Vanilla" }, { 4, "Mushroom Items" }, { 0, "Items" }, { 2, "Shops" }, { 3, "Minigames" } });
+        line(mpu_opts::BOO); // Boo
+        line(mpu_opts::CHAOS); // Chaos Mode
+        line(mpu_opts::HIDDEN); // Hidden Blocks
+        line(mpu_opts::REVERSE); // Add Reverse Spaces
+        line(mpu_opts::BOWSER_KIND); // Bowser Spaces From
+        line(mpu_opts::CHANCE_FROM); // Chance Time From
+        line(mpu_opts::MUSHROOMS); // MP1 Mushroom Spaces
         tab(3);
         group();
-        line("Add Bank Spaces", "ADD BANK SPACES", party_banks, count);
-        line("Add Battle Spaces", "ADD BATTLE SPACES", party_battles, count);
-        line("Add Bowser Spaces", "ADD BOWSER SPACES", party_bowsers, count);
-        line("Add Chance Time Spaces", "ADD CHANCE TIME SPACES", party_chances, count);
-        line("Add Game Guy Spaces", "ADD GAME GUY SPACES", party_guys, count);
-        line("Add Item Spaces", "ADD ITEM SPACES", party_items, count);
-        line("Add Shops", "ADD SHOPS", party_shops, { { 0, "Off" }, { 1, "1" } });
+        line(mpu_opts::BANKS); // Add Bank Spaces
+        line(mpu_opts::BATTLES); // Add Battle Spaces
+        line(mpu_opts::BOWSERS); // Add Bowser Spaces
+        line(mpu_opts::CHANCES); // Add Chance Time Spaces
+        line(mpu_opts::GUYS); // Add Game Guy Spaces
+        line(mpu_opts::ITEMS); // Add Item Spaces
+        line(mpu_opts::SHOPS); // Add Shops
         tab(4);
         group();
-        line("Add Game Guy Spaces", "ADD GAME GUY SPACES", party_guys2, count);
-        line("Add MP1 Mushroom Spaces", "ADD MP1 MUSHROOM SPACES", party_new_mushrooms, count);
-        line("Add MP1 Minigame Spaces", "ADD MP1 MINIGAME SPACES", party_new_minis, count);
+        line(mpu_opts::GUYS2); // Add Game Guy Spaces
+        line(mpu_opts::NEW_MUSHROOMS); // Add MP1 Mushroom Spaces
+        line(mpu_opts::NEW_MINIS); // Add MP1 Minigame Spaces
         tab(5);
         group();
-        line("Add Black Star Space", "ADD BLACK STAR SPACE", party_dark, { { 0, "Off" }, { 1, "On" } });
-        line("Add MP1 Mushroom Spaces", "ADD MP1 MUSHROOM SPACES", party_new_mushrooms3, count);
-        line("Add MP1 Minigame Spaces", "ADD MP1 MINIGAME SPACES", party_new_minis3, count);
+        line(mpu_opts::DARK); // Add Black Star Space
+        line(mpu_opts::NEW_MUSHROOMS3); // Add MP1 Mushroom Spaces
+        line(mpu_opts::NEW_MINIS3); // Add MP1 Minigame Spaces
         show_changes_of(0);
         refresh_changes();
         Button* b = title_ctx.create_element<Button>(changes_page, "Back", ButtonStyle::Tertiary);
@@ -2265,6 +2216,7 @@ namespace board { void open(); std::string foot(); std::string end_line(); exter
             int c = all_boards()[party_board_index.load()].choice;
             mp3_board = c >= 100 ? c - 100 : 0;
         }
+        if (a == 3003) { setup_in_game = 1; setup_board = 0; skins_reset(); } // Party (in game): MP3's own setup, then the party from the store
         answer = a;
         hide_context(title_ctx);
         fprintf(stderr, "[ultimate-ui] title: %d\n", a);
@@ -2348,7 +2300,7 @@ namespace board { void open(); std::string foot(); std::string end_line(); exter
             party_chooser_player = player;
             party_chooser_from = from;
             show_page(3);
-            show_chooser(title_ctx, party_chooser, player, party_players, from == 20);
+            show_chooser(title_ctx, party_chooser, player, party_players.data(), from == 20);
         });
     }
     void leave_party_chooser() {
@@ -2507,6 +2459,13 @@ namespace board { void open(); std::string foot(); std::string end_line(); exter
         item(mrow, "options", 224, 122, []() { title_options(0); });
         item(mrow, "mods", 224, 122, []() { open_settings(recompui::config::mods::id); });
         item(mrow, "exit", 224, 122, []() { ultramodern::quit(); });
+        // Fase 2 (docs/fase2, D1): the party set up in Mario Party 3's own setup, with a controller. Party above stays the
+        // mouse's page until everything has moved into the game (Fase 3), when the two change places.
+        mrow = flex(menu, FlexDirection::Row, 19, NavigationType::GridRow);
+        mrow->set_justify_content(JustifyContent::Center);
+        Button* in_game = title_ctx.create_element<Button>(mrow, "Party (in game)", ButtonStyle::Secondary);
+        in_game->set_min_width(384, Unit::Dp);
+        in_game->add_pressed_callback([]() { answer_title(3003); });
 
         // Options' tabs, over its two pages here.
         option_tabs = flex(root, FlexDirection::Row, 10, NavigationType::Horizontal);
@@ -2883,36 +2842,11 @@ namespace {
         if (pick >= 4500 && pick < 4600) { party_debug = 5; pick = 4000 + pick % 100; } // 4500 + n: the last five turns
         if (pick >= 4100 && pick < 4400) { party_debug = pick / 100 - 40; pick = 4000 + pick % 100; }
         if (pick >= 4000 && pick - 4000 < int(all_boards().size())) party_board_index = pick - 4000;
-        // Tests: MPU_LAB_TURNS=<n> a game of n turns (1 reaches the ending at once).
-        if (const char* e = std::getenv("MPU_LAB_TURNS")) party_turns = atoi(e);
-        if (const char* e = std::getenv("MPU_LAB_CUSTOM")) { // tests: only these of the Custom list, by its numbers
-            for (auto& o : custom_off) o = true;
-            std::istringstream in(e);
-            for (int i; in >> i; ) if (i >= 0 && i < custom_count) custom_off[i] = false;
-        }
+        // The party's options a test asks for (MPU_LAB_TURNS, MPU_LAB_WHEEL, MPU_LAB_PARTY...): mpu_test_profiles.cpp's table.
+        mpu_test::apply_party_env();
         if (const char* e = std::getenv("MPU_LAB_DUELMAP")) { party_mode = 3; duel_map = std::clamp(atoi(e), 0, 5); } // tests: Duel Mode on that board
-        if (const char* e = std::getenv("MPU_LAB_WHEEL")) party_wheel = atoi(e) % 5; // tests: whose minigames
-        if (const char* e = std::getenv("MPU_LAB_MUSHROOMS")) party_mushrooms = atoi(e) % 5; // tests
-        if (const char* e = std::getenv("MPU_LAB_MP1ADDS")) { party_shops = atoi(e) & 1; party_items = std::min(atoi(e) >> 1 & 3, 2); party_chances = std::min(atoi(e) >> 3 & 3, 2); party_dark = atoi(e) >> 5 & 1; } // tests: a shop, 2 * the item spaces, 8 * the Chance Time ones, 32 MP3's black star
-        if (const char* e = std::getenv("MPU_LAB_SAME")) party_same = atoi(e) & 1; // tests
-        if (const char* e = std::getenv("MPU_LAB_CHAOS")) party_chaos = std::clamp(atoi(e), 0, 2); // tests
-        if (const char* e = std::getenv("MPU_LAB_BONUS")) bonus_helper = atoi(e) & 1; // tests
-        if (const char* e = std::getenv("MPU_LAB_BOSS")) party_boss = atoi(e) & 1; // tests
-        if (const char* e = std::getenv("MPU_LAB_LAMPS")) party_early_lamps = atoi(e) & 1; // tests
-        if (const char* e = std::getenv("MPU_LAB_REVERSE")) party_reverse = std::min(atoi(e) & 3, 2); // tests
-        if (const char* e = std::getenv("MPU_LAB_BANKS")) party_banks = std::min(atoi(e) & 3, 2); // tests
-        if (const char* e = std::getenv("MPU_LAB_HIDDEN")) party_hidden = atoi(e) % 4; // tests: whose hidden blocks
-        if (const char* e = std::getenv("MPU_LAB_BOO")) party_boo = atoi(e) & 1; // tests: whose Boo
-        if (const char* e = std::getenv("MPU_LAB_CHANCE")) party_chance_from = atoi(e) & 3; // tests: whose Chance Time
-        if (const char* e = std::getenv("MPU_LAB_ONEP")) party_onep = atoi(e) % 8; // tests
-        if (const char* e = std::getenv("MPU_LAB_HANDICAP")) { // tests: the stars to start with
-            int c[4];
-            if (sscanf(e, "%d,%d,%d,%d", &c[0], &c[1], &c[2], &c[3]) == 4) for (int i = 0; i < 4; i++) party_stars[i] = c[i];
-            party_stars_open = true;
-        }
         if (const char* e = std::getenv("MPU_LAB_BOWSER")) debug_bowser = std::clamp(atoi(e), 0, int(std::size(kDebugBowser)) - 1); // tests: which of MP2's
         if (const char* e = std::getenv("MPU_LAB_ITEM")) debug_item = std::clamp(atoi(e), 0, int(std::size(kDebugItems)) - 1); // tests: MP3's number + 1, every turn
-        if (const char* e = std::getenv("MPU_LAB_DUELS")) party_duels = atoi(e) % 5; // tests: the duels' option
         // Tests: MPU_LAB_TOUR=<rounds>,<who picks>,<points>,<games' bits>,<kinds' bits>[,<mode>] a tournament (1: Free Play).
         if (const char* e = std::getenv("MPU_LAB_LEVEL")) tour::level = std::atoi(e) % 3; // tests: the speedrun's computers
         if (const char* e = std::getenv("MPU_LAB_TOUR")) {
@@ -2922,20 +2856,6 @@ namespace {
             party_mode = t[5];
             if (const char* lv = std::getenv("MPU_LAB_RUNLEVEL")) tour::level = std::clamp(std::atoi(lv), 0, 2); // tests
         }
-        // Tests: MPU_LAB_COSTUMES=<n0>,<n1>,<n2>,<n3> the players' costumes (0..5).
-        if (const char* e = std::getenv("MPU_LAB_COSTUMES")) {
-            int c[4];
-            if (sscanf(e, "%d,%d,%d,%d", &c[0], &c[1], &c[2], &c[3]) == 4) for (int i = 0; i < 4; i++) party_costumes[i] = c[i];
-        }
-        // Tests: MPU_LAB_PARTY=<chr0>,<chr1>,<chr2>,<chr3> (MP3's numbers) plays those characters, all COM.
-        if (const char* e = std::getenv("MPU_LAB_PARTY")) {
-            int c[4];
-            if (sscanf(e, "%d,%d,%d,%d", &c[0], &c[1], &c[2], &c[3]) == 4) {
-                const bool human = std::getenv("MPU_LAB_HUMAN") != nullptr; // the first of them the test's own pad
-                for (int i = 0; i < 4; i++) { party_players[i] = c[i] & 7; party_players[4 + i] = i == 0 && human ? 0 : 1; }
-            }
-        }
-        if (const char* e = std::getenv("MPU_LAB_HUMANS")) for (int i = 0; i < 4; i++) party_players[4 + i] = i >= atoi(e); // tests: the first n are people
     }
     void lab_title_pick(int pick) {
         if (pick >= 3090 && pick < 3095) { static bool once = false; if (!once) edit_title([pick]() { chal::open(); if (pick == 3091) { chal::choosing = std::getenv("MPU_LAB_DRIVE") != nullptr; chal::redraw(); } if (pick >= 3092) { chal::boards = true; chal::look_up(pick - 3092 + (std::getenv("MPU_LAB_DRIVE") ? 3 : 0)); } }); once = true; return; } // Challenges: its page, with the versions, the leaderboards
@@ -3066,7 +2986,12 @@ extern "C" void mpu_ui_open(uint8_t* rdram, recomp_context* ctx) {
         fprintf(stderr, "[ultimate-ui] minigame select open\n");
         return;
     }
+    if (screen == 3 && setup_done.load()) { // MP3's setup just ended: the party starts (mpu_ui_poll), no title between
+        answer = -1;
+        return;
+    }
     if (screen == 3) {
+        setup_in_game = 0; // (left MP3's setup, or never went: the title's own again)
         if (title_ctx == ContextId::null()) {
             build_title();
         }
@@ -3115,6 +3040,15 @@ extern "C" void mpu_ui_poll(uint8_t* rdram, recomp_context* ctx) {
         }
         return;
     }
+    if (setup_done.exchange(0)) { // MP3's setup ended, its choices in the store (mpu_setup_end): the party, as Start would
+        const int c = all_boards()[party_board_index.load()].choice;
+        mp3_board = c >= 100 ? c - 100 : 0;
+        static const char* const fixed = std::getenv("MPU_LAB_SPACES");
+        dice_seed(rdram, fixed != nullptr ? uint32_t(std::atoi(fixed)) : std::random_device{}());
+        fprintf(stderr, "[ultimate-ui] party set up in MP3's setup: board %d, %d turns\n", c, party_turns.load());
+        _return<s32>(ctx, 3005);
+        return;
+    }
     if (title_ctx != ContextId::null()) {
         std::lock_guard ui_lock{ ui_state_mutex };
         online::frame();
@@ -3139,6 +3073,255 @@ extern "C" void mpu_ui_poll(uint8_t* rdram, recomp_context* ctx) {
 // The party mode's board, for survey.cpp's goto hook when the boards' overlay starts: the MP3 board chosen, or -1.
 int mpu_ui_board_override() {
     return mp3_board.load();
+}
+
+// For survey.cpp's goto hook, as Mario Party 3's own party setup goes to the boards (overlay 0x47, event 0), when the
+// title's Party (in game) opened it (Fase 2c, docs/fase2): what the setup chose goes into the options' store (the
+// players from GwPlayer, the turns from GwSystem, Bonus from the setup's own answer), and true: the hook sends the game
+// to the title instead, which starts the party from the store as its Start does (mpu_ui_poll, 3005). False otherwise.
+std::vector<uint8_t> mpu_sprite_file(int w, int h, const std::vector<uint8_t>& rgba); // mpu_pictures.cpp
+int mpu_mp3_text(uint8_t* rdram, gpr out, int size, const std::string& text);       // mpu_option_pages.cpp
+
+// The boards of a game's page of MP3's board select, for Party (in game) (patches/mpu_board_select.c, Fase 2e): game 1
+// MP1 (Ultimate's 7..14), 2 MP2 (1..6), in the mouse menu's order, those it has (MP1's with its boards made).
+static std::vector<int> page_boards(int game) {
+    std::vector<int> out;
+    for (const AnyBoard& b : all_boards()) {
+        if ((game == 1 && b.choice >= 7 && b.choice <= 14) || (game == 2 && b.choice >= 1 && b.choice <= 6)) out.push_back(b.choice);
+    }
+    return out;
+}
+
+std::string mpu_board_text(int choice);                       // ultimate_roms.cpp
+std::vector<uint8_t> mpu_board_select_picture(int choice);     // ultimate_roms.cpp
+
+// mpu_board_slot(s32 game, s32 slot, char* text): the board's number (1..14), its text at text as its own game's board
+// select has it, name, difficulty and blurb, in MP3's window codes (mpu_board_text, Trinity's look, D6); its name alone if
+// that can't be read; -1 past the page's boards.
+extern "C" void mpu_board_slot(uint8_t* rdram, recomp_context* ctx) {
+    const std::vector<int> boards = page_boards((int32_t)ctx->r4);
+    const int slot = (int32_t)ctx->r5;
+    if (slot < 0 || slot >= (int)boards.size()) { ctx->r2 = -1; return; }
+    if (ctx->r6 != 0) {
+        std::string text = mpu_board_text(boards[slot]);
+        if (text.size() > 1) {
+            if (text.size() > 255) text.resize(255);
+            for (size_t i = 0; i < text.size(); i++) MEM_B(i, ctx->r6) = (int8_t)text[i];
+            MEM_B(text.size(), ctx->r6) = 0;
+        } else {
+            std::string name;
+            for (const AnyBoard& b : all_boards()) if (b.choice == boards[slot]) name = b.name.substr(0, b.name.find("   ("));
+            mpu_mp3_text(rdram, ctx->r6, 256, name);
+        }
+    }
+    ctx->r2 = boards[slot];
+}
+
+// mpu_board_pick(s32 board): the board picked there (0: one of MP3's, GwSystem's), for mpu_setup_end.
+extern "C" void mpu_board_pick(uint8_t* rdram, recomp_context* ctx) {
+    setup_board = (int32_t)ctx->r4;
+}
+
+// mpu_board_picture(s32 game, s32 slot, void* dst): the board's picture on its own game's board select, from its ROM
+// (mpu_board_select_picture, D6; its logo, mpu_board_logo, if that can't be read), as an MP3 sprite file at dst; its
+// size, 0 if there is none; dst 0: the size alone.
+extern "C" void mpu_board_picture(uint8_t* rdram, recomp_context* ctx) {
+    const std::vector<int> boards = page_boards((int32_t)ctx->r4);
+    const int slot = (int32_t)ctx->r5;
+    const gpr dst = ctx->r6;
+    ctx->r2 = 0;
+    if (slot < 0 || slot >= (int)boards.size()) return;
+    std::vector<uint8_t> file = mpu_board_select_picture(boards[slot]); // its own game's board select's (D6)
+    if (file.empty()) {
+        int w = 0, h = 0;
+        const std::vector<char> logo = mpu_board_logo(boards[slot], w, h);
+        if (logo.empty() || w <= 0 || h <= 0) return;
+        file = mpu_sprite_file(w, h, std::vector<uint8_t>(logo.begin(), logo.end()));
+    }
+    ctx->r2 = (gpr)(int32_t)file.size();
+    for (size_t i = 0; dst != 0 && i < file.size(); i++) MEM_B(i, dst) = (int8_t)file[i];
+}
+
+// For mpu_option_pages.cpp: MP3's setup is the title's Party (in game)'s, so its pages come after Bonus.
+bool mpu_setup_active() { return setup_in_game.load() != 0; }
+
+// The outfits chosen on MP3's character select in Party (in game)'s setup (Fase 2f, D5; patches/mpu_skins.c): each player's
+// (0 the normal one, 1 to 5 MP2's, kCostumes), whether that player chose one, and the character each player picked.
+static std::atomic<int> skin_outfit[4], skin_chosen[4], skin_chr[4] = { -1, -1, -1, -1 }, skin_mark[4];
+static void skins_reset() {
+    for (int p = 0; p < 4; p++) { skin_outfit[p] = 0; skin_chosen[p] = 0; skin_chr[p] = -1; skin_mark[p] = 0; }
+}
+static bool skin_player(int p) { return p >= 0 && p < 4; }
+static constexpr int kBoardOutfit = 6; // mpu_skin_outfit's "the board's own"
+static int board_outfit(int choice); // below
+// The board's outfit (kCostumes' number) as the character select sees it: Party (in game) picks the board first
+// (patches/mpu_board_select.c), its choice read each frame the select is up (mpu_skins_active); 0 none yet or none.
+static std::atomic<int> skin_board{ 0 };
+static int outfit_worn(int p) { return skin_chosen[p].load() ? skin_outfit[p].load() : skin_board.load(); }
+static constexpr bool kSkinTwice = true; // one character twice in different outfits (mpu_skin_free)
+// The outfits as picked so far, for the models MP3's setup makes after the select (its line-up): the same as a party
+// wears them (mpu_wear), each player's outfit on the character picked.
+static void skins_wear() {
+    int c[4], w[4];
+    for (int p = 0; p < 4; p++) { c[p] = skin_chr[p].load(); w[p] = dressed(c[p] & 7) ? outfit_worn(p) % 6 : 0; }
+    mpu_wear(c, w);
+}
+
+// mpu_skins_on(): MP3's character select has the outfits (the setup is Party (in game)'s); us.toml's hooks ask it.
+extern "C" int mpu_skins_on(void) { return setup_in_game.load() != 0; }
+// mpu_skins_active(): the same, for the patches (patches/mpu_skins.c).
+extern "C" void mpu_skins_active(uint8_t* rdram, recomp_context* ctx) {
+    if (mpu_skins_on()) { // the board picked before the characters: its outfit for who chooses none
+        // An MP1 or MP2 board from its pages (mpu_board_pick), else MP3's as its board select keeps it (D_8011AA45_msetup,
+        // GwSystem's board index only being set at the setup's end).
+        const int mp3 = MEM_BU(0, (gpr)(int32_t)0x8011AA45);
+        const int choice = setup_board.load() > 0 ? setup_board.load() : mp3 < 6 ? 100 + mp3 : 0;
+        const int outfit = board_outfit(choice);
+        if (outfit != skin_board.exchange(outfit)) skins_wear();
+    }
+    ctx->r2 = mpu_skins_on();
+}
+
+// mpu_skin_outfit(s32 player, s32 chr): the outfit the player would wear as chr; -1 if chr has none to choose (Waluigi and
+// Daisy without their made ones).
+extern "C" void mpu_skin_outfit(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    const int p = (int32_t)ctx->r4, chr = (int32_t)ctx->r5;
+    // 6 on: none chosen yet, so the board's own (6 + its outfit, so that the label changes with it) (Trinity's: every board its outfit), shown as "Board's Outfit".
+    ctx->r2 = (gpr)(int64_t)(skin_player(p) && dressed(chr & 7) ? (skin_chosen[p].load() ? skin_outfit[p].load() : kBoardOutfit + skin_board.load()) : -1);
+}
+
+// mpu_skin_step(s32 player, s32 chr, s32 step): the outfit before (step -1) or after (1) the player's, around the six; the
+// one chosen, -1 if chr has none.
+extern "C" void mpu_skin_step(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    const int p = (int32_t)ctx->r4, chr = (int32_t)ctx->r5, step = (int32_t)ctx->r6 < 0 ? 5 : 1;
+    if (!skin_player(p) || !dressed(chr & 7)) { ctx->r2 = (gpr)(int64_t)-1; return; }
+    // Around seven: the board's (none chosen), then the six.
+    int at = skin_chosen[p].load() ? skin_outfit[p].load() + 1 : 0;
+    at = (at + (step == 1 ? 1 : 6)) % 7;
+    skin_chosen[p] = at != 0;
+    skin_outfit[p] = at == 0 ? 0 : at - 1;
+    skins_wear();
+    ctx->r2 = at == 0 ? kBoardOutfit + skin_board.load() : skin_outfit[p].load();
+}
+
+// mpu_skin_name(s32 outfit, char* out, s32 size): the outfit's name, in MP3's text; its length.
+extern "C" void mpu_skin_name(uint8_t* rdram, recomp_context* ctx) {
+    const int outfit = (int32_t)ctx->r4;
+    ctx->r2 = mpu_mp3_text(rdram, ctx->r5, (int32_t)ctx->r6,
+                           outfit >= kBoardOutfit ? (outfit > kBoardOutfit && outfit < kBoardOutfit + 6 ? std::string(kCostumes[outfit - kBoardOutfit]) + " (Board)" : std::string("Board's Outfit"))
+                           : outfit >= 0 && outfit < 6 ? std::string(kCostumes[outfit]) : std::string());
+}
+
+// mpu_skin_free(s32 player, s32 chr): 1 if the player may pick chr, which others have, in the outfit it would wear: none
+// of them wears that one (Ultimate's rule: one character twice only in different outfits).
+extern "C" void mpu_skin_free(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    const int p = (int32_t)ctx->r4, chr = (int32_t)ctx->r5 & 7;
+    if (!skin_player(p) || !dressed(chr)) { ctx->r2 = 0; return; }
+    if (kSkinTwice == false) { ctx->r2 = 0; return; } // (on since 01/01/2027: the crash it had was a computer's skill level, patches/mpu_skins.c)
+    for (int q = 0; q < 4; q++) {
+        if (q != p && skin_chr[q].load() == chr && outfit_worn(q) == outfit_worn(p)) { ctx->r2 = 0; return; }
+    }
+    ctx->r2 = 1;
+}
+
+// mpu_skin_pick(s32 player, s32 chr, s32 mark): the player picked chr, the game marking its tile with mark (chr -1: the
+// pick taken back).
+extern "C" void mpu_skin_pick(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    const int p = (int32_t)ctx->r4;
+    if (!skin_player(p)) return;
+    skin_chr[p] = (int32_t)ctx->r5 < 0 ? -1 : (int32_t)ctx->r5 & 7;
+    skin_mark[p] = (int16_t)ctx->r6;
+    skins_wear();
+}
+
+// mpu_skin_restart(): MP3's character select opened, the first time or again (its setup went back to it): nobody has
+// picked, and the outfits are the board's again.
+extern "C" void mpu_skin_restart(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    (void)ctx;
+    skins_reset();
+    skins_wear();
+}
+
+// mpu_skin_count(): how many players have picked (the player picking next).
+extern "C" void mpu_skin_count(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    int n = 0;
+    while (n < 4 && skin_chr[n].load() >= 0) n++;
+    ctx->r2 = n;
+}
+
+// mpu_skin_chr(s32 player): the character the player picked, -1 none yet.
+extern "C" void mpu_skin_chr(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    const int p = (int32_t)ctx->r4;
+    ctx->r2 = (gpr)(int64_t)(skin_player(p) ? skin_chr[p].load() : -1);
+}
+
+// mpu_skin_mark(s32 player): the game's mark of the player's pick (its tile's taken).
+extern "C" void mpu_skin_mark(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    const int p = (int32_t)ctx->r4;
+    ctx->r2 = (gpr)(int64_t)(skin_player(p) ? skin_mark[p].load() : 0);
+}
+
+// mpu_skin_holder(s32 chr, s32 except): the mark of a player other than except who has chr, -1 if none has it.
+extern "C" void mpu_skin_holder(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    const int chr = (int32_t)ctx->r4 & 7, except = (int32_t)ctx->r5;
+    ctx->r2 = (gpr)(int64_t)-1;
+    for (int q = 0; q < 4; q++) if (q != except && skin_chr[q].load() == chr) { ctx->r2 = (gpr)(int64_t)skin_mark[q].load(); return; }
+}
+
+// The outfit a board dresses everybody in who chose none (D5), as Mario Party Trinity has them (its docs/decisions.md 79
+// and 84): MP2's five boards their own, and the boards of MP1 and MP3 whose look one of them fits. kCostumes' numbers:
+// 1 Western Land (the cowboy's), 2 Pirate Land, 3 Horror Land (the wizard's), 4 Space Land, 5 Mystery Land (the
+// explorer's); 0 none.
+static int board_outfit(int choice) {
+    if (choice >= 1 && choice <= 5) return choice;                   // MP2's: Western, Pirate, Horror, Space, Mystery; Bowser Land none
+    static const int mp1[8] = { 5, 0, 2, 1, 0, 3, 5, 4 };            // DK's Jungle Adventure, Peach's Birthday Cake, Yoshi's Tropical
+    if (choice >= 7 && choice <= 14) return mp1[choice - 7];         // Island, Wario's Battle Canyon, Luigi's Engine Room, Mario's
+                                                                     // Rainbow Castle, Bowser's Magma Mountain, Eternal Star
+    static const int mp3[6] = { 0, 2, 1, 5, 3, 0 };                  // Chilly Waters, Deep Bloober Sea, Spiny Desert, Woody Woods,
+    if (choice >= 100 && choice <= 105) return mp3[choice - 100];    // Creepy Cavern, Waluigi's Island
+    return 0;
+}
+
+bool mpu_setup_end(uint8_t* rdram) {
+    if (!setup_in_game.exchange(0)) return false;
+    const gpr players = (gpr)(int32_t)0x800D1108; // GwPlayer[4], 0x38 each: cpu_difficulty at 1, chr at 3, stat at 4 (bit 0 the computer)
+    std::vector<int> party(16);
+    for (int p = 0; p < 4; p++) {
+        const gpr at = players + p * 0x38;
+        // The character picked on the select (Fase 2f: one character twice in different outfits, which the rest of MP3's
+        // setup shows as another, patches/mpu_skins.c's picked_unique); MP3's own where the select didn't say.
+        party[p] = skin_chr[p].load() >= 0 ? skin_chr[p].load() : MEM_BU(3, at) & 7;
+        party[4 + p] = MEM_BU(4, at) & 1;
+        party[8 + p] = std::min<int>(MEM_BU(1, at), 2);
+    }
+    const int map_at_pick = MEM_B(0, (gpr)(int32_t)0x800CD059);
+    const int board_choice = setup_board.load() > 0 ? setup_board.load() : 100 + map_at_pick;
+    for (int p = 0; p < 4; p++) { // each player's outfit from the select (Fase 2f), the board's for who chose none (D5)
+        party[12 + p] = skin_chosen[p].load() ? skin_outfit[p].load() : board_outfit(board_choice);
+        if (!dressed(party[p])) party[12 + p] = 0;
+    }
+    if (!mpu_file::players_valid(party)) for (int p = 0; p < 4; p++) party[12 + p] = 0; // (MP3 gives everyone a character of their own)
+    for (int i = 0; i < 12; i++) party_players[i] = party[i];
+    for (int p = 0; p < 4; p++) party_costumes[p] = party[12 + p];
+    const int turns = MEM_B(0, (gpr)(int32_t)0x800CD05A); // GwSystem.total_turns
+    if (mpu_opts::allows(mpu_opts::TURNS, turns)) party_turns = turns;
+    party_bonus_off = MEM_BU(0, (gpr)(int32_t)0x8011AA43) != 0 ? 0 : 1; // D_8011AA43_msetup: Bonus given (1) or not
+    const int map = MEM_B(0, (gpr)(int32_t)0x800CD059); // GwSystem.current_board_index, MP3's board 0..5
+    const int choice = setup_board.load() > 0 ? setup_board.load() : 100 + map; // an MP1 or MP2 board from its pages (Fase 2e)
+    for (size_t i = 0; i < all_boards().size(); i++) if (all_boards()[i].choice == choice) party_board_index = int(i);
+    setup_done = 1;
+    fprintf(stderr, "[ultimate-ui] MP3's setup: players %d %d %d %d, COM %d %d %d %d, %d turns, board %d\n", party[0], party[1],
+            party[2], party[3], party[4], party[5], party[6], party[7], turns, map);
+    return true;
 }
 
 // mpu_ui_players(s32 io[8], s32 set): the minigame select's players (characters 0..7, then 1 COM): set 1 gives them to
@@ -3234,9 +3417,7 @@ void mpu_online_party(int32_t v[kOnlineWords]) {
     tour::write_words(v, party_mode.load(), 1, nullptr);
     if (party_mode.load() == 3) v[tour::kFirst + 1] = duel_map.load();
     if (party_mode.load() == 0) custom_words(v);
-    if (const char* e = std::getenv("MPU_LAB_EXTRAS")) { party_bonus_off = std::atoi(e) & 1; party_guys = (std::atoi(e) >> 1 & 3) == 3 ? 0 : std::max(std::atoi(e) >> 1 & 3, 1); party_bowsers = std::min(std::atoi(e) >> 3 & 3, 2); party_bowser_kind = std::min(std::atoi(e) >> 5 & 3, 2);
-        party_new_mushrooms = std::min(std::atoi(e) >> 7 & 3, 2); party_new_minis = std::min(std::atoi(e) >> 9 & 3, 2); party_battles = std::atoi(e) >> 13 & 1 ? 0 : std::atoi(e) >> 11 & 1 ? 1 : 2; party_item_onep = std::atoi(e) >> 12 & 1; party_mazes = std::atoi(e) >> 14 & 1; } // tests (from bit 7 on not the word's own places)
-    if (std::getenv("MPU_LAB_EXTRAS")) { party_guys2 = party_guys.load(); party_new_mushrooms3 = party_new_mushrooms.load(); party_new_minis3 = party_new_minis.load(); }
+    mpu_test::apply_extras_env(); // tests: MPU_LAB_EXTRAS (mpu_test_profiles.cpp)
     v[kExtrasWord] = extras_word(true);
     v[kOnlineWords - 1] = speeds_word();
 }
@@ -3493,4 +3674,98 @@ void mpu_launcher(recompui::LauncherMenu* menu, const std::u8string& game_id, co
     launcher::game_id = game_id;
     launcher::mod_id = mod_id;
     launcher::build(menu, starting);
+}
+
+// ---- Fase 2h: the Mini-Game option's choices in Party (in game)'s setup (patches/mpu_minigame_toggles.c, Mario Party
+// Trinity's minigame_toggles.c). Its ALL side's game buttons are Minigames From (WHEEL: 0 every game, 1..3 one, 5..7 two,
+// D11), its list is Board Changes' own Custom Minigames (CUSTOM_OUT, D12), and "Apply to Normal Play" is WHEEL 4 (Custom).
+namespace mg_toggles {
+    // The games, a bit each (MP1's the lowest), of a WHEEL that is one or more games; 0 for Custom.
+    int bits_of(int wheel) {
+        static const int bits[8] = { 7, 1, 2, 4, 0, 3, 5, 6 };
+        return wheel >= 0 && wheel < 8 ? bits[wheel] : 7;
+    }
+    int wheel_of(int bits) {
+        static const int wheel[8] = { 0, 1, 2, 5, 3, 6, 7, 0 };
+        return wheel[bits & 7];
+    }
+    // The list's kinds, in Trinity's order with the Custom list's 1-player ones after: 0 4P, 1 1v3, 2 2v2, 3 item, 4 battle,
+    // 5 duel, 6 1-player; -1 on no list (custom::there's).
+    int kind_of(int i) {
+        if (i < 0 || i >= custom_count || !custom::there(i, -1)) return -1;
+        static const int from_custom[7] = { 0, 1, 2, 4, 5, 3, 6 }; // the Custom list's 4P, 1v3, 2v2, Battle, Duel, Item, 1 Player
+        const int k = custom::kind_of(i);
+        return k < 0 || k > 6 ? -1 : from_custom[k];
+    }
+}
+
+// mpu_mg_count(): how many minigames the list (sMpuMinigames) has.
+extern "C" void mpu_mg_count(uint8_t* rdram, recomp_context* ctx) { (void)rdram; ctx->r2 = custom_count; }
+
+// mpu_mg_info(s32 i): minigame i's game (bits 0-3) and its list kind (bits 4-7, mg_toggles::kind_of); -1 on no list.
+extern "C" void mpu_mg_info(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    const int i = (int32_t)ctx->r4, kind = mg_toggles::kind_of(i);
+    ctx->r2 = (gpr)(int64_t)(kind < 0 ? -1 : mpu_data::sMpuMinigames[i].game | kind << 4);
+}
+
+// mpu_mg_name(s32 i, char* out, s32 size): its name as its own game writes it, in MP3's text; the length.
+extern "C" void mpu_mg_name(uint8_t* rdram, recomp_context* ctx) {
+    const int i = (int32_t)ctx->r4;
+    ctx->r2 = mpu_mp3_text(rdram, ctx->r5, (int32_t)ctx->r6, i >= 0 && i < custom_count ? mpu_data::sMpuMinigames[i].title : "");
+}
+
+// mpu_mg_on(s32 i): 1 if the Custom list has it.
+extern "C" void mpu_mg_on(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    const int i = (int32_t)ctx->r4;
+    ctx->r2 = i >= 0 && i < custom_count && !custom_off[i].load() ? 1 : 0;
+}
+
+// mpu_mg_set(s32 i, s32 on): in the Custom list or out of it. A list changed is a list to play by (D12), as on the launcher's
+// own list (custom::used): a duel's makes Duels From Custom, a 1-player one's nothing, any other Minigames From.
+extern "C" void mpu_mg_set(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    const int i = (int32_t)ctx->r4;
+    if (i < 0 || i >= custom_count) return;
+    custom_off[i] = (int32_t)ctx->r5 == 0;
+    const int kind = mg_toggles::kind_of(i);
+    if (kind == 5) party_duels = 4;
+    else if (kind != 6) party_wheel = 4;
+}
+
+// mpu_mg_wheel(): Minigames From (WHEEL). mpu_mg_set_wheel(s32 v): set it (0..7).
+extern "C" void mpu_mg_wheel(uint8_t* rdram, recomp_context* ctx) { (void)rdram; ctx->r2 = party_wheel.load(); }
+extern "C" void mpu_mg_set_wheel(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    const int v = (int32_t)ctx->r4;
+    if (mpu_opts::allows(mpu_opts::WHEEL, v)) party_wheel = v;
+}
+
+// mpu_mg_games(): the games (bits) the ALL side's buttons show on: Minigames From's, or for Custom those the list has any of.
+extern "C" void mpu_mg_games(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    int bits = mg_toggles::bits_of(party_wheel.load());
+    if (party_wheel.load() == 4) {
+        for (int i = 0; i < custom_count; i++) {
+            if (mg_toggles::kind_of(i) >= 0 && mg_toggles::kind_of(i) != 5 && !custom_off[i].load()) bits |= 1 << (mpu_data::sMpuMinigames[i].game - 1);
+        }
+    }
+    ctx->r2 = bits;
+}
+
+// mpu_mg_set_games(s32 bits): the ALL side's buttons pressed: Minigames From one or two games, or all three (0).
+extern "C" void mpu_mg_set_games(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    const int bits = (int32_t)ctx->r4 & 7;
+    if (bits != 0) party_wheel = mg_toggles::wheel_of(bits);
+}
+
+// mpu_mg_game_here(s32 game): 1 if the list has any of the game's minigames (MP1's need its ROM).
+extern "C" void mpu_mg_game_here(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    const int game = (int32_t)ctx->r4;
+    int here = 0;
+    for (int i = 0; i < custom_count && !here; i++) here = mg_toggles::kind_of(i) >= 0 && mpu_data::sMpuMinigames[i].game == game;
+    ctx->r2 = here;
 }

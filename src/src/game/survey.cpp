@@ -43,7 +43,16 @@ extern bool mpu_lab_on; // ultimate_roms.cpp: the test lab is on, scene changes 
 
 int mpu_ui_board_override(); // ultimate_ui.cpp: the MP3 board Ultimate's board select chose, -1 none
 
+bool mpu_setup_end(uint8_t* rdram); // ultimate_ui.cpp: MP3's own setup, from the title's Party (in game), ending (Fase 2c)
+
 extern "C" void mp_survey_goto(uint8_t* rdram, gpr* overlay, gpr* event, gpr* stat) {
+    if ((int32_t)*overlay == 0x47 && (int32_t)*event == 0 && mpu_setup_end(rdram)) {
+        // Its choices are in the store now: to the title (ovl_boot, as mpu_reset_to_title goes there), which starts the
+        // party from them as its Start does, by the one way there is to start one.
+        *overlay = 0x58;
+        *event = 0;
+        *stat = 0x84;
+    }
     if ((int32_t)*overlay == 0x47 && (int32_t)*event == 0) {
         // The boards' overlay (boardcall) starting a party: the board Ultimate's board select chose, whichever map
         // MP3's own setup picked (GwSystem.current_board_index, 0x800CD059).

@@ -1,0 +1,21 @@
+flowchart LR
+  subgraph CORE["Domínio central"]
+    PS["Configuração da Partida<br/>(OptionStore + Esquema)"]
+  end
+  subgraph SUP["Contextos de suporte"]
+    UI["Apresentação<br/>menu com mouse hoje,<br/>páginas do MP3 na Fase 2"]
+    PERS["Persistência<br/>ultimate_menu.txt"]
+    LAB["Laboratório de Testes<br/>perfis MPU_*"]
+  end
+  subgraph EXT["Fora do Ultimate C++"]
+    GAME["Execução do Jogo<br/>patches em C"]
+    NET["Online<br/>sala e anfitrião"]
+  end
+  TR["Transporte<br/>pacote de 61 palavras"]
+  UI -- "Cliente / Fornecedor" --> PS
+  PERS -- "Repositório" --> PS
+  LAB -- "Cliente" --> PS
+  PS -- "Codec" --> TR
+  TR -- "Camada anticorrupção<br/>(formato legado)" --> GAME
+  TR -- "Conformista" --> NET
+  PS -. "Núcleo compartilhado<br/>mpu_options.def (C puro)" .- GAME

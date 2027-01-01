@@ -717,6 +717,19 @@ static void start_duel_mode(s32 map, const s32* p) {
     omOvlCallEx(0x5A, 0, 0x4190);
 }
 
+// Fase 2c (docs/fase2): the title's Party (in game) opens Mario Party 3's own party setup (msetup, event 0 and stat 0x91
+// with GwSystem.playMode 1, as its mode select calls it for a party; 5 and 6 are its Mini-Game Room's, tried on
+// 01/01/2027); its B at the first step comes back here to the title. When it goes to the boards,
+// src/game/survey.cpp's goto hook puts its choices in the options' store and sends the game back here instead, which
+// starts the party from them (3005 above) the one way a party is started.
+#define OVL_MSETUP 0x78
+static void start_setup_in_game(void) {
+    mpu_board = 0;
+    sBoardChosen = 0;
+    GwSystem.playMode = 1; // a party (2 Duel Mode), as MP3's mode select sets it before its setup
+    omOvlCallEx(OVL_MSETUP, 0, 0x91);
+}
+
 static void start_party(void) {
     s32 p[35];
     s32 i, pad = 0, coms = 0, people = 0, turns, board;
@@ -861,6 +874,16 @@ static void main_frame(void) {
             sOriginal = 1;
             omOvlGotoEx(OVL_BOOT, 0, 0x84);
         } else if (a == 4000) {
+            start_party();
+        } else if (a == 3003) {
+            start_setup_in_game();
+        } else if (a == 3005) {
+            // MP3's setup ended (Fase 2c): its choices are in the options' store (src/game/ultimate_ui.cpp's
+            // mpu_setup_end), and the game is back here as the title has it after mpu_reset_to_title.
+            omovlhisidx = 0;
+            omovlhis[0].overlayID = OVL_BOOT;
+            omovlhis[0].event = 0;
+            omovlhis[0].stat = 0x84;
             start_party();
         } else if (a == 5000) {
             load_party();
@@ -1185,7 +1208,16 @@ static void recent_add(s32 kind, s32 i) {
     sRecent[kind][0] = i + 1;
 }
 
-// Is minigame i one of this kind of wheel's, from this source (0 every game, 1..3, SOURCE_CUSTOM)?
+// Does a source of one or two games (1..3; 5 MP1+MP2, 6 MP1+MP3, 7 MP2+MP3: Minigames From, Fase 2h D11) have game's?
+static s32 source_has(s32 source, s32 game) {
+    switch (source) {
+        case 5: return game == 1 || game == 2;
+        case 6: return game == 1 || game == 3;
+        case 7: return game == 2 || game == 3;
+        default: return game == source;
+    }
+}
+// Is minigame i one of this kind of wheel's, from this source (0 every game, 1..3, SOURCE_CUSTOM, 5..7 two games)?
 static s32 in_kind(s32 i, s32 kind, s32 source) {
     const MpuMinigame* m = &sMpuMinigames[i];
     s32 t = m->type;
@@ -1208,7 +1240,7 @@ static s32 in_kind(s32 i, s32 kind, s32 source) {
         default:
             if (kind == 0 ? t != 0 && t != 7 : t != kind) return 0;
     }
-    return source == 0 || (source == SOURCE_CUSTOM ? custom_on(i) : m->game == source);
+    return source == 0 || (source == SOURCE_CUSTOM ? custom_on(i) : source_has(source, m->game));
 }
 static s32 source_of(s32 kind) {
     if (kind == 5) return sDuels == 1 ? 0 : sDuels;

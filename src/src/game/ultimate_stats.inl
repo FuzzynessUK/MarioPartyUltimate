@@ -3,7 +3,11 @@
 // top if the first is off. It takes no input, and nothing of it is in the game's memory.
 namespace stats_line {
     std::atomic<int> on{ 0 };                                            // the box is ticked (ultimate_menu.txt)
-    std::atomic<int> turns_on{ std::getenv("MPU_LAB_TURNCOUNT") != nullptr }; // the turn counter, too (or tests)
+    std::atomic<int>& turns_on = [] () -> std::atomic<int>& { // the turn counter, too (Game Options' option; tests: MPU_LAB_TURNCOUNT)
+        std::atomic<int>& kept = mpu_opts::ref(mpu_opts::TURN_COUNTER);
+        if (std::getenv("MPU_LAB_TURNCOUNT") != nullptr) kept = 1;
+        return kept;
+    }();
     std::atomic<int> turn{ 0 };                                          // the board's turn << 8 | of how many; 0 no board
     ContextId ctx = ContextId::null();
     Label *label = nullptr, *turn_label = nullptr;

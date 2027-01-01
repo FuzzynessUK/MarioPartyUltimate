@@ -1,0 +1,63 @@
+classDiagram
+  class OptionInfo {
+    <<Objeto de valor>>
+    +id : string
+    +variable : string
+    +def : int
+    +min : int
+    +max : int
+    +group : Group
+    +where : Where
+    +allows(v) bool
+  }
+  class OptionStore {
+    <<Raiz do agregado PartySetup>>
+    +ref(Id) atomic~int~
+    +span(Id, n) span
+    +list(ListId) span~atomic~bool~~
+    +reset_to_defaults()
+  }
+  class PlayerSlot {
+    <<Objeto de valor>>
+    +character 0..7
+    +com 0..1
+    +level 0..2
+    +costume 0..5
+  }
+  class Field {
+    <<Objeto de valor>>
+    +word : int
+    +shift : int
+    +width : int
+    +enc : Enc
+    +mp1, mp2, mp3 : Id
+  }
+  class Codec {
+    <<Serviço de domínio>>
+    +pack_word(word, ctx) int32
+    +unpack(words, Id) int
+  }
+  class OptionFile {
+    <<Repositório>>
+    +write_line(out, key)
+    +read_line(key, values) bool
+  }
+  class Migrations {
+    <<Camada anticorrupção>>
+    +read_extras(values)
+    +read_handicap(values)
+    +options_onep_zero()
+  }
+  class TestProfiles {
+    <<Serviço de aplicação>>
+    +apply_party_env()
+    +apply_extras_env()
+    +word_override(word, computed)
+  }
+  OptionStore "1" *-- "many" OptionInfo : valida por
+  OptionStore "1" *-- "4" PlayerSlot : contém
+  Codec ..> Field : usa
+  Codec ..> OptionStore : lê
+  OptionFile ..> OptionStore : lê e grava
+  OptionFile ..> Migrations : arquivos antigos
+  TestProfiles ..> OptionStore : aplica

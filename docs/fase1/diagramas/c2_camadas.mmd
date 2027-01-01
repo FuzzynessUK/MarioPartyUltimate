@@ -1,0 +1,30 @@
+flowchart TB
+  subgraph P["Apresentação"]
+    P1["ultimate_ui.cpp + .inl<br/>páginas RmlUi"]
+    P2["Fase 2: option_page.c<br/>páginas do MP3"]
+  end
+  subgraph A["Aplicação (fluxos)"]
+    A1["menu_read / menu_keep<br/>mpu_online_party / change_value"]
+  end
+  subgraph D["Domínio"]
+    D1["mpu_options.def<br/>Esquema"]
+    D2["OptionStore<br/>valores vivos"]
+    D3["Codec<br/>pack_word / unpack"]
+    D4["Invariantes<br/>players_valid"]
+  end
+  subgraph I["Infraestrutura"]
+    I1["OptionFile<br/>linhas do ultimate_menu.txt<br/>+ migrações"]
+    I2["Pacote de 61 palavras<br/>jogo e online"]
+    I3["TestProfiles<br/>variáveis MPU_*"]
+  end
+  P1 --> A1
+  P2 -.-> D2
+  A1 --> D2
+  A1 --> D3
+  A1 --> I1
+  D1 --> D2
+  D1 --> D3
+  D1 --> I1
+  D3 --> I2
+  I3 --> D2
+  I1 --> D2

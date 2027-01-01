@@ -1,0 +1,50 @@
+classDiagram
+  class OptionCatalog {
+    <<nativo, novo>>
+    +name(Id) texto
+    +title(Id) texto
+    +choices(Id) lista de (valor, texto)
+    +about(Id) texto
+    +rows(Group, Where) lista de Id
+  }
+  class OptionStore {
+    <<nativo, Fase 1>>
+    +ref(Id)
+    +allows(Id, v)
+  }
+  class OptionPage {
+    <<MIPS, novo>>
+    -group
+    -rows[]
+    -scroll
+    +run() 0 OK, -1 voltar
+  }
+  class Selector {
+    <<MIPS, novo>>
+    +make(x, y, w)
+    +show(texto, pode_voltar, pode_avancar, escolhido)
+  }
+  class SetupBox {
+    <<MIPS, do Trinity>>
+    +box_move()
+    +text_make()
+    +picture_make()
+  }
+  class BoardSelect {
+    <<MIPS, do Trinity adaptado>>
+    +pages MP1 MP2 MP3
+    +pick → escolha do Ultimate
+  }
+  class SetupFlow {
+    <<MIPS, novo>>
+    +bonus_step()
+    +commit()
+  }
+  OptionPage --> OptionCatalog : linhas e textos
+  OptionPage --> OptionStore : get / set
+  OptionPage --> Selector
+  Selector --> SetupBox
+  BoardSelect --> SetupBox
+  SetupFlow --> OptionPage
+  SetupFlow --> OptionStore : commit
+  OptionCatalog ..> OptionStore : só Ids válidos

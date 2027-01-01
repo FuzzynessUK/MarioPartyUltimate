@@ -1,0 +1,28 @@
+flowchart TB
+  subgraph NAT["Lado nativo (C++), no PC"]
+    direction TB
+    UI["ultimate_ui.cpp (3.496 linhas)<br/>+ 19 arquivos .inl incluídos<br/>telas RmlUi / recompui"]
+    ENV["133 hooks de teste<br/>getenv MPU_*"]
+    RF["RecompFrontend Config<br/>controles, vídeo, som, mods"]
+    G[("~50 globais<br/>std::atomic party_*")]
+    PK["Empacotadores<br/>wheel_word · mushrooms_word<br/>extras_word · speeds_word"]
+    V["int32 v[61]<br/>mpu_online_party()"]
+    SAVE[("Opções e partidas salvas<br/>texto por posição")]
+    NET["Sala online<br/>palavras do anfitrião"]
+  end
+  subgraph GAME["Jogo recompilado (patches em C)"]
+    direction LR
+    MENU["ultimate_menu.c"]
+    BOARDS["ultimate_boards.c"]
+    ITEMS["ultimate_items.c"]
+    OTH["outros patches"]
+  end
+  UI -- escreve --> G
+  UI -- "lê e grava" --> RF
+  G --> PK --> V
+  ENV -. reescreve .-> G
+  ENV -. "reescreve no meio" .-> V
+  V --> SAVE
+  SAVE -- "looked[16] #gt;#gt; 13 #amp; 3" --> G
+  V --> NET
+  V -- natives --> GAME

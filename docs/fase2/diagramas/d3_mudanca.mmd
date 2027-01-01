@@ -1,0 +1,17 @@
+sequenceDiagram
+  participant J as Controle
+  participant P as mpu_option_page.c
+  participant N as Nativo (mpu_opt_set)
+  participant S as OptionStore
+  participant F as ultimate_menu.txt
+  participant M as Menu com mouse
+  J->>P: ▶ na linha Chaos Mode
+  P->>N: mpu_page_next(CHAOS, +1)
+  N->>N: próxima escolha na ordem do catálogo
+  N->>S: ref(CHAOS) = 2 (allows confere)
+  N-->>P: 2 e o texto "New Every Turn"
+  P->>P: seletor redesenha, linha de baixo explica
+  Note over S,F: menu_keep grava quando muda (Fase 1)
+  S-->>F: chaos 2
+  M->>S: abre Board Changes
+  S-->>M: mostra "New Every Turn"

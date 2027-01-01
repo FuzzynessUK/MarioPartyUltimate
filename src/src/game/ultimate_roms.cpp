@@ -1472,6 +1472,162 @@ std::vector<char> mpu_board_logo(int choice, int& w, int& h) {
     return logo;
 }
 
+// The board select's text and picture of an MP1 or MP2 board, as Mario Party Trinity's board select shows them
+// (its src/boards.cpp: combined_board_slot, board_picture_file, guest_message, mp1_text, mp1_picture; GPL-3.0,
+// github.com/n64hub/mario-party-trinity-recomp, by its authors), for Party (in game)'s board select (Fase 2, D6,
+// patches/mpu_board_select.c). choice is Ultimate's number: 1..6 MP2's (Western, Pirate, Horror, Space, Mystery,
+// Bowser Land), 7..14 MP1's (its own board select's order).
+namespace {
+    constexpr uint32_t Mp2Messages = 0x01142DD0, Mp1Messages = 0xFCB860; // each game's message table, in its ROM
+    // MP3's look for a board's name (green, set off, back to the window's colour) and its difficulty (red, set off).
+    const char NameStart[] = "\x05\x0F", DifficultyStart[] = "\x03\x0F", LookEnd[] = "\x16\x19";
+
+    uint32_t rom32(std::span<const uint8_t> rom, size_t at) { return at + 4 > rom.size() ? 0 : be32(rom, (uint32_t)at); }
+    uint16_t rom16(std::span<const uint8_t> rom, size_t at) { return at + 2 > rom.size() ? 0 : (uint16_t)(rom[at] << 8 | rom[at + 1]); }
+
+    // A message of a guest game's table (u32 count, u32 offsets from it, each a u16 size and its text), its bytes.
+    std::string raw_message(std::span<const uint8_t> rom, size_t table, int id) {
+        std::string out;
+        const uint32_t count = rom32(rom, table);
+        if (id < 0 || (uint32_t)id >= count || count >= 0x10000) return out;
+        const size_t at = table + rom32(rom, table + 4 + 4 * (size_t)id);
+        const uint32_t size = rom16(rom, at);
+        for (uint32_t i = 0; i < size && at + 2 + i < rom.size() && rom[at + 2 + i] != 0; i++) out.push_back((char)rom[at + 2 + i]);
+        return out;
+    }
+
+    // An MP2 message as MP3's window draws it: MP2's icon code 0x18 and its argument left out, its colours 0x04 and 0x06
+    // made MP3's 0x03 and 0x02, its blank 0xE4 left out and its 0xD4 a c.
+    std::string mp2_message(std::span<const uint8_t> rom, int id) {
+        const std::string raw = raw_message(rom, Mp2Offset + Mp2Messages, id);
+        std::string out;
+        for (size_t i = 0; i < raw.size(); i++) {
+            char c = raw[i];
+            switch ((uint8_t)c) {
+            case 0x18: i++; continue;
+            case 0x04: c = 0x03; break;
+            case 0x06: c = 0x02; break;
+            case 0xD4: c = 'c'; break;
+            case 0xE4: continue;
+            default: break;
+            }
+            out.push_back(c);
+        }
+        return out;
+    }
+
+    // MP2's board text (its own board select's) in MP3's look: the name (in 0x02 to the last 0x19 before the
+    // difficulty) green, the difficulty (0x03 to the line's end) red.
+    std::string mp2_text(std::span<const uint8_t> rom, int id) {
+        std::string s = mp2_message(rom, id);
+        if (s.size() > 2 && s[1] == '\x02') {
+            const size_t end = s.rfind('\x19', s.find('\x03'));
+            if (end != std::string::npos) {
+                std::string name = s.substr(2, end - 2);
+                name.erase(std::remove_if(name.begin(), name.end(), [](char c) { return c == '\x02' || c == '\x19'; }), name.end());
+                s = std::string("\x0B") + NameStart + name + LookEnd + s.substr(end + 1);
+            }
+        }
+        const size_t difficulty = s.find('\x03');
+        if (difficulty != std::string::npos) {
+            size_t end = s.find('\x0A', difficulty);
+            if (end == std::string::npos) end = s.size();
+            std::string line = s.substr(difficulty + 1, end - difficulty - 1);
+            line.erase(std::remove(line.begin(), line.end(), '\x19'), line.end());
+            s = s.substr(0, difficulty) + DifficultyStart + line + LookEnd + s.substr(end);
+        }
+        return s;
+    }
+
+    // MP1's board text in MP3's look: the name green, its difficulty's stars (';' in MP3's font) red beside it, and the
+    // blurb, without MP1's fourth line ("Map Difficulty"), which MP3's three-line window would not show.
+    std::string mp1_text(std::span<const uint8_t> rom, int id) {
+        const std::string raw = raw_message(rom, Mp1Offset + Mp1Messages, id);
+        const size_t name = raw.find('\x05'), name_end = raw.find('\x02'), blurb = raw.find('\x0A'), difficulty = raw.find('\x06');
+        if (name == std::string::npos || name_end == std::string::npos || blurb == std::string::npos || blurb < name_end) return raw;
+        std::string out = "\x0B";
+        out += NameStart + raw.substr(name + 1, name_end - name - 1) + LookEnd;
+        if (difficulty != std::string::npos) {
+            const size_t stars = (size_t)std::count(raw.begin() + difficulty, raw.end(), '*');
+            out += std::string("\x10\x10") + DifficultyStart + std::string(stars, ';') + LookEnd;
+        }
+        size_t blurb_end = difficulty != std::string::npos ? raw.rfind('\x0A', difficulty) : raw.size();
+        if (blurb_end == std::string::npos || blurb_end < blurb) blurb_end = raw.size();
+        out += raw.substr(blurb, blurb_end - blurb);
+        return out;
+    }
+
+    // MP1's board select picture: a model file (an IFF FORM) in its mainfs dir 9 whose four 64x32 textures (BMP1,
+    // 8-bit, each with its palette, PAL1, of RGBA32 colours) are the picture's quarters, left to right and down. RGBA.
+    std::vector<uint8_t> mp1_picture(std::span<const uint8_t> rom, uint32_t file) {
+        const std::vector<uint8_t> form = fs_file_in(rom, (uint32_t)Mp1Offset + 0x31C7E0, 9, file);
+        if (form.size() < 12 || std::memcmp(form.data(), "FORM", 4) != 0) return {};
+        const auto f32 = [&](size_t at) { return at + 4 > form.size() ? 0u : (uint32_t)form[at] << 24 | form[at + 1] << 16 | form[at + 2] << 8 | form[at + 3]; };
+        const auto f16 = [&](size_t at) { return at + 2 > form.size() ? 0u : (uint32_t)(form[at] << 8 | form[at + 1]); };
+        std::vector<std::pair<size_t, uint32_t>> bmps;
+        std::map<uint32_t, size_t> palettes;
+        for (size_t at = 12; at + 8 <= form.size();) {
+            const uint32_t n = f32(at + 4);
+            if (at + 8 + n > form.size()) break;
+            if (std::memcmp(&form[at], "BMP1", 4) == 0) bmps.push_back({ at + 8, n });
+            if (std::memcmp(&form[at], "PAL1", 4) == 0) palettes[f16(at + 8)] = at + 8;
+            at += 8 + n + (n & 1);
+        }
+        constexpr int TW = 64, TH = 32, W = 2 * TW, H = 2 * TH;
+        if (bmps.size() != 4) return {};
+        std::vector<uint8_t> rgba((size_t)W * H * 4);
+        for (int t = 0; t < 4; t++) {
+            const size_t b = bmps[t].first;
+            const auto pal = palettes.find(f16(b + 9));
+            if (form[b + 2] != 1 || f16(b + 5) != TW || f16(b + 7) != TH || pal == palettes.end() || bmps[t].second < 17 + TW * TH) return {};
+            const size_t colours = pal->second + 4;
+            const int x0 = (t % 2) * TW, y0 = (t / 2) * TH;
+            for (int y = 0; y < TH; y++) for (int x = 0; x < TW; x++) {
+                const size_t c = colours + 4 * form[b + 17 + y * TW + x];
+                if (c + 4 > form.size()) return {};
+                std::copy(form.begin() + c, form.begin() + c + 4, rgba.begin() + ((size_t)(y0 + y) * W + x0 + x) * 4);
+            }
+        }
+        return rgba;
+    }
+
+    // Ultimate's MP2 numbers (1..6) to MP2's board select message and picture (its mainfs dir 9).
+    constexpr uint16_t Mp2Message[6] = { 0xC5, 0xC6, 0xC9, 0xC7, 0xC8, 0xCA }, Mp2Picture[6] = { 30, 31, 32, 33, 34, 35 };
+    // MP1's (7..14, its own order): its messages and pictures.
+    constexpr uint16_t Mp1Message[8] = { 652, 653, 654, 655, 656, 657, 658, 660 }, Mp1Picture[8] = { 17, 20, 18, 19, 21, 22, 23, 24 };
+}
+
+std::vector<uint8_t> mpu_sprite_file(int w, int h, const std::vector<uint8_t>& rgba); // mpu_pictures.cpp
+
+// A file of a mainfs in the running ROM (MP3's, with MP2's at 0x2000000 and MP1's at 0x4000000 past it), fs its
+// address there; empty if it can't be read. For mpu_logos.cpp.
+std::vector<uint8_t> mpu_fs_file(uint32_t fs, uint32_t dir, uint32_t file) { return fs_file_in(recomp::get_rom(), fs, dir, file); }
+// Whether a guest game's ROM is there (1 MP1, 2 MP2).
+bool mpu_guest_present(int game) { return game >= 1 && game <= 2 && present[game]; }
+
+// A board's text on MP3's board select, in MP3's window codes (from 0x0B); empty without its game's ROM.
+std::string mpu_board_text(int choice) {
+    const auto rom = recomp::get_rom();
+    if (choice >= 1 && choice <= 6 && present[2]) return mp2_text(rom, Mp2Message[choice - 1]);
+    if (choice >= 7 && choice <= 14 && present[1]) return mp1_text(rom, Mp1Message[choice - 7]);
+    return {};
+}
+
+// A board's picture on MP3's board select, an MP3 sprite file (MP2's its own board select's, 64x48, as it is; MP1's
+// 128x64, from its model's textures); empty without it.
+std::vector<uint8_t> mpu_board_select_picture(int choice) {
+    const auto rom = recomp::get_rom();
+    if (choice >= 1 && choice <= 6 && present[2]) {
+        std::vector<uint8_t> f = fs_file_in(rom, (uint32_t)Mp2Offset + 0x41DD30, 9, Mp2Picture[choice - 1]);
+        return f.size() < 0x30 ? std::vector<uint8_t>() : f;
+    }
+    if (choice >= 7 && choice <= 14 && present[1]) {
+        const std::vector<uint8_t> rgba = mp1_picture(rom, Mp1Picture[choice - 7]);
+        return rgba.empty() ? std::vector<uint8_t>() : mpu_sprite_file(128, 64, rgba);
+    }
+    return {};
+}
+
 // MP3's dice block (dir 0x13's model 0x207), its three nearest sides as a corner of it is seen, RGBA, size by size: the sides'
 // pictures are its own six (1, 2, 3, 4, 6 and 10), turned a little by `turn` degrees, all in white. Empty if it can't be read.
 std::vector<char> mpu_dice_picture(int which, float turn, int size) {
