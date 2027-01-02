@@ -1313,6 +1313,13 @@ namespace {
     bool update_must = false;
     Element* must_page = nullptr;
     Button* must_button = nullptr;
+    // Fase 3 (docs/fase3, 2b): the mode select's green lift opens the title over the game at its own page, 22, with
+    // Load Game, Game Options, Options, Mods and Exit; while it is open (lift_mode) a page's way back leads to it, not
+    // to the title's first page, and its own Back closes it. lift_answer: what the game's mpu_lift_poll is told.
+    std::atomic<int> lift_mode{ 0 };
+    std::atomic<int> lift_answer{ -1 };
+    Element* lift_page = nullptr;
+    Button* lift_first = nullptr;
     Label *must_line = nullptr, *must_more = nullptr;
     void show_page(int which);
     void press_update() {
@@ -2195,6 +2202,7 @@ namespace board { void open(); std::string foot(); std::string end_line(); exter
     // 8 the online room, 9 Online, 10 its question about Streamer Mode, 11 Minigames' two modes, 12 a tournament's pool; else
     // 0 the title, 1 the party setup, 2 the debug tests, 3 the character chooser, 4 the board select, 5 the menu's music.
     void show_page(int which) {
+        if (lift_mode.load() && which == 0) which = 22; // (the green lift's list stands for the title's first page)
         if (which == 1 && online::in_room()) which = 8; // (a room has the party's options on its own page)
         if (update_must && !online::in_room()) which = 18;
         if (which != 5 && shuffle::quiet && shuffle::count() > 0) shuffle::quiet = false, set_song(shuffle::next(song_now()));
@@ -2204,7 +2212,7 @@ namespace board { void open(); std::string foot(); std::string end_line(); exter
         testrun::test_page->set_display(which == 21 ? Display::Flex : Display::None);
         must_page->set_display(which == 18 ? Display::Flex : Display::None);
         party_chooser.page->set_display(Display::None);
-        back_of(title_root, which == 11 || which == 12 || which == 20 || (which == 1 && party_mode.load() != 0 && party_mode.load() != 3) ? 1 : 0);
+        back_of(title_root, lift_mode.load() ? -1 : which == 11 || which == 12 || which == 20 || (which == 1 && party_mode.load() != 0 && party_mode.load() != 3) ? 1 : 0);
         Button* room_first = online::shown(which);
         title_page->set_display(which == 0 ? Display::Flex : Display::None);
         option_tabs->set_display(which == 5 || which == 14 ? Display::Flex : Display::None);
@@ -2224,8 +2232,9 @@ namespace board { void open(); std::string foot(); std::string end_line(); exter
         custom::list_page->set_display(which == 16 ? Display::Flex : Display::None);
         itempool::list_page->set_display(which == 17 ? Display::Flex : Display::None);
         launcher::roms_page->set_display(which == 14 ? Display::Flex : Display::None);
+        if (lift_page != nullptr) lift_page->set_display(which == 22 ? Display::Flex : Display::None);
         page_now = which;
-        title_ctx.set_autofocus_element(room_first != nullptr ? room_first : which == 18 ? must_button : which == 19 ? board::back : which == 20 ? (chal::boards ? chal::swap : chal::puzzle) : which == 21 ? testrun::start_button : which == 1 ? (party_mode.load() && party_mode.load() != 3 ? party_start : party_first) : which == 2 ? debug_first : which == 15 ? changes_first : which == 16 ? custom::done : which == 17 ? itempool::done : which == 5 ? option_tab[1] : which == 6 ? speed_sliders[0].step[0] : which == 11 ? modes_first : which == 12 ? tour::pool_back : which == 14 ? option_tab[0] : which == 7 ? load_first : title_first);
+        title_ctx.set_autofocus_element(which == 22 && lift_first != nullptr ? lift_first : room_first != nullptr ? room_first : which == 18 ? must_button : which == 19 ? board::back : which == 20 ? (chal::boards ? chal::swap : chal::puzzle) : which == 21 ? testrun::start_button : which == 1 ? (party_mode.load() && party_mode.load() != 3 ? party_start : party_first) : which == 2 ? debug_first : which == 15 ? changes_first : which == 16 ? custom::done : which == 17 ? itempool::done : which == 5 ? option_tab[1] : which == 6 ? speed_sliders[0].step[0] : which == 11 ? modes_first : which == 12 ? tour::pool_back : which == 14 ? option_tab[0] : which == 7 ? load_first : title_first);
     }
 
     void answer_title(int a) {
@@ -2236,6 +2245,7 @@ namespace board { void open(); std::string foot(); std::string end_line(); exter
             mp3_board = c >= 100 ? c - 100 : 0;
         }
         if (a == 3003) { setup_in_game = 1; setup_board = 0; skins_reset(); } // Party (in game): MP3's own setup, then the party from the store
+        if (lift_mode.load()) lift_answer = a; // (from the green lift: Load Game's 5000)
         answer = a;
         hide_context(title_ctx);
         fprintf(stderr, "[ultimate-ui] title: %d\n", a);
@@ -2559,6 +2569,22 @@ namespace board { void open(); std::string foot(); std::string end_line(); exter
 
         build_options_and_load(root);
         build_changes(root);
+
+        // The green lift's list (page 22, lift_mode above).
+        lift_page = page(root);
+        lift_page->set_display(Display::None);
+        heading(title_ctx, lift_page, "ULTIMATE");
+        {
+            Element* list = flex(lift_page, FlexDirection::Column, 14, NavigationType::GridCol);
+            list->set_width(420, Unit::Dp);
+            lift_first = title_ctx.create_element<Button>(list, "Load Game", ButtonStyle::Primary);
+            lift_first->add_pressed_callback([]() { edit_title([]() { build_load_list(); show_page(7); }); });
+            title_ctx.create_element<Button>(list, "Game Options", ButtonStyle::Primary)->add_pressed_callback([]() { edit_title([]() { refresh_game_options(); show_page(6); }); });
+            title_ctx.create_element<Button>(list, "Options", ButtonStyle::Primary)->add_pressed_callback([]() { title_options(0); });
+            title_ctx.create_element<Button>(list, "Mods", ButtonStyle::Primary)->add_pressed_callback([]() { open_settings(recompui::config::mods::id); });
+            title_ctx.create_element<Button>(list, "Exit Game", ButtonStyle::Tertiary)->add_pressed_callback([]() { ultramodern::quit(); });
+            title_ctx.create_element<Button>(list, "Back", ButtonStyle::Secondary)->add_pressed_callback([]() { lift_answer = 0; hide_context(title_ctx); });
+        }
 
         must_page = page(root);
         must_page->set_display(Display::None);
@@ -3879,4 +3905,29 @@ extern "C" void mpu_mg_rules(uint8_t* rdram, recomp_context* ctx) {
 int mpu_setup_board_game() {
     const int board = setup_board.load();
     return board >= 7 ? 1 : board >= 1 ? 2 : 3;
+}
+
+// Fase 3 (docs/fase3, 2b): the mode select's green lift (patches/online_lift.c). mpu_lift_open(): the title over the
+// game at the lift's list (page 22). mpu_lift_poll(): -1 while it is up, then 5000 if a saved party was picked on its
+// Load Game (the game goes on with it, as the title's 5000), else 0 (back to the lifts).
+extern "C" void mpu_lift_open(uint8_t* rdram, recomp_context* ctx) {
+    std::lock_guard ui_lock{ ui_state_mutex };
+    if (title_ctx == ContextId::null()) build_title();
+    lift_mode = 1;
+    lift_answer = -1;
+    answer = -1;
+    edit_title([]() { show_page(22); });
+    show_context(title_ctx, "");
+}
+extern "C" void mpu_lift_poll(uint8_t* rdram, recomp_context* ctx) {
+    std::lock_guard ui_lock{ ui_state_mutex };
+    if (title_ctx != ContextId::null() && is_context_shown(title_ctx)) {
+        _return<s32>(ctx, -1);
+        return;
+    }
+    const int a = lift_answer.exchange(-1);
+    lift_mode = 0;
+    answer = -1; // (the title's own poll isn't running: nothing of this is left for it)
+    edit_title([]() { show_page(0); });
+    _return<s32>(ctx, a == 5000 ? 5000 : 0);
 }

@@ -723,11 +723,32 @@ static void start_duel_mode(s32 map, const s32* p) {
 // src/game/survey.cpp's goto hook puts its choices in the options' store and sends the game back here instead, which
 // starts the party from them (3005 above) the one way a party is started.
 #define OVL_MSETUP 0x78
-static void start_setup_in_game(void) {
+__attribute__((unused)) static void start_setup_in_game(void) { // (the mode select's blue lift opens the setup now)
     mpu_board = 0;
     sBoardChosen = 0;
     GwSystem.playMode = 1; // a party (2 Duel Mode), as MP3's mode select sets it before its setup
     omOvlCallEx(OVL_MSETUP, 0, 0x91);
+}
+
+// Fase 3 (docs/fase3, 2b): Party (in game) opens Mario Party 3's mode select, the Star Lifts, as its file select opens
+// it (event 0, stat 0x81), in Party Mode. Its blue lift goes on to the setup above (start_setup_in_game's msetup), its
+// green one (online_lift.c) to Ultimate's own options. Its B comes back here to the title.
+#define OVL_MODESEL 0x77
+static void start_mode_select(void) {
+    mpu_board = 0;
+    sBoardChosen = 0;
+    GwSystem.playMode = 1;
+    omOvlCallEx(OVL_MODESEL, 0, 0x81);
+}
+
+// The green lift's Load Game (online_lift.c): the party picked on Ultimate's Load Game page goes on, as the title's 5000
+// does, with the title under it to come back to when it ends (3005's history).
+void mpu_menu_load_from_lift(void) {
+    omovlhisidx = 0;
+    omovlhis[0].overlayID = OVL_BOOT;
+    omovlhis[0].event = 0;
+    omovlhis[0].stat = 0x84;
+    load_party();
 }
 
 static void start_party(void) {
@@ -876,7 +897,7 @@ static void main_frame(void) {
         } else if (a == 4000) {
             start_party();
         } else if (a == 3003) {
-            start_setup_in_game();
+            start_mode_select(); // Fase 3 (docs/fase3, 2b): MP3's mode select, the Star Lifts, first
         } else if (a == 3005) {
             // MP3's setup ended (Fase 2c): its choices are in the options' store (src/game/ultimate_ui.cpp's
             // mpu_setup_end), and the game is back here as the title has it after mpu_reset_to_title.

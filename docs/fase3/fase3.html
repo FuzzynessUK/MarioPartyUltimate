@@ -79,7 +79,8 @@ flowchart LR
 </ol>
 <p><span class="tag aberto">Aberto</span> Com três jogos numa só memória, o Rewind do Trinity guarda a RAM inteira e o estado dos processos. Confirmo se serve para o Ultimate quando chegar nesse passo.</p>
 
-<h2>2b. Opções do Ultimate no menu das estrelas do MP3 <span class="tag aberto">plano</span></h2>
+<h2>2b. Opções do Ultimate no menu das estrelas do MP3 <span class="tag aberto">primeira versão no código</span></h2>
+<div class="callout blue"><b>Feito (01/01/2027):</b> <code>ultimate_menu.c</code> (o “Party (in game)” abre o mode select com <code>omOvlCallEx(0x77, 0, 0x81)</code>, como a escolha de arquivo; <code>mpu_menu_load_from_lift</code>), <code>online_lift.c</code> (duas estrelas: a roxa e a verde, lugar 12, em (150, 25, 190), entre a vermelha e a amarela; mesmos ganchos, sem mexer no <code>us.toml</code>), <code>ultimate_ui.cpp</code> (página 22 com a lista; <code>mpu_lift_open</code>/<code>mpu_lift_poll</code>, 0x8F000604/08). <span class="tag dec">Decisão sua</span> Exit fecha o jogo; estrela verde. <span class="tag sup">Suposição minha</span> o “Party (in game)” abre o mode select (ele confirmou seguir para ver como fica). <span class="tag sup">Suposição minha</span> a lista é uma tela do Ultimate por cima do jogo, não uma janela de texto do MP3, nesta primeira versão.</div>
 <p>Pedido (01/01/2027): ter as opções do menu do Ultimate (Load Game, Game Options, Options, Mods, Online, Exit) dentro do menu das estrelas do MP3, o mode select (overlay <code>0x77</code>, <code>modesel</code>).</p>
 <table>
 <tr><th>Ponto</th><th>Escolha</th></tr>

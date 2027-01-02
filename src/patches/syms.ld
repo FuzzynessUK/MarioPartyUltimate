@@ -160,3 +160,5 @@ mpu_item_on = 0x8F0005F4;
 mpu_item_set = 0x8F0005F8;
 mpu_page_has_list = 0x8F0005FC;
 mpu_mg_rules = 0x8F000600;
+mpu_lift_open = 0x8F000604;
+mpu_lift_poll = 0x8F000608;
